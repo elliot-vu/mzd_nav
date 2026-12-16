@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bản đồ debug matcher</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  html, body, #map { height: 100%; margin: 0; }
+  body { font-family: -apple-system, "Segoe UI", sans-serif; }
+  #panel { position: absolute; top: 10px; right: 10px; z-index: 1000; width: 330px; max-width: calc(100% - 20px);
+    background: rgba(255,255,255,.93); color: #1a1a1a; padding: 10px 12px; border-radius: 8px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.3); font-size: 13px; }
+  #panel label { margin-right: 10px; }
+  #panel .row { margin-bottom: 6px; }
+  #hint { color: #0a4fd6; font-weight: 600; }
+  #info { margin: 6px 0 0; white-space: pre-wrap; font: 12px/1.4 ui-monospace, Menlo, monospace;
+    max-height: 45vh; overflow: auto; background: #f3f3f3; padding: 6px; border-radius: 4px; }
+  .lane-tip { font-size: 13px; font-weight: 600; white-space: pre; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="panel">
+  <div class="row"><b>Nguồn:</b> <select id="source"></select></div>
+  <div class="row"><b>Chế độ hướng:</b><br>
+    <label><input type="radio" name="mode" value="2" checked> 2 điểm (có hướng)</label>
+    <label><input type="radio" name="mode" value="1"> 1 điểm (không hướng)</label>
+  </div>
+  <div class="row"><label><b>Tốc độ (km/h):</b> <input id="spd" type="number" min="0" max="200" step="5" value="60" style="width:60px"></label></div>
+  <div class="row" id="hint"></div>
+  <div class="row" id="baseNote" style="color:#666"></div>
+  <pre id="info">Bấm lên bản đồ để match.</pre>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+"use strict";
+const SAVED_VIEW_KEY = "mapview.view";
+    function loadView() {
+      try {
+        const v = JSON.parse(localStorage.getItem(SAVED_VIEW_KEY));
+        if (v && isFinite(v.lat) && isFinite(v.lng) && isFinite(v.z)) return v;
+      } catch (e) {}
+      return { lat: 21.0285, lng: 105.8542, z: 15 };
+    }
+    const _v0 = loadView();
+    const map = L.map("map").setView([_v0.lat, _v0.lng], _v0.z);
+    map.on("moveend", () => {
+      const c = map.getCenter();
+      try { localStorage.setItem(SAVED_VIEW_KEY, JSON.stringify({ lat: c.lat, lng: c.lng, z: map.getZoom() })); } catch (e) {}
+    });
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+/* lớp nền (cam nhạt) nằm dưới lớp match: dùng pane riêng z thấp hơn overlayPane (400) */
+map.createPane("basePane").style.zIndex = 350;
+let baseLayer = null, baseTimer = null, baseSeq = 0;
+const baseRenderer = L.canvas({ pane: "basePane", padding: 0.5 });
+const layer = L.layerGroup().addTo(map);
+const $ = id => document.getElementById(id);
+const MODES = ["không có", "ổn định", "nhấp nháy"];
+let pointA = null, markerA = null;
+
+function mode() { return document.querySelector('input[name=mode]:checked').value; }
+function setHint() {
+  $("hint").textContent = mode() === "2"
+    ? (pointA ? "Bước 2/2: bấm điểm PHÍA TRƯỚC (B)" : "Bước 1/2: bấm vị trí xe (A)")
+    : "Bấm một điểm để match (không hướng)";
+}
+function resetPick() { pointA = null; if (markerA) { map.removeLayer(markerA); markerA = null; } setHint(); }
+document.querySelectorAll("input[name=mode]").forEach(r => r.addEventListener("change", resetPick));
+
+function bearing(a, b) {
+  const r = Math.PI / 180, p1 = a.lat * r, p2 = b.lat * r, dl = (b.lng - a.lng) * r;
+  const y = Math.sin(dl) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+function dest(lat, lon, hdg, m) {
+  const r = Math.PI / 180, R = 6371000, d = m / R, h = hdg * r, p1 = lat * r, l1 = lon * r;
+  const p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(h));
+  const l2 = l1 + Math.atan2(Math.sin(h) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+  return [p2 / r, l2 / r];
+}
+const GLYPHS = [[1, "↑"], [2, "←"], [4, "→"], [8, "↖"], [16, "↗"], [32, "⤶"], [64, "⇐"], [128, "⇒"]];
+function decode(m) { return GLYPHS.filter(g => m & g[0]).map(g => g[1]).join("") || "·"; }
+function decodeAll(dirs) { return dirs.map(decode).join(" | "); }
+
+async function doMatch(lat, lon, hdg) {
+  const src = $("source").value;
+  let url = `/match?lat=${lat}&lon=${lon}&source=${encodeURIComponent(src)}`;
+  if (hdg !== null) url += `&hdg=${hdg}`;
+  const kmh = parseFloat($("spd").value);
+  if (hdg !== null && isFinite(kmh) && kmh > 0) url += `&spd=${(kmh / 3.6).toFixed(2)}`;
+  let j;
+  try {
+    const r = await fetch(url);
+    j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+  } catch (e) { $("info").textContent = "Lỗi: " + e.message; return; }
+  render(j, src);
+}
+
+function render(j, src) {
+  layer.clearLayers();
+  const q = j.q, lines = [];
+  L.circleMarker([q.lat, q.lon], { radius: 7, color: "#6a1b9a", fillColor: "#b04ad8", fillOpacity: 1, weight: 2 }).addTo(layer);
+  if (q.have_hdg) {
+    L.polyline([[q.lat, q.lon], dest(q.lat, q.lon, q.hdg, 30)], { color: "#6a1b9a", weight: 3 }).addTo(layer);
+  }
+  if (q.look) {
+    L.circle([q.lat, q.lon], { radius: q.look, color: "#0a4fd6", weight: 1, opacity: .4, fill: false, dashArray: "4" }).addTo(layer);
+  }
+  lines.push(`nguồn: ${src}`);
+  lines.push(`vị trí: ${q.lat.toFixed(6)}, ${q.lon.toFixed(6)}`);
+  lines.push(`hướng: ${q.have_hdg ? q.hdg.toFixed(1) + "°" : "—"}`);
+  if (q.look) lines.push(`cổng dẫn làn: ${q.look} m`);
+  if (!j.ok) {
+    lines.push("", "Không match được segment ở điểm này");
+  } else {
+    const s = j.speed;
+    const mn = MODES[s.mode] || s.mode;
+    const matchDots = new Set();
+    (s.segs || []).forEach(g => {
+      L.polyline([[g[0], g[1]], [g[2], g[3]]], { color: "#7a0b0b", weight: 10, opacity: .9, lineCap: "round", lineJoin: "round" }).addTo(layer);
+      L.polyline([[g[0], g[1]], [g[2], g[3]]], { color: "#e01e1e", weight: 6, opacity: 1, lineCap: "round", lineJoin: "round" })
+        .bindPopup(`way=${s.gid} · ${s.limit} km/h · mode=${mn}`).addTo(layer);
+      [[g[0], g[1]], [g[2], g[3]]].forEach(p => matchDots.add(p[0].toFixed(6) + "," + p[1].toFixed(6)));
+    });
+    matchDots.forEach(k => { const p = k.split(",").map(Number);
+      L.circleMarker([p[0], p[1]], { radius: 5, color: "#7a0b0b", weight: 1.5, fillColor: "#e01e1e", fillOpacity: 1 }).addTo(layer); });
+    lines.push(`segment: gid=${s.gid} · ${s.limit} km/h · mode=${mn}`);
+    const ln = j.lane;
+    if (!ln || !ln.present) {
+      lines.push("Phía trước: không có làn");
+    } else {
+      (ln.node_segs || []).forEach(g => {
+        L.polyline([[g[0], g[1]], [g[2], g[3]]], { color: "#0a3f6b", weight: 10, opacity: .9, lineCap: "round", lineJoin: "round" }).addTo(layer);
+        L.polyline([[g[0], g[1]], [g[2], g[3]]], { color: "#36a9ff", weight: 6, opacity: 1, lineCap: "round", lineJoin: "round" }).addTo(layer);
+      });
+      const tip = `${ln.lanes} làn · ${Math.round(ln.dist)}m\n${decodeAll(ln.dirs)}`;
+      L.circleMarker(ln.node, { radius: 8, color: "#e01e1e", fillColor: "#e01e1e", fillOpacity: .8 })
+        .bindTooltip(tip, { permanent: true, direction: "top", className: "lane-tip" }).addTo(layer);
+      lines.push(`Phía trước: dist=${ln.dist} m, seg300=${ln.seg300}, node=${ln.node_idx} @${ln.node[0].toFixed(6)},${ln.node[1].toFixed(6)}, hướng-vào-nút=${ln.nbrg}`);
+      lines.push(`làn (${ln.lanes}): ` + ln.dirs.map((d, i) => `#${i + 1} ${decode(d)}`).join(", "));
+    }
+  }
+  $("info").textContent = lines.join("\n");
+  map.panTo([q.lat, q.lon], { animate: true, duration: .4 });
+}
+
+function clearBase() { if (baseLayer) { map.removeLayer(baseLayer); baseLayer = null; } }
+async function loadBase() {
+  const seq = ++baseSeq;
+  if (map.getZoom() < 15) {
+    clearBase();
+    $("baseNote").textContent = "Phóng to (≥ zoom 15) để xem toàn bộ segment";
+    return;
+  }
+  const b = map.getBounds().pad(0.05);
+  const bbox = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(v => v.toFixed(6)).join(",");
+  const src = $("source").value;
+  try {
+    const r = await fetch(`/segments?bbox=${bbox}&source=${encodeURIComponent(src)}`);
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    if (seq !== baseSeq) return;                       /* có yêu cầu mới hơn */
+    clearBase();
+    const feat = { type: "Feature", properties: {}, geometry: { type: "MultiLineString",
+      coordinates: j.segs.map(g => [[g[1], g[0]], [g[3], g[2]]]) } };
+    const baseLines = L.geoJSON(feat, { pane: "basePane", interactive: false, renderer: baseRenderer,
+      style: { color: "#ee8c43", weight: 6, opacity: .85, lineCap: "round", lineJoin: "round" } });
+    const baseGroup = L.layerGroup([baseLines]);
+    /* chấm tròn cam ở đỉnh segment (gộp trùng); bỏ nếu quá nhiều để khỏi rối */
+    const seen = new Set();
+    for (const g of j.segs) for (const p of [[g[0], g[1]], [g[2], g[3]]]) seen.add(p[0].toFixed(6) + "," + p[1].toFixed(6));
+    if (seen.size <= 8000) seen.forEach(k => { const p = k.split(",").map(Number);
+      L.circleMarker([p[0], p[1]], { pane: "basePane", renderer: baseRenderer, interactive: false,
+        radius: 3.5, color: "#b5611f", weight: 1, fillColor: "#ee8c43", fillOpacity: 1 }).addTo(baseGroup); });
+    baseLayer = baseGroup.addTo(map);
+    $("baseNote").textContent = `${j.n} segment` +
+      (j.truncated ? " (hiển thị 20000 segment đầu, phóng to để xem hết)" : "");
+  } catch (e) { $("baseNote").textContent = "Lỗi nền: " + e.message; }
+}
+function scheduleBase() { clearTimeout(baseTimer); baseTimer = setTimeout(loadBase, 300); }
+map.on("moveend", scheduleBase);
+$("source").addEventListener("change", scheduleBase);
+
+map.on("click", e => {
+  const lat = e.latlng.lat.toFixed(6), lon = e.latlng.lng.toFixed(6);
+  if (mode() === "1") { doMatch(lat, lon, null); return; }
+  if (!pointA) {
+    pointA = e.latlng; setHint();
+    markerA = L.circleMarker(pointA, { radius: 5, color: "#6a1b9a" }).addTo(map);
+  } else {
+    const h = bearing(pointA, e.latlng).toFixed(1);
+    const a = pointA; resetPick();
+    doMatch(a.lat.toFixed(6), a.lng.toFixed(6), h);
+  }
+});
+
+(async () => {
+  try {
+    const list = await (await fetch("/sources")).json();
+    $("source").innerHTML = list.map(n => `<option>${n}</option>`).join("");
+    if (list.includes("hkt")) $("source").value = "hkt";
+  } catch (e) { $("info").textContent = "Lỗi tải nguồn: " + e.message; }
+  setHint();
+  scheduleBase();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,56 @@
+VM PROBE - tim hieu luong video CarPlay (doc lap voi HUD mod)
+=============================================================
+Muc dich: ghi log/dump de biet bien toc do cua Vietmap Live doc duoc o dau. Video CarPlay duoc
+giai ma trong /usr/bin/carplayd (gstreamer 0.10 + mfw_vpudec + v4lsink), nen probe duoc nap vao
+carplayd (khong phai jciCARPLAY). KHONG dong toi .so HUD, Settings, idx, /data_persist/splimd.
+
+CACH DUNG (v5 - chan doan: carplayd tu chet khi nap probe, can biet ly do)
+1. Copy TOAN BO thu muc nay vao USB (FAT32), giu nguyen app/.
+2. Cam USB vao xe. Menu (2 cap):
+     - "Install (safe: jciCARPLAY)"  <- CHON MUC NAY TRUOC (khuyen dung, an toan nhat)
+         Chi gan libvmprobe_diag.so vao jciCARPLAY (sau muc HUD), KHONG dong toi carplayd.
+         (v6) ghi msg.log (msgrcv) + fb.log (hash fb1 moi 15 s); khong con anh PPM.
+     - "More..." -> "Install (diag)": libvmprobe_diag.so trong carplayd, chi ghi log tin hieu (SEGV, PIPE,
+         TERM...) + exit/_exit; khong hook gst. Dung de biet carplayd chet vi gi.
+     - "More..." -> "Install (full)": libvmprobe.so day du trong carplayd (ban cu, co the lam carplayd chet).
+     - "More..." -> "Uninstall": go sach (ca jciCARPLAY va carplayd), khoi phuc reset_board, xoa /jci/vmprobe
+         va /data_persist/vmprobe, khoi dong lai.
+   Mode dang cai ghi o /jci/vmprobe/mode. Bo cai kiem tra truoc, loi thi KHONG doi gi; xong xe tu khoi dong lai.
+3. Probe tu chay nen. Sau khi xe len: bat CarPlay, mo Vietmap Live va chay it nhat 5 phut (co luc mo app
+   nhac toan man hinh). Voi mode diag: neu carplayd chet, cu cho den khi no chet roi qua buoc 4.
+4. Cam lai USB, chon "Save Logs" (khong khoi dong lai). Log nam o USB: logs/vmprobe/ (toi da ~150 MB):
+   anh fb*.ppm, fb.log, diag.log, dmesg, logread, ls /tmp /var/log, cac *.log, file nhac toi carplayd (sys/).
+   Gui thu muc do de phan tich.
+5. Xong viec: "More..." -> "Uninstall".
+
+NEU CARPLAY LOI SAU KHI CAI (khong ket noi duoc): khoi dong lai xe MOT LAN. Neu probe gap loi nghiem
+trong no ghi /tmp/vmprobe_crash.log va tao /data_persist/vmprobe/crashed; lan khoi dong sau probe tu tat
+(khong lam gi) nen CarPlay chay lai binh thuong. Sau do chon "Save Logs" (lay log + thong tin crash) roi
+"Uninstall". Cai lai se xoa co "crashed" (bat lai probe).
+Log dong bo luon o /tmp/vmprobe.log (+ /data_persist/vmprobe/probe.log khi da mount); Save Logs chep ca hai.
+Hook luong du lieu (gst_pad_push...) mac dinh TAT; chi bat khi co file /jci/vmprobe/hot_on.
+
+Co the cai song song voi HUD mod. Cai nhieu lan khong bi lap.
+Backup: /data_persist/sm.conf.bak_prevmprobe, sm_WCP.conf.bak_prevmprobe (xoa khi Uninstall).
+
+==== v6 (msgrcv + fb hash; Save Logs nhe) ====
+Mode safe nay nap libvmprobe_diag.so vao jciCARPLAY va (a) ghi THU DONG moi ban tin msgrcv (devmgr/iAP2) vao
+/data_persist/vmprobe/msg.log (toi da 2 MB; ban tin giong nhau chi dem, ban tin doi thi ghi hexdump/chuoi/DIFF),
+(b) moi 15 s ghi 1 dong fb.log (yoffset + hash fb1). KHONG chup anh man hinh nua.
+Kich ban thu v6:
+ 1. Cai "Install (safe: jciCARPLAY)" -> xe tu khoi dong lai.
+ 2. Ket noi CarPlay, mo Vietmap Live, lai/di tu do ~1 phut voi Vietmap hien tren man hinh.
+ 3. Chuyen sang app Nhac (Music) toan man hinh ~2 phut trong luc dang lai. Ghi lai gio va cac thay doi
+    toc do gioi han ban thay tren dien thoai hoac bien bao ngoai duong.
+ 4. Mo lai Vietmap, bat dau dan duong (route) va lap lai buoc 2-3.
+ 5. Cam USB, chon "Save Logs". Save Logs gio chi chep ~4 MB (nen gzip: msg.log, fb.log, log carplayd, vai binary),
+    nen chi mat vai phut (USB xe ghi rat cham). Gui thu muc logs/vmprobe/.
+ 6. Xong: "More..." -> "Uninstall".
+
+==== v7 (Save Logs chi lay log cua lan khoi dong hien tai, khong chep binary) ====
+ - Save Logs (safe/diag) CHI chep file sua trong lan khoi dong hien tai (loc theo find -mmin tu /proc/uptime);
+   khong chep binary/thu vien/xml (da co rootfs). Chi con: snapshot (ps, dmesg 300 dong, maps/fd/environ cua
+   jciCARPLAY), msg.log, fb.log, diag log, redirlogs, /tmp/*.log (tail 1 MB, gzip). Muc tieu <= 3 MB.
+ - Truoc khi chep, thu muc logs/vmprobe/ tren USB duoc xoa sach (chi trong thu muc do).
+ - Install xoa file cu trong /data_persist/vmprobe: *.ppm, msg.log, fb.log, diag.log.
+ - QUAN TRONG: sau khi cai phai khoi dong lai xe roi moi chay thu; Save Logs trong cung lan khoi dong.

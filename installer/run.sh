@@ -1,0 +1,851 @@
+#!/bin/sh
+# Mazda HUD USB installer: CarPlay HUD + Speed Limit as ONE product.
+#
+# The speed-limit engine (GPS via LDS D-Bus, map matching on vn_speed_waze.idx, the
+# Settings listener on 127.0.0.1:47653, /data_persist/splimd/config) lives INSIDE
+# libpatch-blmjcicarplay.so. Single menu: Install/Update | Uninstall | Save Logs.
+#   Install/Update: preflight (fail-closed) -> clean legacy splimd/splimctl/autorun
+#                   -> install/update the .so + hook jciCARPLAY / NaviSupported
+#                   -> idx data + settings-row.sh + default config (kept if present)
+#                   -> Settings row -> reboot.
+#   Uninstall:      remove everything (hook, .so, backups, MOD_DIR, Settings row) -> reboot.
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+
+SELF=$(readlink -f "$0" 2>/dev/null) || exit 1
+MYDIR=$(dirname "$SELF")
+APP="$MYDIR/app"
+
+# --- Paths on Mazda CMU ---
+CPHUD_DIR=/data_persist/cp-hud-mod
+CPHUD_HOOK="$CPHUD_DIR/libpatch-blmjcicarplay.so"
+CPHUD_SRC="$APP/libpatch-blmjcicarplay.so"
+MASTER=/etc/devmgr_config_master.xml
+
+BDIR=/data_persist/btle_shim
+BLIB="$BDIR/libbtle_shim.so"
+BBAK="$BDIR/backup"
+BTLE_LEGACY=/data_persist/cp-hud-mod/libbtle_shim.so
+BTLE_MARK='<!--btle_shim-->'
+CONFS="/jci/sm/sm.conf /jci/sm/sm_WCP.conf"
+
+MOD_DIR=/data_persist/splimd
+SETROW="$MOD_DIR/settings-row.sh"
+AUTORUN_DIR=/data_persist/dev/bin
+AUTORUN="$AUTORUN_DIR/autorun"
+VEHJS=/jci/gui/apps/vehsettings/js/vehsettingsApp.js
+OUTFILE=/data_persist/splim
+CPHUD_BAK=/data_persist/libpatch-blmjcicarplay.so.bak_presplimd
+DONE_NOTE=""
+
+REQUIRED="vn_speed_waze.idx settings-row.sh libpatch-blmjcicarplay.so libbtle_shim.so"
+OPTIONAL="vn_lanes_waze.idx vn_speed_hkt.idx vn_lanes_hkt.idx"
+
+LOCK=/tmp/mazda-hud-installer.lock
+TMP=""
+ROOT_WAS_RO=0
+ROOT_CHANGED=0
+LOCKED=0
+MOD_NAME="Mazda HUD (CarPlay + Speed Limit)"
+
+log() { printf '[hud-installer] %s\n' "$*"; }
+message() {
+    if [ -x /jci/tools/jci-dialog ]; then
+        killall -q jci-dialog 2>/dev/null || :
+        /jci/tools/jci-dialog --info --title="$MOD_NAME" \
+            --text="$1" --no-cancel 2>/dev/null &
+    else
+        printf '[INFO] %s\n' "$1"
+    fi
+}
+cleanup() {
+    [ -z "$TMP" ] || rm -f "$TMP" 2>/dev/null
+    if [ "$ROOT_CHANGED" = 1 ] && [ "$ROOT_WAS_RO" = 1 ]; then
+        sync
+        mount -o remount,ro / 2>/dev/null || :
+    fi
+    [ "$LOCKED" != 1 ] || rmdir "$LOCK" 2>/dev/null || :
+    :
+}
+fail() {
+    log "ERROR: $*" >&2
+    message "Operation FAILED: $*\nCheck logs/ on the USB drive. No reboot requested."
+    sync
+    exit 1
+}
+trap cleanup 0
+trap 'exit 1' 1 2 15
+
+hwclock --hctosys 2>/dev/null || :
+
+# Remount the filesystem containing the USB folder read-write for logs.
+MP="$MYDIR"
+while [ "$MP" != / ] && ! awk -v p="$MP" '$2==p {f=1} END {exit !f}' /proc/mounts; do
+    MP=$(dirname "$MP")
+done
+[ "$MP" = / ] || mount -o remount,rw "$MP" 2>/dev/null || :
+mkdir -p "$MYDIR/logs" 2>/dev/null || :
+
+# ==============================================================================
+# Menu: Install/Update | Uninstall | Save Logs
+# ==============================================================================
+ALREADY=0
+{ [ -f "$CPHUD_HOOK" ] || [ -d "$MOD_DIR" ] || [ -f "$BLIB" ]; } && ALREADY=1
+if [ "$ALREADY" = 1 ]; then
+    ACT_LBL="Update"; ACT_MODE="update"
+    PROMPT_TXT="Already installed. What would you like to do?"
+else
+    ACT_LBL="Install"; ACT_MODE="install"
+    PROMPT_TXT="What would you like to do?"
+fi
+if [ -x /jci/tools/jci-dialog ]; then
+    killall -q jci-dialog 2>/dev/null || :
+    /jci/tools/jci-dialog --3-button-dialog \
+        --title="$MOD_NAME" \
+        --text="$PROMPT_TXT" \
+        --ok-label="$ACT_LBL" \
+        --cancel-label="Uninstall" \
+        --button3-label="Save Logs"
+    case "$?" in
+        0) MODE="$ACT_MODE" ;;
+        1) MODE=uninstall ;;
+        2) MODE=logs ;;
+        *) exit 0 ;;
+    esac
+else
+    echo "=== $MOD_NAME ==="
+    echo "1) $ACT_LBL   2) Uninstall   3) Save Logs   *) Exit"
+    printf "Select [1-3]: "; read CHOICE
+    case "$CHOICE" in
+        1) MODE="$ACT_MODE" ;;
+        2) MODE=uninstall ;;
+        3) MODE=logs ;;
+        *) exit 0 ;;
+    esac
+fi
+
+exec >> "$MYDIR/logs/${MODE}.log" 2>&1
+log "$MOD_NAME: $MODE ($(date 2>/dev/null))"
+
+# ==============================================================================
+# Diagnostics helper (Save Logs & post-install snapshot)
+# ==============================================================================
+# Run a command with a hard time limit (busybox may lack `timeout`); returns as
+# soon as the command finishes.
+run_to() {
+    _t=$1; shift
+    "$@" 2>&1 &
+    _p=$!
+    ( sleep "$_t"; kill $_p 2>/dev/null ) >/dev/null 2>&1 &
+    _k=$!
+    wait $_p 2>/dev/null
+    kill $_k 2>/dev/null
+    return 0
+}
+
+# One D-Bus call, reply squeezed onto one line: dq <label> <bus> <dest> <path> <method> [args]
+dq() {
+    _l=$1 _b=$2 _d=$3 _o=$4 _m=$5; shift 5
+    printf '%s = %s\n' "$_l" "$(run_to 3 dbus-send --print-reply --reply-timeout=2000 \
+        --address=unix:path="$_b" --type=method_call --dest="$_d" "$_o" "$_m" "$@" \
+        | grep -v '^method return' | tr -s ' \n' ' ')"
+}
+
+# Bus that currently owns a D-Bus name (prints socket path, empty if none).
+bus_of() {
+    for _s in /tmp/dbus_service_socket /tmp/dbus_hmi_socket; do
+        [ -S "$_s" ] || continue
+        run_to 3 dbus-send --print-reply --reply-timeout=2000 --address=unix:path="$_s" \
+            --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames \
+            | grep -q "\"$1\"" && { echo "$_s"; return 0; }
+    done
+    return 0
+}
+
+# READ-ONLY dump of everything HUD-related (nothing is ever Set/Reset here).
+# Registry  com/jci/blm/settings/{HUD,SpeedLimitInformation}/<key>  (defaults in
+#           /jci/settings/configurations/blm_settings-system.xml). Decoding:
+#   Hud_Type 0=CHUD_mono 1=CHUD_color 2=WHUD_color
+#   CHudNavigation 1=Off 2=Adaptive 3=Lane+TBT 4=Street+TBT   (CHUD, Mazda 2)
+#   StreetInformation 1=Off 2=At Maneuver 3=Always (WHUD only); NavigationSignal 1=Off 2=On
+# VBS       com.jci.vbs.settings: what the HUD/HEC ECU reports back (tilt, rotation,
+#           calibration, TSR, HEC customize status by type id, illumination).
+HUD_S16_KEYS="NavigationSignal StreetInformation Tachometer GearShiftIndicator CHudNavigation"
+HUD_U8_KEYS="Hud_Type TSR_Feature_Status TSR_Feature_Mode VehiclePathLine FrontView"
+SLI_S16_KEYS="SpeedSignHUD SpeedSignCentralDisplay SpeedLimitCaution CautionSpeed SpeedSignCentralDisplayCHUD SpeedLimitCautionCHUD"
+dump_hud_settings() {
+    echo "--- HUD settings (read-only) ---"
+    echo "# persisted registry files mentioning HUD keys:"
+    for d in /data /data_persist /tmp; do
+        find "$d" -xdev -type f -size -2048k 2>/dev/null | grep -v -e "^$MOD_DIR/" -e "^$MYDIR/" \
+            | while read -r f; do grep -l -a -s -e 'CHudNavigation' -e 'Hud_Type' "$f" 2>/dev/null; done | head -n 10
+    done | while read -r f; do
+        echo "## $f ($(ls -la "$f" 2>/dev/null))"
+        grep -a -o -E ".{0,60}($(echo $HUD_S16_KEYS $HUD_U8_KEYS $SLI_S16_KEYS | tr ' ' '|')).{0,60}" "$f" 2>/dev/null \
+            | tr -c '[:print:]\n' '.' | head -n 60
+    done
+    command -v dbus-send >/dev/null 2>&1 || { echo "(no dbus-send)"; return 0; }
+    for s in /tmp/dbus_service_socket /tmp/dbus_hmi_socket; do
+        [ -S "$s" ] || continue
+        echo "# names on $s matching settings|hud|vbs:"
+        run_to 3 dbus-send --print-reply --reply-timeout=2000 --address=unix:path="$s" \
+            --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames \
+            | grep -i -E 'setting|hud|vbs' | tr -s ' \n' ' '; echo
+    done
+
+    SB=$(bus_of com.jci.settings)
+    echo "# registry via com.jci.settings (bus: ${SB:-not found}); reply = val user_fun_out status"
+    if [ -n "$SB" ]; then
+        RP=com/jci/blm/settings
+        for k in $HUD_S16_KEYS; do
+            dq "HUD/$k" "$SB" com.jci.settings /com/jci/settings com.jci.settings.Get_Settings_S16 \
+                string:$RP string:HUD string:$k uint32:0 uint32:516
+        done
+        for k in $HUD_U8_KEYS; do
+            dq "HUD/$k" "$SB" com.jci.settings /com/jci/settings com.jci.settings.Get_Settings_U8 \
+                string:$RP string:HUD string:$k uint32:0 uint32:516
+        done
+        for k in $SLI_S16_KEYS; do
+            dq "SpeedLimitInformation/$k" "$SB" com.jci.settings /com/jci/settings com.jci.settings.Get_Settings_S16 \
+                string:$RP string:SpeedLimitInformation string:$k uint32:0 uint32:516
+        done
+    fi
+
+    VB=$(bus_of com.jci.vbs.settings)
+    echo "# ECU state via com.jci.vbs.settings (bus: ${VB:-not found})"
+    if [ -n "$VB" ]; then
+        V="$VB com.jci.vbs.settings /com/jci/vbs/settings"
+        for m in GetVehicleType GetHUDTiltLvlReqVal GetHUDRotatLvlReqVal GetCalReq_DISP GetTSRStatus GetTSRMode; do
+            dq "$m" $V com.jci.vbs.settings.$m
+        done
+        # reply = userInfoOut val type [contents status]
+        i=0; while [ $i -le 47 ]; do
+            dq "GetHECCustomizeStatus1[$i]" $V com.jci.vbs.settings.GetHECCustomizeStatus1 byte:$i uint32:0
+            dq "GetHECCustomizeStatus2[$i]" $V com.jci.vbs.settings.GetHECCustomizeStatus2 byte:$i uint32:0
+            i=$((i+1))
+        done
+        i=0; while [ $i -le 15 ]; do
+            dq "GetHECIlluminationStatus[$i]" $V com.jci.vbs.settings.GetHECIlluminationStatus byte:$i uint32:0
+            i=$((i+1))
+        done
+    fi
+    echo "# log lines about HUD type / navigation:"
+    grep -h -a -i -E 'hud.?type|CHudNav|HUDNavigation|StreetInformation' /tmp/*.log /var/log/* 2>/dev/null | tail -n 30 || :
+}
+
+dump_runtime_diag() {
+    echo "=== RUNTIME DIAG ($(date 2>/dev/null)) ==="
+    echo "--- uname / version ---"
+    uname -a 2>&1 || :
+    cat /jci/version.ini 2>/dev/null || :
+    echo "--- ps ---"
+    ps 2>&1 || :
+    echo "--- ls $MOD_DIR ---"
+    ls -la "$MOD_DIR" 2>&1 || :
+    echo "--- config (engine runs inside the CarPlay HUD .so) ---"
+    cat "$MOD_DIR/config" 2>/dev/null || echo "(no config)"
+    echo "--- autostreet.state (exists only while the HUD layout is auto-switched to Lane+TBT) ---"
+    cat "$MOD_DIR/autostreet.state" 2>/dev/null || echo "(none)"
+    echo "--- autorun (legacy splimd lines must be gone) ---"
+    ls -la "$AUTORUN" /data_persist/dev/bin/ 2>&1 || :
+    cat "$AUTORUN" 2>/dev/null || echo "(no $AUTORUN)"
+    echo "--- legacy leftovers: /data_persist/splim, boot.log ---"
+    ls -la "$OUTFILE" 2>&1 || :
+    tail -n 100 "$MOD_DIR/boot.log" 2>/dev/null || echo "(no boot.log)"
+    echo "--- cp-hud-mod & sm.conf ---"
+    ls -la "$CPHUD_DIR" /data_persist/*.bak_pre* 2>&1 || :
+    grep -n -C 8 'jciCARPLAY' /jci/sm/sm.conf /jci/sm/sm_WCP.conf 2>/dev/null || :
+    grep -n -C 6 'name="bds"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf 2>/dev/null || :
+    grep -n 'NaviSupported' "$MASTER" 2>/dev/null || :
+    echo "--- LDS D-Bus GPS socket & probe ---"
+    ls -la /tmp/dbus_service_socket /tmp/dbus_hmi_socket 2>&1 || :
+    if command -v dbus-send >/dev/null 2>&1 && [ -S /tmp/dbus_service_socket ]; then
+        ( dbus-send --print-reply --address=unix:path=/tmp/dbus_service_socket \
+            --type=method_call --dest=com.jci.lds.data /com/jci/lds/data \
+            com.jci.lds.data.GetPosition 2>&1 & GP=$!; sleep 4; kill $GP 2>/dev/null )
+    fi
+    dump_hud_settings
+    echo "--- splimd.log (legacy installs only, tail 200) ---"
+    tail -n 200 "$MOD_DIR/splimd.log" 2>/dev/null || echo "(no splimd.log)"
+    echo "--- /tmp/carplay_bridge.log (HUD + speed-limit engine, tail 200) ---"
+    tail -n 200 /tmp/carplay_bridge.log 2>/dev/null || echo "(no carplay_bridge.log)"
+    echo "--- btle_shim & bds ---"
+    ls -la "$BDIR" "$BBAK" 2>&1 || :
+    echo "crash counter: $(cat "$BDIR/btle_crash" 2>/dev/null || echo none)"
+    [ -e "$BDIR/btle_off" ] && echo "btle_off: PRESENT" || echo "btle_off: absent"
+    [ -e "$BDIR/btle_snoop" ] && echo "btle_snoop flag: PRESENT" || echo "btle_snoop flag: absent"
+    [ -f /tmp/btle_snoop.btsnoop ] && echo "btsnoop file: $(wc -c < /tmp/btle_snoop.btsnoop | tr -d ' ') bytes" || echo "btsnoop file: none"
+    BPID=$(pidof bds 2>/dev/null | awk '{print $1}')
+    [ -n "$BPID" ] || BPID=$(ps 2>/dev/null | awk '$0 !~ /awk/ && $0 ~ /(^|[ \/])bds( |$)/ {print $1; exit}')
+    echo "bds pid: ${BPID:-none}"
+    if [ -n "$BPID" ]; then
+        if grep -q libbtle_shim "/proc/$BPID/maps" 2>/dev/null; then echo "shim mapped into bds: YES"; else echo "shim mapped into bds: NO"; fi
+        echo "bds environ LD_PRELOAD:"
+        tr '\0' '\n' < "/proc/$BPID/environ" 2>/dev/null | grep LD_PRELOAD || :
+    fi
+    tail -n 100 /tmp/btle_shim.log 2>/dev/null || echo "(no btle_shim.log)"
+    echo "=== END DIAG ==="
+}
+
+if [ "$MODE" = logs ]; then
+    message "Collecting logs to USB...\nDo not remove the USB drive."
+    dump_runtime_diag > "$MYDIR/logs/diag.log" 2>&1
+    [ -f "$MOD_DIR/splimd.log" ] && cp -f "$MOD_DIR/splimd.log" "$MYDIR/logs/splimd.log" 2>/dev/null || :
+    [ -f "$MOD_DIR/boot.log" ] && cp -f "$MOD_DIR/boot.log" "$MYDIR/logs/boot.log" 2>/dev/null || :
+    [ -f "$MOD_DIR/config" ] && cp -f "$MOD_DIR/config" "$MYDIR/logs/splimd_config.txt" 2>/dev/null || :
+    [ -f "$MOD_DIR/autostreet.state" ] && cp -f "$MOD_DIR/autostreet.state" "$MYDIR/logs/autostreet_state.txt" 2>/dev/null || :
+    # Lane-match diagnostic log (dev opt-in via flag $MOD_DIR/lane_log; rotates to .1 at 256KB)
+    for f in "$MOD_DIR/lane_match.log" "$MOD_DIR/lane_match.log.1"; do
+        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
+    done
+    ls -la "$MOD_DIR" > "$MYDIR/logs/splimd_dir.txt" 2>&1 || :
+    # CarPlay HUD (.so) + speed-limit engine log: /tmp/carplay_bridge.log, rotated to .log.1 past 512KB (tmpfs -> lost at power-off)
+    for f in /tmp/carplay_bridge.log /tmp/carplay_bridge.log.1 /tmp/btle_shim.log* /tmp/btle_snoop.btsnoop "$BDIR"/persist.log* "$BDIR"/vmcap.log*; do
+        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
+    done
+    [ -f "$OUTFILE" ] && cp -f "$OUTFILE" "$MYDIR/logs/splim.txt" 2>/dev/null || :  # legacy file
+    # Probe extras (only if probe data exists): logs/probe/ on USB, total capped ~150 MB, missing files skipped
+    PRB="$MOD_DIR/probe"
+    if [ -d "$PRB" ] || [ -f "$MOD_DIR/probe_on" ]; then
+        PD="$MYDIR/logs/probe"
+        mkdir -p "$PD" 2>/dev/null || :
+        PCAP=153600   # KB
+        PUSED=0
+        probe_cp() {   # probe_cp <src> [dest-name]
+            [ -f "$1" ] || return 0
+            _n="${2:-${1##*/}}"
+            _k=$(( $(wc -c < "$1" 2>/dev/null || echo 0) / 1024 + 1 ))
+            [ $((PUSED + _k)) -gt "$PCAP" ] && { log "probe: skip $1 (cap)"; return 0; }
+            cp -f "$1" "$PD/$_n" 2>/dev/null && PUSED=$((PUSED + _k))
+            return 0
+        }
+        for f in "$PRB"/*; do probe_cp "$f"; done
+        for f in /tmp/carplay_bridge.log /tmp/carplay_bridge.log.1; do probe_cp "$f"; done
+        # jciCARPLAY binary: running process first, else path from sm.conf
+        CPPID=$(pidof jciCARPLAY 2>/dev/null | awk '{print $1}')
+        CPEXE=""
+        [ -n "$CPPID" ] && CPEXE=$(readlink "/proc/$CPPID/exe" 2>/dev/null)
+        if [ -z "$CPEXE" ] || [ ! -f "$CPEXE" ]; then
+            CPEXE=$(grep -h -A8 'jciCARPLAY' /jci/sm/sm.conf 2>/dev/null | grep -o 'path="[^"]*"' | head -n 1 | sed 's/path="//;s/"$//')
+        fi
+        [ -n "$CPEXE" ] && probe_cp "$CPEXE" "jciCARPLAY.bin"
+        # libs from maps snapshot: skip /lib and /usr/lib/libc*, keep jci*/carplay/airplay/iap/gst/vpu/ipu/mfw/imx/h264/video/avc/screen (case-insens.)
+        for M in "$PRB"/maps_*.txt; do
+            [ -f "$M" ] || continue
+            grep '^/' "$M" 2>/dev/null
+        done | sort -u | while read -r L; do
+            case "$L" in /lib/*|/usr/lib/libc*) continue ;; esac
+            LB=$(echo "${L##*/}" | tr 'A-Z' 'a-z')
+            case "$LB" in jci*|*carplay*|*airplay*|*iap*|*gst*|*vpu*|*ipu*|*mfw*|*imx*|*h264*|*video*|*avc*|*screen*|*blmjci*) echo "$L" ;; esac
+        done > "$PD/.libs.lst" 2>/dev/null
+        while read -r L; do probe_cp "$L"; done < "$PD/.libs.lst"
+        rm -f "$PD/.libs.lst"
+        log "probe: copied ~${PUSED} KB to $PD"
+    fi
+    log "Saved diag.log and logs to $MYDIR/logs/"
+    sync
+    message "Logs saved to logs/ on USB!\nYou can remove the USB drive (no reboot needed)."
+    sleep 5
+    killall -q jci-dialog 2>/dev/null || :
+    exit 0
+fi
+
+# ==============================================================================
+# Common pre-flight & rw remount for install / uninstall
+# ==============================================================================
+mkdir "$LOCK" 2>/dev/null || fail "Another installation may be running"
+LOCKED=1
+
+[ -f /jci/sm/sm.conf ] || fail "Missing /jci/sm/sm.conf"
+
+if awk '$2=="/" && $4 ~ /(^|,)ro(,|$)/ {f=1} END {exit !f}' /proc/mounts; then
+    ROOT_WAS_RO=1
+fi
+mount -o remount,rw / || fail "Cannot remount root read-write"
+ROOT_CHANGED=1
+( echo 1 > "/sys/class/gpio/Watchdog Disable/value" ) 2>/dev/null || :
+message "Running $MODE...\nDo not remove the USB drive."
+
+backup_once() {
+    if [ -e "$2" ] || [ -L "$2" ]; then
+        [ -f "$2" ] && [ -s "$2" ] && [ ! -L "$2" ] || fail "Invalid backup: $2"
+    else
+        cp -p "$1" "$2" || fail "Backup failed: $1"
+        cmp -s "$1" "$2" || fail "Backup verification failed: $1"
+        log "Backup: $2"
+    fi
+}
+
+SUMS="$APP/checksums.txt"
+HAVE_MD5=0
+command -v md5sum >/dev/null 2>&1 && HAVE_MD5=1
+
+md5f() {
+    if [ "$HAVE_MD5" = 1 ]; then md5sum "$1" 2>/dev/null | awk '{print $1}'
+    else md5 -q "$1" 2>/dev/null; fi
+}
+
+lookup_sum() {
+    [ -f "$SUMS" ] || return 1
+    awk -v f="$1" '$3==f {print $1, $2; exit}' "$SUMS"
+}
+
+install_file() { # $1=filename in $APP, $2=dest path, $3=sig file (optional)
+    _name="$1"; _dst="$2"; _sig="$3"
+    _src="$APP/$_name"
+    _dir=$(dirname "$_dst")
+    _sum=$(lookup_sum "$_name" 2>/dev/null || :)
+    if [ -n "$_sum" ] && [ "$_sum" != "${_sum#* }" ]; then
+        _emd5=${_sum%% *}; _esz=${_sum#* }
+    else
+        _emd5=""; _esz=""
+    fi
+
+    if [ -f "$_dst" ] && [ -n "$_esz" ]; then
+        _dsz=$(wc -c < "$_dst" 2>/dev/null | tr -d ' ')
+        if [ "$_dsz" = "$_esz" ]; then
+            if [ -n "$_sig" ] && [ -f "$_sig" ] && [ "$(cat "$_sig" 2>/dev/null)" = "$_emd5:$_esz" ]; then
+                log "Skip unchanged $_name"
+                return 0
+            fi
+            if [ "$HAVE_MD5" = 1 ] && [ -n "$_emd5" ]; then
+                _dmd5=$(md5sum "$_dst" 2>/dev/null | awk '{print $1}')
+                if [ "$_dmd5" = "$_emd5" ]; then
+                    [ -n "$_sig" ] && printf '%s:%s\n' "$_emd5" "$_esz" > "$_sig" 2>/dev/null || :
+                    log "Skip unchanged $_name (md5 match)"
+                    return 0
+                fi
+            fi
+        fi
+    fi
+
+    _stage=$(mktemp "$_dir/.${_name}.XXXXXX") || fail "Cannot stage $_name"
+    TMP="$_stage"
+    cp -f "$_src" "$TMP" || fail "Copy $_name failed"
+    if [ "$HAVE_MD5" = 1 ] && [ -n "$_emd5" ] && [ -n "$_esz" ]; then
+        _tsz=$(wc -c < "$TMP" 2>/dev/null | tr -d ' ')
+        _tmd5=$(md5sum "$TMP" 2>/dev/null | awk '{print $1}')
+        [ "$_tsz" = "$_esz" ] && [ "$_tmd5" = "$_emd5" ] || fail "Verify md5/size failed: $_name"
+    else
+        cmp -s "$_src" "$TMP" || fail "Verify failed: $_name"
+    fi
+    mv -f "$TMP" "$_dst" || fail "Cannot replace $_dst"
+    TMP=""
+    [ -n "$_sig" ] && [ -n "$_emd5" ] && [ -n "$_esz" ] && printf '%s:%s\n' "$_emd5" "$_esz" > "$_sig" 2>/dev/null || :
+    return 0
+}
+
+# ==============================================================================
+# CarPlay HUD .so hook (sm.conf / sm_WCP.conf / devmgr_config_master.xml)
+# ==============================================================================
+original_reset() {
+    [ -f "$1" ] || return 0
+    awk '/<service[[:space:]]/ && /name[[:space:]]*=[[:space:]]*"jciCARPLAY"/ {
+        if (match($0, /reset_board[[:space:]]*=[[:space:]]*"[^"]*"/)) {
+            v=substr($0,RSTART,RLENGTH); sub(/^[^"]*"/,"",v); sub(/".*$/,"",v); print v
+        }
+    }' "$1"
+}
+
+# "yes" if the jciCARPLAY service in file $1 already declares LD_LIBRARY_PATH.
+original_ldlib() {
+    [ -f "$1" ] || return 0
+    awk '/<service[[:space:]]/ && /name[[:space:]]*=[[:space:]]*"jciCARPLAY"/ {active=1}
+         active && /env_name[[:space:]]*=[[:space:]]*"LD_LIBRARY_PATH"/ {print "yes"; exit}
+         active && /<\/service[[:space:]]*>/ {exit}' "$1"
+}
+
+# patch_sm <conf> <reset_board|""> [service=jciCARPLAY] [hook=$CPHUD_HOOK]
+# Non-jciCARPLAY services (bds): no reset_board / LD_LIBRARY_PATH edits; service missing = unchanged.
+patch_sm() {
+    awk -v mode="$MODE" -v hook="${4:-$CPHUD_HOOK}" -v reset="$2" -v svc="${3:-jciCARPLAY}" -v hadlib="$HADLIB" '
+    function emit(    i,j,n,line,v,first,lp,libs,k,seen,part) {
+        first=0; lp=0; libs=""
+        for (i=1;i<=lines;i++) {
+            line=block[i]
+            if (line ~ /env_name[[:space:]]*=[[:space:]]*"LD_LIBRARY_PATH"/) lp=1
+            if (line ~ /env_name[[:space:]]*=[[:space:]]*"LD_PRELOAD"/) {
+                if (line !~ /env_value[[:space:]]*=[[:space:]]*"[^"]*"/) {bad=1; return}
+                if (!first) first=i
+                v=line; sub(/^.*env_value[[:space:]]*=[[:space:]]*"/,"",v); sub(/".*$/,"",v)
+                n=split(v,part,/[[:space:]:]+/)
+                for(j=1;j<=n;j++) if(part[j]!="" && part[j]!=hook && !seen[part[j]]++)
+                    libs=sprintf("%s%s%s",libs,(libs=="" ? "" : " "),part[j])
+            }
+        }
+        if(mode=="install" || mode=="update") libs=sprintf("%s%s",hook,(libs=="" ? "" : " " libs))
+        for(i=1;i<=lines;i++) {
+            line=block[i]
+            if(i==1 && svc=="jciCARPLAY") {
+                if(mode=="install" || mode=="update") sub(/reset_board[[:space:]]*=[[:space:]]*"[^"]*"/,"reset_board=\"no\"",line)
+                else if(reset=="yes" || reset=="no") sub(/reset_board[[:space:]]*=[[:space:]]*"[^"]*"/,"reset_board=\"" reset "\"",line)
+            }
+            if(line ~ /env_name[[:space:]]*=[[:space:]]*"LD_PRELOAD"/) {
+                if(i==first && libs!="") {
+                    sub(/env_value[[:space:]]*=[[:space:]]*"[^"]*"/,"env_value=\"" libs "\"",line); print line
+                }
+            } else if (mode=="uninstall" && svc=="jciCARPLAY" && hadlib!="yes" && line ~ /env_name[[:space:]]*=[[:space:]]*"LD_LIBRARY_PATH"/ && line ~ /env_value[[:space:]]*=[[:space:]]*"\/jci\/lib:\/usr\/lib"/) {
+                # drop the LD_LIBRARY_PATH we added on install -> clean uninstall
+            } else print line
+            if(i==1 && (mode=="install" || mode=="update")) {
+                if(!first) print "            <environ_var env_name=\"LD_PRELOAD\" env_value=\"" hook "\"/>"
+                if(!lp && svc=="jciCARPLAY") print "            <environ_var env_name=\"LD_LIBRARY_PATH\" env_value=\"/jci/lib:/usr/lib\"/>"
+            }
+        }
+    }
+    /<service[[:space:]]/ && $0 ~ ("name[[:space:]]*=[[:space:]]*\"" svc "\"") {active=1; lines=0; targets++}
+    active {
+        block[++lines]=$0
+        if($0 ~ /<\/service[[:space:]]*>/) {emit(); active=0}
+        next
+    }
+    {print}
+    END {if(active || targets>1 || (targets!=1 && svc=="jciCARPLAY") || bad) exit 1}
+    ' "$1"
+}
+
+# Hook the .so into jciCARPLAY (sm.conf / sm_WCP.conf) and NaviSupported=TRUE.
+# Also installs/updates the .so itself and, with MODE=uninstall, un-hooks and
+# restores the originals. Uses $MODE (install|update|uninstall).
+cphud_apply() {
+    LIB_INSTALLED=0
+    for CONF in /jci/sm/sm.conf /jci/sm/sm_WCP.conf; do
+        [ -f "$CONF" ] || continue
+        [ ! -L "$CONF" ] || fail "Config is a symbolic link: $CONF"
+        BAK="/data_persist/$(basename "$CONF").bak_precphud"
+        if [ "$MODE" = install ] || [ "$MODE" = update ]; then backup_once "$CONF" "$BAK"; fi
+        RESET=$(original_reset "$BAK")
+        HADLIB=$(original_ldlib "$BAK")
+        STAGE=$(mktemp "${CONF}.cphud.XXXXXX") || fail "Cannot stage $CONF"
+        TMP="$STAGE"
+        cp -p "$CONF" "$TMP" || fail "Cannot preserve permissions: $CONF"
+        HADLIB="$HADLIB" patch_sm "$CONF" "$RESET" > "$TMP" || fail "Cannot parse jciCARPLAY in $CONF"
+        if { [ "$MODE" = install ] || [ "$MODE" = update ]; } && [ "$LIB_INSTALLED" != 1 ]; then
+            mkdir -p "$CPHUD_DIR" || fail "Cannot create $CPHUD_DIR"
+            install_file "libpatch-blmjcicarplay.so" "$CPHUD_HOOK" ""
+            chmod 0644 "$CPHUD_HOOK" 2>/dev/null || :
+            LIB_INSTALLED=1
+            TMP="$STAGE"   # install_file reuses/clears the global TMP -> restore our staged conf
+        fi
+        mv -f "$STAGE" "$CONF" || fail "Cannot replace $CONF"
+        TMP=""
+        log "Updated jciCARPLAY in $CONF"
+    done
+
+    if [ -f "$MASTER" ]; then
+        MBAK="/data_persist/$(basename "$MASTER").bak_precphud"
+        NAV=""
+        if [ "$MODE" = install ] || [ "$MODE" = update ]; then
+            backup_once "$MASTER" "$MBAK"
+            NAV=TRUE
+        elif [ -f "$MBAK" ]; then
+            NAV=$(awk '
+                {s=s $0 "\n"}
+                END {if(match(s,/<name>[[:space:]]*NaviSupported[[:space:]]*<\/name>[[:space:]]*<value>[[:space:]]*(TRUE|FALSE)[[:space:]]*<\/value>/)) {
+                    v=substr(s,RSTART,RLENGTH); sub(/^.*<value>[[:space:]]*/,"",v); sub(/[[:space:]]*<\/value>.*$/,"",v); print v
+                }}' "$MBAK")
+        fi
+        if [ "$NAV" = TRUE ] || [ "$NAV" = FALSE ]; then
+            STAGE=$(mktemp "${MASTER}.cphud.XXXXXX") || fail "Cannot stage $MASTER"
+            TMP="$STAGE"
+            cp -p "$MASTER" "$TMP" || fail "Cannot preserve permissions: $MASTER"
+            awk -v value="$NAV" '
+                {s=s $0 "\n"}
+                END {
+                    n=gsub(/<name>[[:space:]]*NaviSupported[[:space:]]*<\/name>[[:space:]]*<value>[[:space:]]*(TRUE|FALSE)[[:space:]]*<\/value>/,
+                        "<name>NaviSupported</name><value>" value "</value>",s)
+                    if(n!=1) exit 1
+                    printf "%s",s
+                }' "$MASTER" > "$TMP" || fail "NaviSupported missing or ambiguous"
+            mv -f "$TMP" "$MASTER" || fail "Cannot replace $MASTER"
+            TMP=""
+            log "NaviSupported=$NAV"
+        else
+            log "No original NaviSupported value available; left unchanged"
+        fi
+    fi
+
+}
+
+# ==============================================================================
+# btle_shim hook on bds (sm.conf / sm_WCP.conf)
+# ==============================================================================
+# bds_state <conf> -> "targets=N ours=N legacy=N foreign=N bad=N"
+bds_state() {
+    awk -v mark="$BTLE_MARK" -v leg="$BTLE_LEGACY" '
+    function isbds(s) { return (s ~ /<service[[:space:]]/ && s ~ /name[[:space:]]*=[[:space:]]*"bds"/) }
+    BEGIN {t=0;o=0;l=0;f=0;bad=0;act=0}
+    {
+        if (isbds($0)) { t++; act=1; if ($0 ~ /\/>[[:space:]]*$/ || $0 !~ />/) bad++ }
+        if (act && $0 ~ /env_name[[:space:]]*=[[:space:]]*"LD_PRELOAD"/) {
+            if (index($0, mark)) o++
+            else if (index($0, leg)) l++
+            else f++
+        }
+        if (act && $0 ~ /<\/service[[:space:]]*>/) act=0
+    }
+    END { if (act) bad++; printf "targets=%d ours=%d legacy=%d foreign=%d bad=%d\n", t, o, l, f, bad }
+    ' "$1"
+}
+st_get() {
+    printf '%s\n' "$1" | tr ' ' '\n' | awk -F= -v k="$2" '$1==k {print $2}'
+}
+
+# bds_edit <conf> add|del -> new content on stdout.
+bds_edit() {
+    awk -v mode="$2" -v hook="$BLIB" -v mark="$BTLE_MARK" -v leg="$BTLE_LEGACY" '
+    function isbds(s) { return (s ~ /<service[[:space:]]/ && s ~ /name[[:space:]]*=[[:space:]]*"bds"/) }
+    BEGIN {act=0}
+    {
+        if (act && $0 ~ /env_name[[:space:]]*=[[:space:]]*"LD_PRELOAD"/ &&
+            (index($0, mark) || index($0, leg))) next
+        print
+        if (isbds($0)) {
+            act=1
+            if (mode=="add") print "            <environ_var env_name=\"LD_PRELOAD\" env_value=\"" hook "\"/> " mark
+        }
+        if (act && $0 ~ /<\/service[[:space:]]*>/) act=0
+    }
+    ' "$1"
+}
+
+btle_apply_edit() {
+    _c=$1; _m=$2
+    _s=$(mktemp "${_c}.btle.XXXXXX") || fail "Cannot stage $_c"
+    TMP="$_s"
+    cp -p "$_c" "$_s" || fail "Cannot preserve permissions: $_c"
+    bds_edit "$_c" "$_m" > "$_s" || fail "Cannot edit $_c"
+    [ -s "$_s" ] || fail "Empty result for $_c"
+    _ns=$(bds_state "$_s")
+    case "$_m" in
+        add) [ "$(st_get "$_ns" ours)" = 1 ] && [ "$(st_get "$_ns" foreign)" = 0 ] && [ "$(st_get "$_ns" legacy)" = 0 ] \
+               || fail "Edit verification failed for $_c ($_ns)" ;;
+        del) [ "$(st_get "$_ns" ours)" = 0 ] && [ "$(st_get "$_ns" legacy)" = 0 ] \
+               || fail "Edit verification failed for $_c ($_ns)" ;;
+    esac
+    mv -f "$_s" "$_c" || fail "Cannot replace $_c"
+    TMP=""
+}
+
+btle_backup_conf() {
+    _n=$(basename "$1")
+    if [ -e "$BBAK/$_n.orig" ] || [ -L "$BBAK/$_n.orig" ]; then
+        [ -f "$BBAK/$_n.orig" ] && [ -s "$BBAK/$_n.orig" ] && [ ! -L "$BBAK/$_n.orig" ] || fail "Invalid backup: $BBAK/$_n.orig"
+        return 0
+    fi
+    cp -p "$1" "$BBAK/$_n.orig" || fail "Backup failed: $1"
+    cmp -s "$1" "$BBAK/$_n.orig" || fail "Backup verification failed: $1"
+    md5f "$1" > "$BBAK/$_n.orig.md5"
+    log "Backup: $BBAK/$_n.orig"
+}
+
+
+# ==============================================================================
+# Legacy cleanup, Settings row, install / uninstall
+# ==============================================================================
+# Remove the pre-merge architecture (separate splimd daemon, splimctl listener,
+# splimd_start.sh supervisor, autorun line, /data_persist/splim). Idempotent and
+# silent when nothing is there. Patterns are exact paths so run.sh is never hit.
+legacy_cleanup() {
+    # Lane Test was removed from the product: drop any leftover binary from earlier installs.
+    rm -f /tmp/lanetest "$MOD_DIR/lanetest" "$MOD_DIR/.lanetest.sig" 2>/dev/null || :
+    pkill -f "$MOD_DIR/splimd_start.sh" 2>/dev/null || :
+    pkill -f "$MOD_DIR/splimctl" 2>/dev/null || :
+    pkill -f "$MOD_DIR/splimd " 2>/dev/null || :
+    pkill -x splimctl 2>/dev/null || :
+    pkill -x splimd 2>/dev/null || :
+    autorun_remove
+    rm -f "$MOD_DIR/splimd" "$MOD_DIR/splimctl" "$MOD_DIR/splimd_start.sh" \
+        "$MOD_DIR/.splimd.sig" "$MOD_DIR/.splimctl.sig" "$MOD_DIR/.splimd_start.sh.sig" 2>/dev/null || :
+    rm -f "$OUTFILE" "$OUTFILE.tmp" 2>/dev/null || :
+    rm -rf "$MOD_DIR/.splimd.lock" 2>/dev/null || :
+    rmdir /tmp/splimd.lock 2>/dev/null || :
+    return 0
+}
+# Used only for cleanup of legacy installs (old autorun line launching splimd_start.sh).
+autorun_remove() {
+    [ -f "$AUTORUN" ] || return 0
+    if grep -q "splimd_start.sh" "$AUTORUN"; then
+        TMP=$(mktemp "$AUTORUN.splimd.XXXXXX") || fail "Cannot create temp autorun"
+        grep -v "splimd_start.sh" "$AUTORUN" > "$TMP" || :
+        chmod +x "$TMP" 2>/dev/null || :
+        mv -f "$TMP" "$AUTORUN" || fail "Cannot replace autorun"
+        TMP=""
+    fi
+    if [ "$(grep -v '^#' "$AUTORUN" | grep -cv '^[[:space:]]*$')" = 0 ]; then
+        rm -f "$AUTORUN"
+    fi
+}
+
+settings_row_install() {
+    [ -f "$VEHJS" ] || { log "Missing $VEHJS -> skip Settings row"; return 0; }
+    if grep -q "SplimdSource" "$VEHJS" 2>/dev/null; then
+        if sh "$SETROW" current "$VEHJS" >/dev/null 2>&1; then
+            log "Settings row already installed -> kept"
+            return 0
+        fi
+        # Ban va cu (row nam sai list, khong hien) -> nang cap, khong hoi lai
+        OUT=$(sh "$SETROW" install "$VEHJS" 2>&1)
+        log "settings-row (upgrade): $OUT"
+        return 0
+    fi
+    if [ -x /jci/tools/jci-dialog ]; then
+        killall -q jci-dialog 2>/dev/null || :
+        /jci/tools/jci-dialog --question --title="$MOD_NAME" \
+            --text="Add 'Speed data' (Waze/Vietmap/Off) row to\nSettings > AD-Disp?\n(Modifies GUI file; skipped safely if version differs; restored on uninstall.)" \
+            --ok-label="Add" --cancel-label="Skip" || return 0
+    fi
+    if ! sh "$SETROW" check "$VEHJS" >/dev/null 2>&1; then
+        log "settings-row check failed -> skipped: $(sh "$SETROW" check "$VEHJS" 2>&1 | tr '\n' ' ')"
+        message "Settings row needs firmware 74.00.324A.\nSkipped Settings row; speed limit still works (default config)."
+        sleep 3
+        return 0
+    fi
+    OUT=$(sh "$SETROW" install "$VEHJS" 2>&1)
+    log "settings-row: $OUT"
+}
+settings_row_uninstall() {
+    SR="$SETROW"; [ -f "$SR" ] || SR="$APP/settings-row.sh"
+    [ -f "$SR" ] && [ -f "$VEHJS" ] || return 0
+    sh "$SR" uninstall "$VEHJS" >/dev/null 2>&1 || :
+    log "settings-row: restored vehsettingsApp.js (if previously patched)"
+}
+
+
+run_install() {
+    # Preflight: everything is verified BEFORE the first change (fail-closed).
+    for f in $REQUIRED; do
+        [ -f "$APP/$f" ] && [ -s "$APP/$f" ] && [ -r "$APP/$f" ] || fail "Missing/corrupt USB file: app/$f"
+        if [ -f "$SUMS" ]; then
+            _sum=$(lookup_sum "$f" 2>/dev/null || :)
+            if [ -n "$_sum" ] && [ "$_sum" != "${_sum#* }" ]; then
+                _emd5=${_sum%% *}; _esz=${_sum#* }
+                [ "$(wc -c < "$APP/$f" | tr -d ' ')" = "$_esz" ] || fail "Size mismatch: app/$f"
+                if [ "$HAVE_MD5" = 1 ]; then
+                    [ "$(md5sum "$APP/$f" 2>/dev/null | awk '{print $1}')" = "$_emd5" ] || fail "MD5 mismatch: app/$f"
+                fi
+            fi
+        fi
+    done
+    [ -f "$MASTER" ] || fail "Missing $MASTER"
+    HOOKABLE=""
+    for c in $CONFS; do
+        [ -f "$c" ] || continue
+        [ ! -L "$c" ] || fail "Config is a symbolic link: $c"
+        grep -q 'name[[:space:]]*=[[:space:]]*"bds"' "$c" 2>/dev/null || continue
+        S=$(bds_state "$c")
+        [ "$(st_get "$S" targets)" = 1 ] && [ "$(st_get "$S" bad)" = 0 ] || fail "Cannot parse bds in $c ($S)"
+        [ "$(st_get "$S" foreign)" = 0 ] || fail "bds in $c already has a foreign LD_PRELOAD; refusing (nothing changed)"
+        HOOKABLE="$HOOKABLE $c"
+    done
+
+    legacy_cleanup
+    cphud_apply            # install/update the .so + hook jciCARPLAY + NaviSupported
+
+    mkdir -p "$BBAK" || fail "Cannot create $BBAK"
+    install_file "libbtle_shim.so" "$BLIB" ""
+    chmod 0644 "$BLIB" 2>/dev/null || :
+    for c in $HOOKABLE; do
+        _n=$(basename "$c")
+        btle_backup_conf "$c"
+        S=$(bds_state "$c")
+        if [ "$(st_get "$S" ours)" = 1 ] && [ "$(st_get "$S" legacy)" = 0 ]; then
+            log "bds hook already present in $c (kept)"
+            [ -f "$BBAK/$_n.written.md5" ] || md5f "$c" > "$BBAK/$_n.written.md5"
+            continue
+        fi
+        btle_apply_edit "$c" add
+        md5f "$c" > "$BBAK/$_n.written.md5"
+        log "Hooked bds in $c"
+    done
+    if [ -f "$APP/enable_snoop" ]; then
+        : > "$BDIR/btle_snoop" && log "HCI snoop enabled (btle_snoop created)" || log "WARN: cannot create btle_snoop"
+    fi
+    if [ -f "$APP/btle_addr.txt" ]; then
+        _addr=$(head -n1 "$APP/btle_addr.txt" 2>/dev/null | tr -d ' \t\r\n')
+        if [ -n "$_addr" ]; then
+            printf '%s\n' "$_addr" > "$BDIR/addr" && log "BLE address set from payload: $_addr" || log "WARN: cannot write $BDIR/addr"
+        fi
+    fi
+    if [ -f "$BTLE_LEGACY" ]; then
+        rm -f "$BTLE_LEGACY"
+        log "Removed legacy $BTLE_LEGACY"
+    fi
+
+    mkdir -p "$MOD_DIR" || fail "Cannot create $MOD_DIR"
+    for f in $REQUIRED $OPTIONAL; do
+        [ "$f" = "libpatch-blmjcicarplay.so" ] && continue
+        [ "$f" = "libbtle_shim.so" ] && continue
+        [ -f "$APP/$f" ] || continue
+        install_file "$f" "$MOD_DIR/$f" "$MOD_DIR/.$f.sig"
+    done
+    chmod +x "$MOD_DIR/settings-row.sh" 2>/dev/null || :
+    rm -f "$MOD_DIR/vn_lanes.idx" "$MOD_DIR/.vn_lanes.idx.sig" 2>/dev/null || :  # legacy single lanes idx
+
+    # Defaults only if absent: keep the user's Settings choice across updates.
+    if [ ! -s "$MOD_DIR/config" ]; then
+        printf 'enabled=1\nsource=waze\nlanes=1\nautostreet=0\n' > "$MOD_DIR/config" || fail "Cannot write $MOD_DIR/config"
+    fi
+
+    settings_row_install
+    DONE_NOTE="\nA reboot is required to load the new HUD library."
+    log "$MODE finished"
+    dump_runtime_diag
+}
+
+run_uninstall() {
+    legacy_cleanup
+    settings_row_uninstall
+    cphud_apply            # MODE=uninstall: un-hook jciCARPLAY, restore NaviSupported
+    for c in $CONFS; do
+        [ -f "$c" ] && [ ! -L "$c" ] || continue
+        grep -q 'name[[:space:]]*=[[:space:]]*"bds"' "$c" 2>/dev/null || continue
+        S=$(bds_state "$c")
+        if [ "$(st_get "$S" ours)" != 0 ] || [ "$(st_get "$S" legacy)" != 0 ]; then
+            btle_apply_edit "$c" del
+            log "Removed btle_shim hook from $c"
+        fi
+    done
+    for c in $CONFS; do
+        [ -f "$c" ] || continue
+        if grep -q 'libbtle_shim' "$c" 2>/dev/null; then
+            fail "Reference to libbtle_shim remains in $c"
+        fi
+    done
+    if [ -f "$BTLE_LEGACY" ]; then
+        rm -f "$BTLE_LEGACY"
+        log "Removed legacy $BTLE_LEGACY"
+    fi
+    rm -rf "$BDIR" || fail "Cannot remove $BDIR"
+    rm -f "$CPHUD_HOOK" "$CPHUD_BAK" || fail "Cannot remove HUD library"
+    rmdir "$CPHUD_DIR" 2>/dev/null || :
+    # autostreet.state lives in MOD_DIR (removed below). NOTE: the shell cannot restore CHudNavigation
+    # (needs the settings client API inside jciCARPLAY); if the car was left on Lane+TBT (3) the user
+    # sets it back via Settings > Display Information > Navigation.
+    [ -d "$MOD_DIR" ] && rm -rf "$MOD_DIR"
+    DONE_NOTE="\nCarPlay HUD and speed limit were removed."
+    log "uninstall finished"
+}
+
+case "$MODE" in
+    install|update) run_install ;;
+    uninstall)      run_uninstall ;;
+esac
+
+case "$MODE" in
+    install)   DONE_LBL="Install" ;;
+    update)    DONE_LBL="Update" ;;
+    uninstall) DONE_LBL="Uninstall" ;;
+    *)         DONE_LBL="$MODE" ;;
+esac
+sync
+log "$MODE complete; backups retained in /data_persist"
+message "$DONE_LBL complete!$DONE_NOTE\nYou can remove the USB drive.\nRebooting in 5 seconds..."
+sleep 5
+killall -q jci-dialog 2>/dev/null || :
+cleanup
+ROOT_CHANGED=0
+LOCKED=0
+sync
+reboot || fail "Reboot failed"
+exit 0

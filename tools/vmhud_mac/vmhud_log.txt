@@ -1,0 +1,112 @@
+[2026-12-14 13:18:57.273] vmhud_usb khoi dong; USB=0x2357:0x0604 addr=F2:A1:3C:5D:7E:9B name=VIETMAP_HUD_H50
+[2026-12-14 13:18:57.273] Opening USB transport: usb:0x2357:0x0604
+[2026-12-14 13:18:57.299] Powering on...
+[2026-12-14 13:18:57.363] LE Random Address set: F2:A1:3C:5D:7E:9B
+[2026-12-14 13:18:57.363] Advertising data (26 bytes): 0201060503f0ffffff1009564945544d41505f4855445f483530
+[2026-12-14 13:18:57.371] Dang quang ba (name="VIETMAP_HUD_H50", service=FFFF, addr=F2:A1:3C:5D:7E:9B)
+[2026-12-14 13:18:57.371] H50 BLE peripheral running. Ctrl+C to stop.
+[2026-12-14 13:19:03.410] Connected: 49:8E:64:0A:47:CE
+[2026-12-14 13:19:03.961] Subscription: notify=True, indicate=False
+[2026-12-14 13:19:04.951] h50: write data (16 bytes): da107471ca19582665089e032dda3450
+[2026-12-14 13:19:04.953] h50: handshake step 1 cmd=0xFB -> 'MACPROBE'
+[2026-12-14 13:19:05.011] h50: write data (16 bytes): 812d9f60c6fbb7417ed4145c21cf4d5c
+[2026-12-14 13:19:05.011] h50: handshake step 2 cmd=0xFC -> '0.0.0;0.0.0;H50;H50Protocol;'
+[2026-12-14 13:19:05.071] h50: write data (16 bytes): 0ac49720a27a9e74fb1eaa2c87736fa2
+[2026-12-14 13:19:05.071] h50: handshake step 3 cmd=0x24 -> '0.0.0;NONE'
+[2026-12-14 13:19:05.131] h50: write data (16 bytes): e46a883da34cd321f584fbd9e8e2ae8d
+[2026-12-14 13:19:05.131] h50: ignored cmd 0x23 (firmware no-op)
+[2026-12-14 13:19:05.431] h50: write data (16 bytes): abb77b497ba49485425d28e4b8d5ff2d
+[2026-12-14 13:19:05.431] h50: ignored cmd 0x08 (firmware no-op)
+[2026-12-14 13:19:05.641] h50: write data (16 bytes): 5f5610bf43628c54ebc344a2799f3f60
+[2026-12-14 13:19:05.641] h50: ignored cmd 0x0D (firmware no-op)
+[2026-12-14 13:19:05.791] h50: write data (16 bytes): a3fdc03515d53d4067610ffd8dc4352e
+[2026-12-14 13:19:05.791] h50: ignored cmd 0x0A (firmware no-op)
+[2026-12-14 13:19:05.971] h50: write data (16 bytes): ee59d80a37c2bb4d0e55ddb9d78f24c2
+[2026-12-14 13:19:05.971] h50: ignored cmd 0xA1 (firmware no-op)
+[2026-12-14 13:19:06.121] h50: write data (16 bytes): abb77b497ba49485425d28e4b8d5ff2d
+[2026-12-14 13:19:06.121] h50: ignored cmd 0x08 (firmware no-op)
+[2026-12-14 13:19:06.301] h50: write data (16 bytes): ff58d99f18e476828d8ef833353e646f
+[2026-12-14 13:19:06.301] h50: CMD02 speed limit=0 road=""
+[2026-12-14 13:19:06.451] h50: write data (32 bytes): 65b87dacd11750fc4477b0f6834afe2cdd4ea0dcdb568039a780ee52d0668c5f
+[2026-12-14 13:19:06.451] h50: ignored cmd 0x03 (firmware no-op)
+[2026-12-14 13:19:06.601] h50: write data (32 bytes): 926d1a84525ddd1473c6f257a2a346cf021f754df8413754a7d8eb6659b8b515
+[2026-12-14 13:19:06.601] h50: CMD06 ROUTE_CLEAR
+[2026-12-14 13:19:06.751] h50: write data (32 bytes): 2863ca324c481400bfd1a6950c6644e7c11771346833ffa666015e6293a3e8e5
+[2026-12-14 13:19:06.751] h50: ignored cmd 0x04 (firmware no-op)
+[2026-12-14 13:19:06.901] h50: write data (32 bytes): 114d041db233c0ee5d3ff84a25ea21ff835246d1aba125f9fb39da715b6970de
+[2026-12-14 13:19:06.901] h50: ignored cmd 0x05 (firmware no-op)
+[2026-12-14 13:19:07.051] h50: write data (16 bytes): 201518d5f502055d594ecbc36f996221
+[2026-12-14 13:19:07.051] h50: ignored cmd 0x08 (firmware no-op)
+[2026-12-14 13:19:09.026] Disconnected: reason=0x13
+[2026-12-14 13:19:16.090] Connected: 49:8E:64:0A:47:CE
+[2026-12-14 13:19:16.640] Subscription: notify=True, indicate=False
+[2026-12-14 13:19:16.640] Subscription: notify=True, indicate=False
+[2026-12-14 13:19:17.646] h50: write data (16 bytes): c7fda5414f316cb588d2fe7c3bbca968
+[2026-12-14 13:19:17.646] h50: handshake step 1 cmd=0xFB -> 'MACPROBE'
+[2026-12-14 13:19:18.696] h50: write data (16 bytes): 1aca6f21bc92627c98355ce9f5766f54
+[2026-12-14 13:19:18.696] h50: handshake step 2 cmd=0xFC -> '0.0.0;0.0.0;H50;H50Protocol;'
+[2026-12-14 13:19:18.756] h50: write data (16 bytes): 18d586d72b6042d124b19895cac097c1
+[2026-12-14 13:19:18.757] h50: handshake step 3 cmd=0x24 -> '0.0.0;NONE'
+[2026-12-14 13:19:18.816] h50: write data (16 bytes): f9388e3664bc587f80a3ed827cc209a7
+[2026-12-14 13:19:18.816] h50: ignored cmd 0x23 (firmware no-op)
+[2026-12-14 13:19:19.116] h50: write data (16 bytes): abeb03b19f754b417ab5e5a92f7d004f
+[2026-12-14 13:19:19.116] h50: ignored cmd 0x08 (firmware no-op)
+[2026-12-14 13:19:19.296] h50: write data (16 bytes): cd09aeec09045e1f12a872ddb2e955b7
+[2026-12-14 13:19:19.296] h50: ignored cmd 0x0D (firmware no-op)
+[2026-12-14 13:19:19.446] h50: write data (16 bytes): c1b356f07347f1f9cd6ae5868ad6ab94
+[2026-12-14 13:19:19.446] h50: ignored cmd 0x0A (firmware no-op)
+[2026-12-14 13:19:19.626] h50: write data (16 bytes): 8a55fc875845530bccdf41a39a496bfb
+[2026-12-14 13:19:19.626] h50: ignored cmd 0xA1 (firmware no-op)
+[2026-12-14 13:19:19.776] h50: write data (16 bytes): abeb03b19f754b417ab5e5a92f7d004f
+[2026-12-14 13:19:19.776] h50: ignored cmd 0x08 (firmware no-op)
+[2026-12-14 13:19:19.926] h50: write data (16 bytes): 3483241083c26f47f6e4adf70f0115c5
+[2026-12-14 13:19:19.926] h50: CMD02 speed limit=0 road=""
+[2026-12-14 13:19:20.076] h50: write data (32 bytes): 7c42937b63d612a527c03c9a684a52b5f027d074b10f32d634057408399a040c
+[2026-12-14 13:19:20.076] h50: ignored cmd 0x03 (firmware no-op)
+[2026-12-14 13:19:20.226] h50: write data (32 bytes): 00dac2ef19e4d97c8694b4ce9a272e3ca6e02c251915e03c3d6ec82b73cab2d9
+[2026-12-14 13:19:20.226] h50: CMD06 ROUTE_CLEAR
+[2026-12-14 13:19:20.376] h50: write data (32 bytes): 3e10f87163ebe4e1f75c7d531b1d1213c23bf2ff8bffc7858bec50a59ebd9924
+[2026-12-14 13:19:20.376] h50: ignored cmd 0x04 (firmware no-op)
+[2026-12-14 13:19:20.526] h50: write data (32 bytes): a66db558b56f8fc1f19b59653dc90af414bf8cd806d3f2a8098337ac6f1762b7
+[2026-12-14 13:19:20.526] h50: ignored cmd 0x05 (firmware no-op)
+[2026-12-14 13:19:20.676] h50: write data (16 bytes): abeb03b19f754b417ab5e5a92f7d004f
+[2026-12-14 13:19:20.676] h50: ignored cmd 0x08 (firmware no-op)
+[2026-12-14 13:19:23.826] h50: write data (16 bytes): d1978709d09301553cfd0ba705033e2a
+[2026-12-14 13:19:23.826] h50: ignored cmd 0x23 (firmware no-op)
+[2026-12-14 13:19:28.806] h50: write data (16 bytes): e257b5af04c704e010de79b7d3be3669
+[2026-12-14 13:19:28.807] h50: ignored cmd 0x23 (firmware no-op)
+[2026-12-14 13:19:33.486] h50: write data (16 bytes): 146da8efb63085f402fa91a83a030b72
+[2026-12-14 13:19:33.487] h50: ignored cmd 0x08 (firmware no-op)
+[2026-12-14 13:19:33.637] h50: write data (48 bytes): 6a72bf49c49d383f142719b394c7e73577256e01d7836b1a145fd1e8b26b9501
+[2026-12-14 13:19:33.637] h50: CMD06 route dir=right(0x20) dist=200m road="Chếch sang bên phải"
+[2026-12-14 13:19:33.786] h50: write data (32 bytes): 6bd33a5f0ee93ba9ba1e30bc87a8502a0e06751e655cb6359fe63cc23676f75c
+[2026-12-14 13:19:33.786] h50: ignored cmd 0x04 (firmware no-op)
+[2026-12-14 13:19:34.296] h50: write data (16 bytes): 384411cba6bab464f6050f3ac6679f1c
+[2026-12-14 13:19:34.296] h50: ignored cmd 0x08 (firmware no-op)
+[2026-12-14 13:19:34.626] h50: write data (48 bytes): df0fa9cffa92bae802adcfb07ec3ce3829fd073ff3ab27e4bcb1bccd6ca43b1b
+[2026-12-14 13:19:34.627] h50: CMD06 route dir=right(0x20) dist=150m road="Chếch sang bên phải"
+[2026-12-14 13:19:34.776] h50: write data (32 bytes): e87bed21f9b82a1fd81fc996ad557ef5e58b71543d9ae332bc39e7f1b9909c12
+[2026-12-14 13:19:34.776] h50: ignored cmd 0x04 (firmware no-op)
+[2026-12-14 13:19:43.621] h50: write data (48 bytes): 050bb6e90e08097bd596e41b76b62b7bc6e468b3ef672a251aa365ea095d4091
+[2026-12-14 13:19:43.622] h50: CMD06 route dir=right(0x20) dist=200m road="Chếch sang bên phải"
+[2026-12-14 13:19:43.802] h50: write data (32 bytes): a8563b21ebea7814a52596496e7bafc40667486cb1cb3bd063ce306f5042f5c8
+[2026-12-14 13:19:43.802] h50: ignored cmd 0x04 (firmware no-op)
+[2026-12-14 13:19:45.631] h50: write data (48 bytes): 4b838c1e8477fb412640fa3e642b69fb52268486e75bdce0814db0b1bcc45058
+[2026-12-14 13:19:45.632] h50: CMD06 route dir=right(0x20) dist=150m road="Chếch sang bên phải"
+[2026-12-14 13:19:45.781] h50: write data (32 bytes): 44aadf6f1f9e9a779be8470433315de0aef920b8d605bec90adfe91c11ee9c21
+[2026-12-14 13:19:45.782] h50: ignored cmd 0x04 (firmware no-op)
+[2026-12-14 13:19:52.621] h50: write data (32 bytes): 88a835f40343af9d6d46c31844d75a957e28e93d709e017b43a7748ea51ec830
+[2026-12-14 13:19:52.621] h50: ignored cmd 0x04 (firmware no-op)
+[2026-12-14 13:19:59.641] h50: write data (32 bytes): 4dac6f482f376b93d0f2dabb563f3ed6190f289c1744854592086be965fc01a7
+[2026-12-14 13:19:59.642] h50: ignored cmd 0x04 (firmware no-op)
+[2026-12-14 13:20:06.631] h50: write data (32 bytes): fb133abbf850fcc4f9d4d21dde91b76d09aca491effcaa2fbc386094f81c7628
+[2026-12-14 13:20:06.631] h50: ignored cmd 0x04 (firmware no-op)
+[2026-12-14 13:20:13.621] h50: write data (32 bytes): 61f3439faa30f387255db9b0230d70fc454ba3af5060930dbfa84f78813c7383
+[2026-12-14 13:20:13.621] h50: ignored cmd 0x04 (firmware no-op)
+[2026-12-14 13:20:21.631] h50: write data (48 bytes): 4252ad2f14a846038403a6f11698706658374042a632954888f14058dbb5f8cb
+[2026-12-14 13:20:21.632] h50: CMD06 route dir=right(0x20) dist=100m road="Chếch sang bên phải"
+[2026-12-14 13:20:21.782] h50: write data (32 bytes): 0c1e99b240f9daa64b167d38ce19edce225f2a648ee3678faa8c49d30694b8e7
+[2026-12-14 13:20:21.782] h50: ignored cmd 0x04 (firmware no-op)
+[2026-12-14 13:20:29.641] h50: write data (32 bytes): df84c01be1b110e516834c7d8d2641d9bcda9dcce7bbafb378732a9907d7e90f
+[2026-12-14 13:20:29.641] h50: ignored cmd 0x04 (firmware no-op)
+[2026-12-14 13:20:32.671] Disconnected: reason=0x13

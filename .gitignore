@@ -1,0 +1,17 @@
+# Dữ liệu nguồn & index sinh ra (lớn) — không commit
+*.pbf
+*.idx
+*.geojson
+waze-geojson.json
+
+# Kết quả build (make so / lanetest / host)
+/build/
+
+# Rác hệ thống
+.DS_Store
+*.tmp
+*.org
+
+# Python cache
+__pycache__/
+*.pyc

@@ -1,0 +1,108 @@
+HUD SPEED LIMIT - Giới hạn tốc độ lên HUD Mazda
+================================================
+
+Bộ cài USB cho Mazda Connect (CMU150, firmware 74.00.324A, đã root). CarPlay HUD
+và Giới hạn tốc độ là MỘT sản phẩm, một menu duy nhất:
+  Install/Update | Uninstall | Tools (Save Logs, Lane Test)
+(nhãn là "Update" nếu xe đã cài). Install/Update cài trọn bộ trong một lượt.
+
+CƠ CHẾ HOẠT ĐỘNG
+----------------
+Không còn daemon riêng. Toàn bộ bộ máy giới hạn tốc độ nằm TRONG thư viện
+libpatch-blmjcicarplay.so (đã gộp làm một), được nạp vào dịch vụ jciCARPLAY của xe:
+  - đọc GPS của xe (LDS D-Bus), khớp đường theo vị trí + HƯỚNG trên index bản đồ
+    /data_persist/splimd/vn_speed_waze.idx (Waze);
+  - đường có dữ liệu -> hiện đứng yên; đường KHÔNG có dữ liệu / đường đôi nhiều
+    làn suy luận -> nhấp nháy (1s hiện / 1s tắt);
+  - tự phục vụ dòng "Speed data" trong Settings (listener nội bộ 127.0.0.1:47653)
+    và lưu lựa chọn vào /data_persist/splimd/config (enabled=1, source=waze|vietmap).
+Vì vậy một lần Install/Update là cài đủ cả CarPlay HUD (.so + hook) lẫn Speed Limit.
+Cài xong xe tự khởi động lại để nạp thư viện mới.
+
+Cách USB tự chạy: file có tên dạng $(...).up chính là LỆNH mà firmware MZD thực
+thi khi quét USB (tên file dò ra /tmp/mnt/sdX/run.sh và chạy); jci-autoupdate là
+cờ kích auto-update. run.sh hiện menu cài/gỡ.
+
+
+CÀI ĐẶT
+--------
+- Xe ĐÃ hack/root màn:
+  1. Copy TOÀN BỘ file trong thư mục này vào USB (FAT32), giữ nguyên thư mục app/.
+  2. Cắm USB vào cổng USB số 1 của xe, đợi vài giây sẽ hiện hộp thoại.
+  3. Chọn Install (hoặc Update). Bộ cài kiểm tra trước, lỗi thì dừng không đổi gì.
+     Đợi vài giây, xe tự khởi động lại.
+- Nếu cắm USB không tự mở hộp thoại: dùng bộ cài app nào trước đây đã chạy tốt với
+  xe bạn, rồi copy run.sh và thư mục app vào đó.
+- Xe CHƯA hack/root màn: cần bàn phím cắm cổng USB số 2, vào nghe nhạc từ USB ->
+  Play -> đợi hiện Test screen -> Choose script -> Next -> mở Terminal, gõ:
+      cd /tmp/mnt/sda1      (hoặc sdb1/sdc1 tùy xe nhận USB nào)
+      sh run.sh
+  rồi chọn theo menu (1=Install/Update, 2=Uninstall, 3=Save Logs, 4=Lane Test).
+
+Cài lại / nâng cấp: chạy lại, chọn Update (idempotent). File config được GIỮ nguyên. Nếu xe còn
+bản cũ (daemon splimd/splimctl/splimd_start.sh + dòng autorun), bộ cài tự dọn sạch.
+
+
+GỠ BỎ
+-----
+Làm như trên, chọn Uninstall. Gỡ SẠCH mọi thứ: khôi phục Settings, gỡ hook
+(sm.conf, NaviSupported), xoá thư viện .so + backup cũ + /data_persist/splimd
+(index, config, log), dọn file bản cũ, rồi xe khởi động lại. Biển giới hạn tốc độ
+và điều hướng CarPlay HUD đều ngừng (cùng nằm trong thư viện).
+
+
+DÒNG CHỌN NGUỒN TRONG SETTINGS (tùy chọn)
+-----------------------------------------
+Khi Install/Update, bộ cài HỎI có muốn thêm MỘT dòng "Speed data" vào Settings > Vehicle (Xe)
+> HUD hay không. Mỗi lần chạm xoay vòng 3 trạng thái (Waze / Vietmap / HKT / Off) (nhãn tự đổi):
+
+     Speed data: Waze  (mặc định)  -> Waze, vn_speed_waze.idx
+     Speed data: Vietmap           -> Vietmap Live qua BLE
+     Speed data: HKT               -> nguồn HKT, vn_speed_hkt.idx + vn_lanes_hkt.idx
+     Speed data: OFF               -> tắt (HUD mất biển sau ~8s)
+
+  LƯU Ý: file Waze kèm theo CHỈ phủ khu vực HÀ NỘI và lân cận. Ra ngoài vùng đó mà
+  để nguồn Waze thì HUD không có biển. vn_speed_waze.idx là bắt buộc trên USB.
+
+  - Bộ cài vá file giao diện vehsettingsApp.js (TỰ backup .splimd.org). An toàn:
+    nếu file trên xe khác bản dự kiến (anchor không khớp) hoặc firmware khác
+    74.00.324A thì TỰ BỎ QUA, KHÔNG sửa gì - biển tốc độ vẫn chạy bình thường.
+  - Chạm dòng -> gọi listener nội bộ (127.0.0.1:47653) trong thư viện -> ghi
+    /data_persist/splimd/config (enabled=0/1, source=waze/vietmap/hkt).
+  - Sau khi KHỞI ĐỘNG LẠI xe, nhãn dòng luôn hiện "Waze" (mặc định của giao diện)
+    dù engine chạy theo config đã lưu; chạm 1-2 lần là nhãn khớp lại. HUD mới là
+    chỉ báo thật của nguồn đang dùng.
+  - Uninstall sẽ KHÔI PHỤC vehsettingsApp.js nguyên gốc từ .splimd.org.
+  - Rủi ro: sửa file giao diện SAI có thể làm màn Settings không mở được (hiếm).
+    Lưới an toàn = backup .splimd.org + gỡ qua USB sẽ phục hồi.
+  - Kiểm tra: bấm dòng "Speed data" rồi xem:  cat /data_persist/splimd/config
+
+
+CÔNG CỤ (menu Tools...)
+-----------------------
+  - Save Logs: lưu chẩn đoán vào thư mục logs/ trên USB (diag.log, config,
+    danh sách /data_persist/splimd, /tmp/carplay_bridge.log - log của HUD + engine).
+  - Lane Test: công cụ dò mã làn HUD (chỉ chạy từ USB, không cài, không reboot).
+Log hiện tại trên xe:  tail /tmp/carplay_bridge.log
+
+
+FILE TRÊN XE SAU KHI CÀI
+------------------------
+  /data_persist/cp-hud-mod/libpatch-blmjcicarplay.so  - thư viện gộp (CarPlay HUD + engine tốc độ)
+  /data_persist/splimd/vn_speed_waze.idx - index bản đồ
+  /data_persist/splimd/settings-row.sh                 - trình vá/gỡ dòng Settings
+  /data_persist/splimd/config                          - enabled / source
+  /etc/devmgr_config_master.xml, /jci/sm/sm*.conf      - hook thư viện (có backup .bak_precphud)
+
+
+FILE TRONG GÓI
+--------------
+  run.sh                        - script cài/gỡ (xe chạy file này)
+  app/libpatch-blmjcicarplay.so - thư viện gộp CarPlay HUD + giới hạn tốc độ
+  app/settings-row.sh           - trình vá/gỡ dòng Settings (anchor, fail-closed)
+  app/vn_speed_waze.idx         - index Waze (chỉ Hà Nội) - bắt buộc
+  app/vn_speed_hkt.idx          - (tùy chọn) index tốc độ nguồn HKT, phủ toàn Việt Nam
+  app/vn_lanes_hkt.idx          - (tùy chọn) index làn đường nguồn HKT, phủ toàn Việt Nam
+  app/lanetest                  - công cụ dò mã làn (chỉ chạy từ menu USB)
+  app/checksums.txt             - md5/kích thước để kiểm tra khi copy
+  $(...).up, jci-autoupdate     - bộ kích hoạt tự chạy khi cắm USB
