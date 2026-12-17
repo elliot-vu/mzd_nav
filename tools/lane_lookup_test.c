@@ -182,10 +182,15 @@ static void test_way(void){
     CHECK(lane_lookup_way(&ix, 10, LAT(100), LON(0), 0, 0, &st, &h) == 1 && near(h.distance_m, 100, 2),
           "da khoa: mat huong van giu nut, dist cap nhat ~100");
     CHECK(lane_lookup_way(&ix, 10, LAT(190), LON(0), 0, 1, &st, &h) == 1 && near(h.distance_m, 10, 2), "gan nut: dist ~10");
-    CHECK(lane_lookup_way(&ix, 10, LAT(210), LON(0), 0, 1, &st, &h) == 1 && h.distance_m == 0,
-          "qua nut 10 m (>= -15) van giu khoang cach 0");
-    CHECK(lane_lookup_way(&ix, 10, LAT(230), LON(0), 0, 1, &st, &h) == 0 && st.locked == -1,
-          "qua nut 30 m (< -15) -> drop, tim lai khong thay");
+    CHECK(lane_lookup_way(&ix, 10, LAT(196), LON(0), 0, 1, &st, &h) == 0 && st.locked == -1,
+          "con 4 m (< LANE_PASS_M) -> coi la da qua, drop ngay");
+    CHECK(lane_lookup_way(&ix, 10, LAT(196), LON(0), 0, 1, &st, &h) == 0 && st.locked == -1,
+          "nut da qua KHONG bi bat lai (khong nhap nhay)");
+    CHECK(lane_lookup_way(&ix, 10, LAT(210), LON(0), 0, 1, &st, &h) == 0 && st.locked == -1,
+          "qua nut 10 m -> khong con hint (khong duoi dist=0)");
+    lane_state_init(&st);
+    CHECK(lane_lookup_way(&ix, 10, LAT(194), LON(0), 0, 1, &st, &h) == 1 && near(h.distance_m, 6, 1),
+          "con 6 m (>= LANE_PASS_M) van nhan");
     lane_state_init(&st);
     lane_lookup_way(&ix, 10, LAT(0), LON(0), 0, 1, &st, &h);
     CHECK(lane_lookup_way(&ix, 12, LAT(0), LON(0), 0, 1, &st, &h) == 1 && st.locked == 2,
@@ -248,7 +253,22 @@ static void test_chain(void){
           "lookahead 550 -> nhan cum 400");
     CHECK(lane_lookup_chain(&ix, ways, elat, elon, cum, 1, 1, 0, &st, &h, &ow) == 0, "lookahead <= 0 -> san 300 -> khong thay 400");
     cum[0] = 0;
-    CHECK(lane_lookup_chain(&ix, ways, elat, elon, cum, 1, 1, 550, &st, &h, &ow) == 0, "cum = 0 (khong > 0) bi loai");
+    CHECK(lane_lookup_chain(&ix, ways, elat, elon, cum, 1, 1, 550, &st, &h, &ow) == 0, "cum = 0 bi loai");
+    cum[0] = 4;
+    CHECK(lane_lookup_chain(&ix, ways, elat, elon, cum, 1, 1, 550, &st, &h, &ow) == 0 && st.locked == -1,
+          "cum 4 (< LANE_PASS_M) -> nut coi la da qua, khong bat lai");
+    cum[0] = 5;
+    CHECK(lane_lookup_chain(&ix, ways, elat, elon, cum, 1, 1, 550, &st, &h, &ow) == 1 && h.distance_m == 5,
+          "cum 5 (= LANE_PASS_M) -> nhan");
+    cum[0] = 9;
+    CHECK(lane_lookup_chain(&ix, ways, elat, elon, cum, 1, 1, 550, &st, &h, &ow) == 1 && h.distance_m == 9,
+          "cum 9 -> nhan, distance 9 (khong lam tron)");
+    {   /* qua nut: nut gan (cum 3) bi bo, chon nut ke tiep (way 21, cum 250) */
+        uint32_t w2[2] = {20, 21}; double e2a[2] = {LAT(100), LAT(250)}, e2o[2] = {LON(0), LON(0)}, c2[2] = {3, 250};
+        lane_state_init(&st);
+        CHECK(lane_lookup_chain(&ix, w2, e2a, e2o, c2, 2, 1, 300, &st, &h, &ow) == 1 && ow == 21 && h.distance_m == 250,
+              "nut cum 3 bi bo -> chon nut ke tiep (way 21)");
+    }
     cum[0] = 400;
     CHECK(lane_lookup_chain(&ix, ways, elat, elon, cum, 1, 0, 550, &st, &h, &ow) == 0, "have_heading = 0 -> khong");
     CHECK(lane_lookup_chain(&ix, ways, elat, elon, cum, 0, 1, 550, &st, &h, &ow) == 0, "n = 0 -> khong");
@@ -280,11 +300,17 @@ static void test_hold(void){
     CHECK(lane_hold(&ix, 0, LAT(0), LON(0), 0, 1, &h) == 1 && near(h.distance_m, 100, 2) && h.lane_count == 3,
           "o truoc nut 100 m, cung huong -> giu, dist ~100");
     LaneIdleFrame frame;
-    CHECK(lane_hold(&ix, 0, LAT(97), LON(0), 0, 1, &h) == 1 &&
-          lane_idle_frame(&h, &frame) == 1 && frame.distance_dec == 0, "truoc nut 3 m -> HUD hien 0");
-    CHECK(lane_hold(&ix, 0, LAT(110), LON(0), 0, 1, &h) == 1 &&
-          lane_idle_frame(&h, &frame) == 1 && frame.distance_dec == 0, "qua nut 10 m -> HUD van hien 0");
-    CHECK(lane_hold(&ix, 0, LAT(120), LON(0), 0, 1, &h) == 0, "qua nut 20 m (< -15) -> bo");
+    CHECK(lane_hold(&ix, 0, LAT(91), LON(0), 0, 1, &h) == 1 &&
+          lane_idle_frame(&h, &frame) == 1 && frame.distance_dec == 90, "truoc nut 9 m -> HUD hien 9 m (dec 90)");
+    CHECK(lane_hold(&ix, 0, LAT(88), LON(0), 0, 1, &h) == 1 &&
+          lane_idle_frame(&h, &frame) == 1 && frame.distance_dec == 100 && frame.distance_unit == 1, "truoc nut 12 m -> 10 m");
+    CHECK(lane_hold(&ix, 0, LAT(97), LON(0), 0, 1, &h) == 0, "truoc nut 3 m (< LANE_PASS_M) -> hold bo");
+    CHECK(lane_hold(&ix, 0, LAT(100), LON(0), 0, 0, &h) == 0, "dung tai nut (slow) -> hold bo");
+    CHECK(lane_hold(&ix, 0, LAT(110), LON(0), 0, 1, &h) == 0, "qua nut 10 m -> hold bo (khong giu dist=0)");
+    CHECK(lane_node_passed(&ix, 0, LAT(97), LON(0)) == 1 && lane_node_passed(&ix, 0, LAT(110), LON(0)) == 1,
+          "lane_node_passed: <5 m va sau nut -> 1");
+    CHECK(lane_node_passed(&ix, 0, LAT(50), LON(0)) == 0 && lane_node_passed(&ix, 5, LAT(0), LON(0)) == 0,
+          "lane_node_passed: con xa -> 0; node sai -> 0");
     CHECK(lane_hold(&ix, 0, LAT(-260), LON(0), 0, 1, &h) == 0, "xa 360 m (> 350) -> bo");
     CHECK(lane_hold(&ix, 0, LAT(-240), LON(0), 0, 1, &h) == 1, "xa 340 m (<= 350) -> giu");
     CHECK(lane_hold(&ix, 0, LAT(0), LON(45), 0, 1, &h) == 0, "lech ngang 45 m (> 40) -> bo");

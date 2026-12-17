@@ -70,7 +70,7 @@ t=... mode=<..> ahead=lane dist=<m> seg300=<gid speed tại nút> node=<idx> npo
 
 ## Giữ nút làn (lane hold)
 
-Khi xe dừng/bò hàng (không có heading tin cậy) hoặc một fix làm hỏng chain, engine KHÔNG bỏ hint ngay mà giữ nút làn cuối cùng (`lane_hold`): khoảng cách tính lại từ vị trí xe; bỏ khi đã qua nút >15 m, xa >350 m, lệch ngang >40 m hoặc hướng lệch >60°. Xe chậm/đỗ: giữ không giới hạn thời gian, chỉ bỏ theo hình học. Lỗi chain/match khi đang chạy: ân hạn 6 s tính từ fix giữ/thành công cuối. Hết hạn thì về `lanes none` như cũ.
+Khi xe dừng/bò hàng (không có heading tin cậy) hoặc một fix làm hỏng chain, engine KHÔNG bỏ hint ngay mà giữ nút làn cuối cùng (`lane_hold`): khoảng cách tính lại từ vị trí xe; bỏ khi nút còn <5 m/đã qua (`LANE_PASS_M`, kể cả xe đỗ tại nút; không còn đuôi `dist=0`), xa >350 m, lệch ngang >40 m hoặc hướng lệch >60°. Xe chậm/đỗ: giữ không giới hạn thời gian, chỉ bỏ theo hình học. Lỗi chain/match khi đang chạy: ân hạn 6 s tính từ fix giữ/thành công cuối. Hết hạn thì về `lanes none` như cũ.
 
 Bảo vệ đường song song: lúc lookup thành công engine nhớ các way của chuỗi tới (và gồm) way mang nút. Trong lúc hold, nếu way khớp nằm ngoài tập đó >= 3 fix liên tiếp và xe đã dịch >= 10 m so với điểm bắt đầu hold thì bỏ hold (log `reason=offchain`); way trong chuỗi đặt lại bộ đếm, không có way thì giữ bộ đếm; GPS nhảy tại chỗ (< 10 m) không làm bỏ.
 
@@ -86,3 +86,8 @@ Bảo vệ đường song song: lúc lookup thành công engine nhớ các way c
 **lane_loss.log** (luôn bật; `core/lane_loss.c`): mỗi fix mới (khi lanes bật) vào vòng đệm 20 ô. Sự kiện mất làn: `EVENT t=<epoch> ms=<ms> reason=<chain|offchain|none> node=<n> way=<gid>` rồi 20 dòng vòng đệm, sau đó mỗi fix ghi tiếp tới 15 s (`END`) hoặc khi lấy lại làn (`REACQ t= ms= node=`). Sự kiện mới khi đang ghi bị bỏ qua. Dòng fix:
 `F ms=<monotonic ms> raw=<lat>,<lon> spd=<m/s> crs=<deg|-1> flt=<lat>,<lon> fcrs=<deg> fl=<hex> trust=<0|1> mway=<gid> res=<ok|hold|none> node=<n> dist=<m>`
 Replay: `python3 -I tools/lane_loss_to_nmea.py <log> --event N` in `$GPRMC` (giá trị raw, giờ RMC = ms) cho `splimd_host <speed.idx> --lanes-track <lanes.idx> --stdin` (thêm `--nofilter` để so sánh).
+
+
+## Ngưỡng gần nút (LANE_EXACT_M / LANE_PASS_M)
+
+Trong `core/lane_index.h`: khoảng cách tới nút làn <10 m (`LANE_EXACT_M`) hiện số mét thật trên HUD (unit 1, dec = m*10), ≥10 m làm tròn 10 m. Nút còn <5 m (`LANE_PASS_M`) coi là đã tới/qua: `lane_lookup*`/`lane_lookup_chain` bỏ nút (không bắt lại → không nhấp nháy, nút kế tiếp được chọn), `lane_hold` trả 0, `lane_idle_frame` trả 0 nên HUD gửi 0 làn và xoá khung như khi mất hint. Lý do mất làn ghi `passed` (`lane_node_passed`) trong lane_loss, phân biệt với `chain`/`none`. Demo đếm 300->0 m nên tắt ở <5 m (~0,2 s cuối chu kỳ hint).

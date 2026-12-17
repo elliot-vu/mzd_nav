@@ -659,7 +659,10 @@ void *engine_main(void *)
                 }
                 if (held) lres = LL_RES_HOLD;
                 if (!held) {
-                    if (!loss_reason && have_lh) { loss_reason = "none"; loss_node = hold_node >= 0 ? hold_node : lane_node; }
+                    if (!loss_reason && have_lh) {
+                        loss_node = hold_node >= 0 ? hold_node : lane_node;
+                        loss_reason = lane_node_passed(&g_lane_index, loss_node, ffix.lat, ffix.lon) ? "passed" : "none";
+                    }
                     lane_node = -1; have_lh = false; lane_way_cur = 0;
                     hold_node = -1; hold_active = false; lane_hold_guard_init(&hold_guard);
                 }

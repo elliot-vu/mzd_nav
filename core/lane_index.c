@@ -20,7 +20,6 @@
 #define LANE_POLY_PERP_M 12.0
 #define LANE_POLY_DIR_TOL 55.0
 #define LANE_POLY_END_TOL 20.0   /* nut phai o/qua mut cuoi way match (noi tiep phia truoc); xa hon vao than = duong song song ke ben -> loai */
-#define PASSED_M        -15.0   /* along < giá trị này = đã qua nút */
 #define DIVERGE_DEG     60.0
 #define DROP_DIST_M     350.0
 #define CROSS_DROP_M    40.0
@@ -171,12 +170,19 @@ int lane_hold(const LaneIndex *ix, int node, double lat, double lon, double head
     if (n->lane_count < 2 || n->lane_count > LANE_MAX_LANES) return 0;
     double d, al, cr, br;
     geom(n, lat, lon, &d, &al, &cr, &br);
-    if (al < PASSED_M || d > DROP_DIST_M || cr > CROSS_DROP_M) return 0;
+    /* Node reached/passed (along < LANE_PASS_M) -> drop at once, also when stopped at the node. */
+    if (al < LANE_PASS_M || d > DROP_DIST_M || cr > CROSS_DROP_M) return 0;
     if (have_heading && angdiff(heading_deg, n->bearing_d / 10.0) > DIVERGE_DEG) return 0;
-    /* The hold keeps the lanes visible briefly after passing the node.
-     * The unsigned geometric distance starts growing again behind the car. */
-    fill(n, al <= 0.0 ? 0.0 : d, out);
+    fill(n, d, out);
     return 1;
+}
+
+int lane_node_passed(const LaneIndex *ix, int node, double lat, double lon){
+    if (!ix || !ix->nodes || node < 0 || (uint32_t)node >= ix->count) return 0;
+    if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180)) return 0;
+    double d, al, cr, br;
+    geom(&ix->nodes[node], lat, lon, &d, &al, &cr, &br);
+    return al < LANE_PASS_M;
 }
 
 void lane_hold_guard_init(LaneHoldGuard *g){ if (g) memset(g, 0, sizeof *g); }
@@ -216,11 +222,11 @@ int lane_lookup(const LaneIndex *ix, double lat, double lon, double heading_deg,
             const LaneNode *n = &ix->nodes[st->locked];
             double d, al, cr, br;
             geom(n, lat, lon, &d, &al, &cr, &br);
-            int drop = al < PASSED_M || d > DROP_DIST_M || cr > CROSS_DROP_M;
+            int drop = al < LANE_PASS_M || d > DROP_DIST_M || cr > CROSS_DROP_M;
             if (have_heading && angdiff(heading_deg, n->bearing_d / 10.0) > DIVERGE_DEG) drop = 1;
             if (!have_heading && now - st->last_move_ms > STOP_HOLD_MS) drop = 1;
             if (drop) st->locked = -1;
-            else { fill(n, al <= 0.0 ? 0.0 : d, out); return 1; }
+            else { fill(n, d, out); return 1; }
         }
     }
     if (!have_heading) return 0;
@@ -233,7 +239,7 @@ int lane_lookup(const LaneIndex *ix, double lat, double lon, double heading_deg,
         if (fabs(n->lat - lat) > dlat || fabs(n->lon - lon) > dlon) continue;
         double d, al, cr, br;
         geom(n, lat, lon, &d, &al, &cr, &br);
-        if (d > LOOKAHEAD_M || al <= 0.0 || cr > CROSS_M) continue;
+        if (d > LOOKAHEAD_M || al < LANE_PASS_M || cr > CROSS_M) continue;
         if (angdiff(heading_deg, n->bearing_d / 10.0) > HEADING_TOL) continue;
         if (d >= BEARING_RELAX_M && angdiff(heading_deg, br) > BEARING_TOL) continue;
         if (d < bd){ bd = d; best = (int)i; }
@@ -288,7 +294,7 @@ int lane_lookup_poly(const LaneIndex *ix, const double *plat, const double *plon
             const LaneNode *n = &ix->nodes[st->locked];
             double perp, arc, db, d;
             PROJ_NODE(n, perp, arc, db, d);
-            int drop = arc < PASSED_M || d > DROP_DIST_M || perp > CROSS_DROP_M;
+            int drop = arc < LANE_PASS_M || d > DROP_DIST_M || perp > CROSS_DROP_M;
             if (have_heading && angdiff(n->bearing_d/10.0, db) > DIVERGE_DEG) drop = 1;
             if (!have_heading && now - st->last_move_ms > STOP_HOLD_MS) drop = 1;
             if (!drop){ fill(n, arc, out); return 1; }
@@ -305,7 +311,7 @@ int lane_lookup_poly(const LaneIndex *ix, const double *plat, const double *plon
         double perp, arc, db, d;
         PROJ_NODE(n, perp, arc, db, d);
         if (perp > LANE_POLY_PERP_M) continue;
-        if (arc <= 0.0 || arc > LOOKAHEAD_M) continue;
+        if (arc < LANE_PASS_M || arc > LOOKAHEAD_M) continue;
         /* chi nhan nut chieu vao doan keo dai qua mut cuoi way match (noi tiep), loai nut
            chieu vao THAN way (duong song song cung chieu ke ben, vd Vo Chi Cong 2228573). */
         if (m >= 2 && arc < A[m-1] - LANE_POLY_END_TOL) continue;
@@ -343,10 +349,10 @@ int lane_lookup_way(const LaneIndex *ix, uint32_t way, double lat, double lon, d
             const LaneNode *n = &ix->nodes[st->locked];
             double d, al, cr, br;
             geom(n, lat, lon, &d, &al, &cr, &br);
-            int drop = al < PASSED_M || d > DROP_DIST_M || cr > CROSS_DROP_M;
+            int drop = al < LANE_PASS_M || d > DROP_DIST_M || cr > CROSS_DROP_M;
             if (have_heading && angdiff(heading_deg, n->bearing_d / 10.0) > DIVERGE_DEG) drop = 1;
             if (!have_heading && now - st->last_move_ms > STOP_HOLD_MS) drop = 1;
-            if (!drop){ fill(n, al <= 0.0 ? 0.0 : d, out); return 1; }
+            if (!drop){ fill(n, d, out); return 1; }
         }
         st->locked = -1;
     }
@@ -359,7 +365,7 @@ int lane_lookup_way(const LaneIndex *ix, uint32_t way, double lat, double lon, d
         const LaneNode *n = &ix->nodes[cand[c]];
         double d, al, cr, br;
         geom(n, lat, lon, &d, &al, &cr, &br);
-        if (d > LOOKAHEAD_M || al <= 0.0 || cr > CROSS_M) continue;
+        if (d > LOOKAHEAD_M || al < LANE_PASS_M || cr > CROSS_M) continue;
         if (angdiff(heading_deg, n->bearing_d / 10.0) > HEADING_TOL) continue;
         if (d >= BEARING_RELAX_M && angdiff(heading_deg, br) > BEARING_TOL) continue;
         if (d < bd){ bd = d; best = cand[c]; }
@@ -389,7 +395,7 @@ int lane_lookup_chain(const LaneIndex *ix,
     if (!have_heading || n < 1 || !ways || !end_lat || !end_lon || !cum_m){ st->locked = -1; return 0; }
     double best_cum = 1e30; int best_node = -1; uint32_t best_way = 0;
     for (int i = 0; i < n; i++){
-        if (!(cum_m[i] > 0.0 && cum_m[i] <= gate)) continue;
+        if (!(cum_m[i] >= LANE_PASS_M && cum_m[i] <= gate)) continue;
         if (cum_m[i] >= best_cum) continue;
         uint32_t way = ways[i];
         uint32_t lo = 0, hi = ix->way_count;
@@ -625,7 +631,8 @@ int lane_idle_frame(const LaneHint *h, LaneIdleFrame *out){
     default:                    out->turn_event = 14; out->turn_side = 3; break;
     }
     d = h->distance_m > 0 ? h->distance_m : 0;
-    d = (d + 5) / 10 * 10;
+    if (d < LANE_PASS_M) return 0;                 /* reached/passed: lanes off at once */
+    if (d >= LANE_EXACT_M) d = (d + 5) / 10 * 10;  /* < LANE_EXACT_M: exact metres */
     if (d < 1000){ out->distance_unit = 1; out->distance_dec = d * 10; }
     else         { out->distance_unit = 3; out->distance_dec = (d + 50) / 100; }
     out->man = man;

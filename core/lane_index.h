@@ -88,6 +88,11 @@ int  lane_lookup(const LaneIndex *ix, double lat, double lon, double heading_deg
 int  lane_lookup_way(const LaneIndex *ix, uint32_t way, double lat, double lon, double heading_deg,
                      int have_heading, LaneState *st, LaneHint *out);
 
+/* Khoảng cách tới nút làn: < LANE_EXACT_M hiện số mét thật (không làm tròn 10 m);
+ * < LANE_PASS_M coi như đã tới/qua nút -> bỏ nút (không bắt lại, hold bỏ ngay, tắt làn). */
+#define LANE_EXACT_M 10
+#define LANE_PASS_M  5
+
 #define LANE_POLY_MAX_PTS 128
 /* Runtime: tra làn theo polyline đường phía trước (bám đường cong).
  * plat/plon = polyline (độ), [0] = hình chiếu xe; ext_* = hướng kéo dài qua mút cuối.
@@ -97,8 +102,8 @@ int lane_lookup_poly(const LaneIndex *ix, const double *plat, const double *plon
                      double heading_deg, int have_heading, LaneState *st, LaneHint *out);
 
 /* Giữ (hold) nút `node` đang dùng khi lookup hỏng tạm thời (dừng xe, mất chain). Trả 0 (bỏ) nếu nút
- * không hợp lệ, đã qua (along < -15 m), xa > 350 m, lệch ngang > 40 m, hoặc (có heading) hướng lệch > 60°.
- * Khi nút đã ở sau xe nhưng còn trong đoạn giữ, trả khoảng cách còn lại bằng 0. */
+ * không hợp lệ, đã tới/qua (along < LANE_PASS_M = 5 m), xa > 350 m, lệch ngang > 40 m, hoặc (có heading) hướng lệch > 60°.
+ *  */
 int lane_hold(const LaneIndex *ix, int node, double lat, double lon, double heading_deg,
               int have_heading, LaneHint *out);
 
@@ -112,6 +117,9 @@ typedef struct {
     int      have0;
     int      mism;
 } LaneHoldGuard;
+/* 1 nếu nút `node` đã tới/qua so với xe (along < LANE_PASS_M); dùng để ghi lý do mất làn "passed". */
+int lane_node_passed(const LaneIndex *ix, int node, double lat, double lon);
+
 void lane_hold_guard_init(LaneHoldGuard *g);
 void lane_hold_guard_set_chain(LaneHoldGuard *g, const uint32_t *ways, int n);  /* n bị chặn LANE_HOLD_WAYS */
 void lane_hold_guard_start(LaneHoldGuard *g, double lat, double lon);           /* gọi khi bắt đầu hold */
