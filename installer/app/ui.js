@@ -5,7 +5,8 @@
     var T = root.getAttribute('data-t');
     var $ = function (id) { return document.getElementById(id); };
     var screen = '', st = null, pending = 0, pendingAt = 0, fi = 0, items = [], shown = 0, target = 0, lastAct = '';
-    var ready = false;
+    var lastStepi = -1, lastStepAct = '', stepSince = 0;
+    var ready = false, errHold = false, started = false, runAt = 0, PEND_MS = 20000;
 
     function esc(t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function xhr(method, path, body, cb) {
@@ -48,7 +49,7 @@
         if (a === 'confirm') { show('confirm', 0); return; }
         if (a === 'cancel') { show('menu', 1); return; }
         if (a === 'install' || a === 'uninstall' || a === 'logs') {
-            lastAct = a; pending = 1; pendingAt = new Date().getTime();
+            lastAct = a; pending = 1; errHold = false; started = false; runAt = new Date().getTime(); pendingAt = new Date().getTime();
             target = 0; shown = 0;
             show('prog');
             renderProg({ state: 'running', action: a, pct: 0, step: 'Starting…', msg: '', steps: [], stepi: 0, log_tail: [] });
@@ -59,19 +60,28 @@
     }
     function pick() { if (items[fi]) { act(items[fi].getAttribute('data-act')); } }
 
+    function elapsed() {
+        var t = Math.floor((new Date().getTime() - runAt) / 1000), m = Math.floor(t / 60), r = t % 60;
+        return m + ':' + (r < 10 ? '0' : '') + r;
+    }
     var TITLES = { install: 'Installing', update: 'Updating', uninstall: 'Uninstalling', logs: 'Saving logs' };
     function renderProg(s) {
         var i, h = '', steps = s.steps || [], cls, mark;
         target = s.pct;
         $('p-step').innerHTML = esc(s.step || 'Working…');
-        $('p-msg').innerHTML = esc(s.msg || '');
+        $('p-msg').innerHTML = esc((s.msg || '') + (runAt ? (s.msg ? '  ' : '') + (s.started ? 'Started ' + s.started + ' \u00b7 ' : '') + elapsed() + ' elapsed' : ''));
         $('p-title').innerHTML = esc(TITLES[s.action] || 'Progress');
+        var now = new Date().getTime(), tt = s.stept || [], dur;
+        if (s.stepi !== lastStepi || s.action !== lastStepAct) { lastStepi = s.stepi; lastStepAct = s.action; stepSince = now; }
         for (i = 0; i < steps.length; i++) {
             if (s.state === 'error' && i === s.stepi) { cls = 'err'; mark = '✕'; }
             else if (i < s.stepi || s.state === 'done') { cls = 'done'; mark = '✓'; }
             else if (i === s.stepi) { cls = 'cur'; mark = '<span class="iu-spin"></span>'; }
             else { cls = ''; mark = ''; }
-            h += '<div class="iu-li ' + cls + '"><span class="m">' + mark + '</span>' + esc(steps[i]) + '</div>';
+            dur = '';
+            if (cls === 'done' && tt[i] !== undefined) { dur = ' \u00b7 ' + tt[i] + 's'; }
+            else if (cls === 'cur' && s.state === 'running') { dur = ' \u00b7 ' + Math.floor((now - stepSince) / 1000) + 's'; }
+            h += '<div class="iu-li ' + cls + '"><span class="m">' + mark + '</span>' + esc(steps[i] + dur) + '</div>';
         }
         $('p-list').innerHTML = h;
         $('p-log').innerHTML = esc((s.log_tail || []).join('\n')).replace(/\n/g, '<br>');
@@ -85,6 +95,7 @@
             : '<svg width="56" height="56" viewBox="0 0 64 64"><path d="M16 16l32 32M48 16L16 48" fill="none" stroke="#ff6b6b" stroke-width="6" stroke-linecap="round"/></svg>';
         $('d-h').innerHTML = esc(ok ? lbl + ' complete' : lbl + ' failed');
         $('d-p').innerHTML = esc(s.msg || (ok ? 'You can remove the USB drive.' : 'Check logs/ on the USB drive. Nothing was rebooted.'));
+        if (s.started && s.total >= 0 && s.action) { $('d-p').innerHTML = esc((s.msg || '') + '  Started ' + s.started + ' \u00b7 took ' + Math.floor(s.total / 60) + ':' + ((s.total % 60) < 10 ? '0' : '') + (s.total % 60)); }
         $('d-cd').innerHTML = rb && s.countdown > 0 ? 'Rebooting in ' + s.countdown + ' s' : '';
         b.className = 'iu-btn ok' + (rb ? '' : ' hide');
         e.className = 'iu-btn' + (rb ? ' hide' : '');
@@ -92,11 +103,23 @@
         setFocus(fi);
     }
 
+    // An action was sent but the shell never moved on (no running/done/error): never fall back to the menu silently.
+    function pendTimeout() {
+        if (!pending || new Date().getTime() - pendingAt < PEND_MS) { return false; }
+        pending = 0; errHold = true;
+        pill('red', 'Error');
+        show('done', 0);
+        renderDone({ state: 'error', action: lastAct, msg: 'The installer did not respond. Check logs/ on the USB drive, then remove and reinsert it to try again.', countdown: 0 });
+        return true;
+    }
     function apply(s) {
-        var now = new Date().getTime();
         st = s;
-        if (s.state === 'wait') { show('wait'); pill('', 'Starting'); return; }
-        if (pending && s.state === 'menu' && now - pendingAt < 6000) { return; }
+        if (pendTimeout()) { return; }
+        if (s.state === 'wait') { if (!pending && !errHold) { show('wait'); pill('', 'Starting'); } return; }
+        if (pending && s.state === 'menu') { return; }
+        if ((errHold || started) && s.state === 'menu') { return; }
+        if (s.state !== 'menu') { errHold = false; }
+        if (s.state === 'running') { started = true; }
         pending = 0;
         $('t-install').innerHTML = s.installed ? 'Update' : 'Install';
         $('d-install').innerHTML = s.installed ? 'Update to the version on this USB drive' : 'Install the HUD and Speed Limit mod';
@@ -117,10 +140,12 @@
         xhr('GET', '/status', null, function (ok, text) {
             var s = null;
             if (ok) { try { s = JSON.parse(text); } catch (e) { s = null; } }
-            if (s) {
-                apply(s);
-                if (!ready) { ready = true; post('ready'); }
-            }
+            try {
+                if (s) {
+                    apply(s);
+                    if (!ready) { ready = true; post('ready'); }
+                } else { pendTimeout(); }
+            } catch (e) { try { $('p-msg').innerHTML = esc('UI error: ' + e); } catch (e2) { /* ignore */ } }
             setTimeout(poll, 1000);
         });
     }
@@ -159,4 +184,5 @@
     show('wait');
     poll();
     setInterval(tick, 80);
+    setInterval(function () { try { if (pending && screen === 'prog' && runAt) { $('p-msg').innerHTML = esc(elapsed() + ' elapsed'); } else if (screen === 'prog' && runAt && st && st.state === 'running') { renderProg(st); } } catch (e) { /* ignore */ } }, 1000);
 }());

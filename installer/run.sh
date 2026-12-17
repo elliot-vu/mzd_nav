@@ -83,17 +83,21 @@ UI_MODE=0; UI_DIR=""; UI_STATUS="${HUD_PROGRESS_FILE:-}"; UI_KEEP="$UI_STATUS"; 
 UI_OPERA=""; UI_HELPER=""; UI_PCT=0; UI_STATE=menu; UI_ACTION=""; UI_STEP=""; UI_MSG=""
 UI_STEPS=""; UI_STEPI=0; UI_COUNT=0; UI_INSTALLED=0; UI_VERSION=""
 UI_DONE=0; UI_TOTAL=1; UI_FIX=1
+UI_STARTED=""; UI_TOTALSEC=""; START_UP=""; END_LOGGED=0
 MODE=""
 
-log() {
-    printf '[hud-installer] %s\n' "$*"
-    [ -z "$UI_LOG" ] || printf '[hud-installer] %s\n' "$*" >> "$UI_LOG" 2>/dev/null || :
+upt() { UPT=0; read -r _u1 _u2 < /proc/uptime 2>/dev/null && UPT=${_u1%%.*}; case "$UPT" in ''|*[!0-9]*) UPT=0 ;; esac; }
+log() { # timestamp (car clock may be wrong) + uptime seconds; one `date` fork per call: never log in tight loops
+    upt
+    _lg=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)
+    printf '[hud-installer] %s up=%ss %s\n' "$_lg" "$UPT" "$*"
+    [ -z "$UI_LOG" ] || printf '[hud-installer] %s up=%ss %s\n' "$_lg" "$UPT" "$*" >> "$UI_LOG" 2>/dev/null || :
 }
 ui_clean() { printf '%s' "$1" | sed 's/\\n/ /g' | tr '\n\r' '  ' | cut -c1-200; }
 ui_write() { # atomic status file (tmp + mv); no-op when neither UI nor progress file is active
     [ -n "$UI_STATUS" ] || return 0
-    printf 'state=%s\naction=%s\npct=%s\nstep=%s\nmsg=%s\ninstalled=%s\nversion=%s\nstepi=%s\ncountdown=%s\nsteps=%s\n' \
-        "$UI_STATE" "$UI_ACTION" "$UI_PCT" "$UI_STEP" "$UI_MSG" "$UI_INSTALLED" "$UI_VERSION" "$UI_STEPI" "$UI_COUNT" "$UI_STEPS" \
+    printf 'state=%s\naction=%s\npct=%s\nstep=%s\nmsg=%s\ninstalled=%s\nversion=%s\nstepi=%s\ncountdown=%s\nsteps=%s\nstarted=%s\ntotal=%s\nstept=%s\n' \
+        "$UI_STATE" "$UI_ACTION" "$UI_PCT" "$UI_STEP" "$UI_MSG" "$UI_INSTALLED" "$UI_VERSION" "$UI_STEPI" "$UI_COUNT" "$UI_STEPS" "$UI_STARTED" "$UI_TOTALSEC" "$UI_STEPT" \
         > "$UI_STATUS.tmp" 2>/dev/null && mv -f "$UI_STATUS.tmp" "$UI_STATUS" 2>/dev/null || :
     [ -z "$HUD_PROGRESS_HIST" ] || echo "$UI_PCT" >> "$HUD_PROGRESS_HIST" 2>/dev/null || :
 }
@@ -106,7 +110,29 @@ progress() { # progress PCT "step text": monotonic, clamped 0..100
     [ -z "$2" ] || UI_STEP=$(ui_clean "$2")
     ui_write
 }
-ui_stage() { UI_STEPI=$1; progress "$UI_PCT" "$2"; }
+STEP_N=""; STEP_NAME=""; STEP_T0=0; UI_STEPT=""
+step_end() { # close the open step: log its duration, add it to the |-list at its index (same index twice -> summed)
+    [ -n "$STEP_N" ] || return 0
+    upt; _sd=$((UPT - STEP_T0)); [ "$_sd" -ge 0 ] || _sd=0
+    log "--- step $STEP_N \"$STEP_NAME\" END took=${_sd}s"
+    _si=0; _so=""; _sdone=0
+    _sOIFS=$IFS; IFS='|'
+    for _sv in $UI_STEPT; do
+        if [ "$_si" = "$STEP_N" ]; then _sv=$((_sv + _sd)); _sdone=1; fi
+        _so="${_so:+$_so|}$_sv"; _si=$((_si + 1))
+    done
+    IFS=$_sOIFS
+    while [ "$_sdone" = 0 ]; do
+        if [ "$_si" = "$STEP_N" ]; then _so="${_so:+$_so|}$_sd"; _sdone=1; else _so="${_so:+$_so|}0"; fi
+        _si=$((_si + 1))
+    done
+    UI_STEPT=$_so; STEP_N=""
+}
+ui_stage() {
+    step_end
+    UI_STEPI=$1; STEP_N=$1; STEP_NAME=$2; upt; STEP_T0=$UPT
+    progress "$UI_PCT" "$2"; log "--- step $1 \"$2\" START (${UI_PCT}%)"
+}
 ui_add() { # work done (KB of payload copied, or fixed units); never reports 100 before the end
     UI_DONE=$((UI_DONE + $1))
     _pa=$((UI_DONE * 100 / UI_TOTAL))
@@ -131,18 +157,30 @@ message() {
         printf '[INFO] %s\n' "$1"
     fi
 }
+MAINPID=$$
+run_end() { # run_end ok|fail: single "=== END ===" marker with total elapsed (uptime based)
+    [ -n "$START_UP" ] && [ "$END_LOGGED" != 1 ] || return 0
+    step_end; END_LOGGED=1; upt; UI_TOTALSEC=$((UPT - START_UP))
+    log "=== $MODE END $1 total=${UI_TOTALSEC}s ==="
+}
 cleanup() {
+    # Some busybox ash builds run the EXIT trap in $(...)/( ) subshells too; that would tear the UI down (surface 9,
+    # kill opera/helper, rm UI_DIR) in the middle of the install. Only the main shell may clean up.
+    _cf="/tmp/.hudcl.$MAINPID"; _cq=""
+    sh -c 'echo $PPID' > "$_cf" 2>/dev/null && read -r _cq < "$_cf" 2>/dev/null; rm -f "$_cf" 2>/dev/null
+    [ -z "$_cq" ] || [ "$_cq" = "$MAINPID" ] || return 0
     ui_stop            # ALWAYS give the GUI back (surface 9) and kill opera/helper
     [ -z "$TMP" ] || rm -f "$TMP" 2>/dev/null
     if [ "$ROOT_CHANGED" = 1 ] && [ "$ROOT_WAS_RO" = 1 ]; then
         sync
         mount -o remount,ro / 2>/dev/null || :
     fi
-    [ "$LOCKED" != 1 ] || rmdir "$LOCK" 2>/dev/null || :
+    if [ "$LOCKED" = 1 ]; then rm -f "$LOCK/pid" 2>/dev/null; rmdir "$LOCK" 2>/dev/null || :; fi
     :
 }
 fail() {
     log "ERROR: $*" >&2
+    run_end fail
     message "Operation FAILED: $*\nCheck logs/ on the USB drive. No reboot requested."
     UI_STATE=error; ui_write
     [ "$UI_MODE" != 1 ] || ui_wait_req exit 120
@@ -151,6 +189,41 @@ fail() {
 }
 trap cleanup 0
 trap 'exit 1' 1 2 15
+
+# Single instance (MZD auto-update may run the .up command twice). The lock is taken BEFORE any UI starts and holds
+# our pid; a live owner -> this instance exits quietly (touches neither the owner's UI nor its lock), a dead/unreadable
+# owner (crashed run) -> stale lock is removed and taken over.
+acquire_lock() {
+    _lt=0
+    while :; do
+        if mkdir "$LOCK" 2>/dev/null; then
+            echo "$$" > "$LOCK/pid" 2>/dev/null || :
+            LOCKED=1; return 0
+        fi
+        _lp=$(cat "$LOCK/pid" 2>/dev/null)
+        case "$_lp" in
+            ''|*[!0-9]*)  # owner may still be writing its pid; give it ~3 s, then treat as stale
+                _lt=$((_lt + 1))
+                [ "$_lt" -le 15 ] || { rm -rf "$LOCK" 2>/dev/null; _lt=0; }
+                sleep 0.2 2>/dev/null || sleep 1 ;;
+            *)
+                if kill -0 "$_lp" 2>/dev/null && [ "$_lp" != "$$" ]; then
+                    # pid reuse guard: when /proc is readable the owner must still be a run.sh
+                    if [ -r "/proc/$_lp/cmdline" ] && ! tr '\0' ' ' < "/proc/$_lp/cmdline" 2>/dev/null | grep -q 'run\.sh'; then
+                        rm -rf "$LOCK" 2>/dev/null
+                    else
+                        return 1
+                    fi
+                else
+                    rm -rf "$LOCK" 2>/dev/null
+                fi ;;
+        esac
+    done
+}
+if ! acquire_lock; then
+    echo "[hud-installer] another installer instance (pid $(cat "$LOCK/pid" 2>/dev/null)) is running; exiting"
+    exit 0
+fi
 
 hwclock --hctosys 2>/dev/null || :
 
@@ -250,8 +323,10 @@ ui_start() {
         [ "$_un" -lt 75 ] || { log "UI: page not ready in 15 s"; ui_stop; return 1; }
         ui_sleep; _un=$((_un + 1))
     done
+    log "UI: page ready"
     native_surface 10 >/dev/null 2>&1 || { log "UI: cannot show surface"; ui_stop; return 1; }
     UI_MODE=1
+    log "UI: started (surface 10)"
     return 0
 }
 ui_menu() { # wait for the page's choice -> MODE (or exit); helper/opera death -> classic menu
@@ -260,11 +335,17 @@ ui_menu() { # wait for the page's choice -> MODE (or exit); helper/opera death -
     while :; do
         if ui_req_take; then
             case "$REQ" in
-                install|update) MODE=$ACT_MODE; return 0 ;;
-                uninstall) MODE=uninstall; return 0 ;;
-                logs) MODE=logs; return 0 ;;
+                install|update) MODE=$ACT_MODE ;;
+                uninstall) MODE=uninstall ;;
+                logs) MODE=logs ;;
                 exit) exit 0 ;;
             esac
+            if [ -n "$MODE" ]; then
+                # Answer the page IMMEDIATELY (before remount/log/lock work) so it never falls back to the menu.
+                log "UI: request taken: $REQ -> $MODE"
+                UI_ACTION=$MODE; UI_STATE=running; UI_PCT=0; UI_STEP="Starting"; UI_MSG=""; UI_STEPS=""; UI_STEPI=0; ui_write
+                return 0
+            fi
         fi
         if ! kill -0 "$UI_HELPER" 2>/dev/null || ! kill -0 "$UI_OPERA" 2>/dev/null; then
             log "UI: helper/opera died -> classic menu"; ui_stop; return 0
@@ -291,6 +372,7 @@ ui_begin() { # per-operation step list + work weights (payload KB + fixed units)
     UI_FIX=$((_ub / 40 + 50))
     UI_TOTAL=$((_ub + _un * UI_FIX))
     progress 0 "Starting"
+    log "ui_begin: $MODE (steps: ${UI_STEPS:-none}, total work $UI_TOTAL)"
 }
 
 ALREADY=0
@@ -340,8 +422,13 @@ else
     esac
 fi
 
-exec >> "$MYDIR/logs/${MODE}.log" 2>&1
-log "$MOD_NAME: $MODE ($(date 2>/dev/null))"
+# A failing redirect on `exec` kills a non-interactive shell silently (UI would vanish): probe first, fall back to /tmp.
+RUNLOG="$MYDIR/logs/${MODE}.log"
+( : >> "$RUNLOG" ) 2>/dev/null || RUNLOG="/tmp/hud-installer-${MODE}.log"
+exec >> "$RUNLOG" 2>&1
+upt; START_UP=$UPT; UI_STARTED=$(date '+%H:%M:%S' 2>/dev/null)
+log "=== $MODE START $(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null) up=${UPT}s ==="
+log "$MOD_NAME: $MODE"
 
 # ==============================================================================
 # Diagnostics helper (Save Logs & post-install snapshot)
@@ -713,6 +800,7 @@ if [ "$MODE" = logs ]; then
     log "Saved diag.log and logs to $MYDIR/logs/"
     sync
     message "Logs saved to logs/ on USB!\nYou can remove the USB drive (no reboot needed)."
+    run_end ok
     UI_STATE=done; UI_STEPI=2; UI_MSG="Logs saved to logs/ on the USB drive. You can remove it now (no reboot needed)."
     progress 100 "Done"
     if [ "$UI_MODE" = 1 ]; then
@@ -727,9 +815,6 @@ fi
 # ==============================================================================
 # Common pre-flight & rw remount for install / uninstall
 # ==============================================================================
-mkdir "$LOCK" 2>/dev/null || fail "Another installation may be running"
-LOCKED=1
-
 [ -f /jci/sm/sm.conf ] || fail "Missing /jci/sm/sm.conf"
 
 if awk '$2=="/" && $4 ~ /(^|,)ro(,|$)/ {f=1} END {exit !f}' /proc/mounts; then
@@ -793,6 +878,7 @@ install_file_do() { # $1=filename in $APP, $2=dest path, $3=sig file (optional)
                 return 0
             fi
             if [ "$HAVE_MD5" = 1 ] && [ -n "$_emd5" ]; then
+                log "Checking installed $_name (md5)..."
                 _dmd5=$(md5sum "$_dst" 2>/dev/null | awk '{print $1}')
                 if [ "$_dmd5" = "$_emd5" ]; then
                     [ -n "$_sig" ] && printf '%s:%s\n' "$_emd5" "$_esz" > "$_sig" 2>/dev/null || :
@@ -805,6 +891,8 @@ install_file_do() { # $1=filename in $APP, $2=dest path, $3=sig file (optional)
 
     _stage=$(mktemp "$_dir/.${_name}.XXXXXX") || fail "Cannot stage $_name"
     TMP="$_stage"
+    upt; _cpt0=$UPT
+    log "Copy start: $_name (${_ifkb:-0} KB)"
     if [ -n "$UI_STATUS" ] && [ "${_ifkb:-0}" -gt 4096 ]; then
         # big file: copy in the background and poll the staged size so the bar moves smoothly
         cp -f "$_src" "$TMP" &
@@ -827,6 +915,7 @@ install_file_do() { # $1=filename in $APP, $2=dest path, $3=sig file (optional)
     fi
     mv -f "$TMP" "$_dst" || fail "Cannot replace $_dst"
     TMP=""
+    upt; log "Copy end: $_name (${_ifkb:-0} KB) in $((UPT - _cpt0)) s"
     [ -n "$_sig" ] && [ -n "$_emd5" ] && [ -n "$_esz" ] && printf '%s:%s\n' "$_emd5" "$_esz" > "$_sig" 2>/dev/null || :
     return 0
 }
@@ -1765,6 +1854,7 @@ esac
 sync
 log "$MODE complete; backups retained in /data_persist"
 case "$MODE" in uninstall) UI_INSTALLED=0 ;; *) UI_INSTALLED=1 ;; esac
+run_end ok
 UI_STATE=done; UI_STEPI=9
 UI_MSG=$(ui_clean "${DONE_NOTE} You can remove the USB drive.")
 progress 100 "$DONE_LBL complete"

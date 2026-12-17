@@ -174,7 +174,23 @@ static void build_status(sb_t *o)
     kvget(raw, "countdown", v, sizeof v);
     snprintf(tmp, sizeof tmp, "%ld", num(v, 0, 999));
     sb_s(o, ",\"countdown\":"); sb_s(o, tmp);
-    sb_s(o, ",\"steps\":[");
+    kvget(raw, "started", v, sizeof v);
+    sb_s(o, ",\"started\":"); sb_js(o, v);
+    kvget(raw, "total", v, sizeof v);
+    snprintf(tmp, sizeof tmp, "%ld", num(v, 0, 999999));
+    sb_s(o, ",\"total\":"); sb_s(o, tmp);
+    sb_s(o, ",\"stept\":[");
+    if (kvget(raw, "stept", v, sizeof v)) {
+        char *q, *save = NULL;
+        int first = 1;
+        for (q = strtok_r(v, "|", &save); q; q = strtok_r(NULL, "|", &save)) {
+            snprintf(tmp, sizeof tmp, "%ld", num(q, 0, 999999));   /* non-numeric -> 0 */
+            if (!first) sb_c(o, ',');
+            first = 0;
+            sb_s(o, tmp);
+        }
+    }
+    sb_s(o, "],\"steps\":[");
     if (kvget(raw, "steps", v, sizeof v)) {
         char *q, *save = NULL;
         int first = 1;

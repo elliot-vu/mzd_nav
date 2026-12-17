@@ -406,6 +406,82 @@ rm -f "$PH" "$PS"
 HUD_PROGRESS_HIST="$PH" HUD_PROGRESS_FILE="$PS" runit 3; eq "progress logs rc" "$?" 0
 progcheck "logs" "$PH" "$PS"
 
+# =================== 6c. Full-screen UI qua helper that (curl nhu trang): ready -> install -> running -> done ===================
+# opera/dbus-send/wayland gia; helper = build/installer_ui_host. Kiem: running NGAY khi nhan request (du buoc truoc ui_begin cham),
+# instance thu 2 thoat im lang, khoa cu (pid chet) khong chan.
+UIH="$ROOT/build/installer_ui_host"
+if [ -x "$UIH" ] && command -v curl >/dev/null && command -v python3 >/dev/null; then
+    mksys; mkpayload
+    mkdir -p "$SB/bin" "$SB/jcio/opera_home"
+    printf '#!/bin/sh\necho "$@" >> "%s/opera.starts"\nwhile :; do /bin/sleep 1; done\n' "$SB" > "$SB/jcio/opera"; chmod 755 "$SB/jcio/opera"
+    printf '#!/bin/sh\necho "$@" >> "%s/dbus.calls"\nexit 0\n' "$SB" > "$SB/bin/dbus-send"; chmod 755 "$SB/bin/dbus-send"
+    ( cd "$SB/tmp" && python3 -I -c 'import socket; s=socket.socket(socket.AF_UNIX); s.bind("wayland-0")' ) 2>/dev/null
+    cp "$UIH" "$USB/app/installer_ui"
+    printf '<html><body id="iu" data-t="__TOKEN__"></body></html>\n' > "$USB/app/ui_index.html"; echo "x{}" > "$USB/app/ui.css"; echo "//js" > "$USB/app/ui.js"
+    for f in installer_ui ui_index.html ui.css ui.js; do
+        printf '%s %s %s\n' "$(md5sum "$USB/app/$f" | awk '{print $1}')" "$(wc -c < "$USB/app/$f" | tr -d ' ')" "$f" >> "$USB/app/checksums.txt"
+    done
+    sed -e 's#^mount() { return 0; }#mount() { [ -z "$MOUNT_DELAY" ] || /bin/sleep "$MOUNT_DELAY"; return 0; }#' \
+        -e 's#^sleep() { return 0; }#sleep() { /bin/sleep 0.2; }#' \
+        -e "s#/jci/opera#$SB/jcio#g" -e "s#/usr/bin/dbus-send#$SB/bin/dbus-send#g" "$USB/run.sh" > "$USB/run_ui.sh"
+    grep -q "$SB/jcio" "$USB/run_ui.sh" && ok || bad "6c: sed opera"
+    RUI="$USB/run_ui.sh"
+    uiport() { # doi port-file cua helper; in "PORT TOKEN"
+        i=0; while [ $i -lt 100 ]; do
+            for pf in "$SB"/tmp/hudui.*/port; do [ -s "$pf" ] && { cat "$pf"; return 0; }; done
+            /bin/sleep 0.1; i=$((i+1))
+        done; return 1
+    }
+    ust() { curl -s -m 3 "http://127.0.0.1:$UP/status?t=$UT"; }
+    upost() { curl -s -m 3 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: text/plain;charset=UTF-8' -d "a=$1" "http://127.0.0.1:$UP/action?t=$UT"; }
+    uwait() { # uwait <chuoi trong /status> <giay>: doi toi khi xuat hien; echo 1/0
+        i=0; while [ $i -lt $(( $2 * 10 )) ]; do ust | grep -q "$1" && { echo 1; return; }; /bin/sleep 0.1; i=$((i+1)); done; echo 0
+    }
+    rm -f "$SB/opera.starts" "$SB/dbus.calls" "$SB/stdout.txt"
+    MOUNT_DELAY=2 sh "$RUI" </dev/null >"$SB/ui_out1.txt" 2>&1 & APID=$!
+    PT=$(uiport); UP=${PT%% *}; UT=${PT##* }
+    [ -n "$UP" ] && ok || bad "6c: helper khong len"
+    eq "6c: menu truoc khi bam" "$(uwait '"state":"menu"' 5)" 1
+    i=0; while [ ! -s "$SB/opera.starts" ] && [ $i -lt 50 ]; do /bin/sleep 0.1; i=$((i+1)); done
+    # instance thu 2 (auto-update chay .up 2 lan): thoat im lang, khong dong vao UI/khoa cua instance dau
+    sh "$RUI" </dev/null >"$SB/ui_out2.txt" 2>&1; eq "6c: instance 2 rc" "$?" 0
+    eq "6c: chi 1 thu muc hudui" "$(ls -d "$SB"/tmp/hudui.* 2>/dev/null | wc -l | tr -d ' ')" 1
+    eq "6c: opera chi chay 1 lan" "$(wc -l < "$SB/opera.starts" 2>/dev/null | tr -d ' ')" 1
+    [ -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "6c: instance 2 xoa khoa cua instance 1"
+    eq "6c: UI instance 1 con song" "$(uwait '"state":"menu"' 2)" 1
+    eq "6c: ready 204" "$(upost ready)" 204
+    eq "6c: install 204" "$(upost install)" 204
+    # buoc truoc ui_begin cham 2 s (remount) -> status phai la running NGAY (<1.5 s), khong ve menu
+    eq "6c: running ngay khi nhan request" "$(uwait '"state":"running"' 1)" 1
+    saw_menu=0; i=0; seen_done=0
+    while [ $i -lt 200 ]; do
+        J=$(ust); case "$J" in *'"state":"menu"'*) saw_menu=1 ;; *'"state":"done"'*) seen_done=1; break ;; esac
+        /bin/sleep 0.1; i=$((i+1))
+    done
+    eq "6c: khong quay ve menu giua chung" "$saw_menu" 0
+    eq "6c: toi done" "$seen_done" 1
+    has "6c: done 100%" '"pct":100' /dev/stdin <<EOF
+$J
+EOF
+    wait $APID; eq "6c: install rc" "$?" 0
+    [ ! -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "6c: khoa con sot"
+    [ -f "$HOOK" ] && ok || bad "6c: install khong cai .so"
+    # khoa cu cua run crash (pid chet) khong duoc chan
+    mksys; mkpayload_ui=1
+    mkdir "$SB/tmp/mazda-hud-installer.lock"; ( : ) & DEAD=$!; wait $DEAD; echo "$DEAD" > "$SB/tmp/mazda-hud-installer.lock/pid"
+    runit 1; eq "6c: khoa cu (pid chet) khong chan, install rc" "$?" 0
+    [ -f "$HOOK" ] && ok || bad "6c: khoa cu chan install"
+    [ ! -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "6c: khoa con sot sau khoa cu"
+    # khoa do instance SONG giu -> thoat im lang, khong cai
+    mksys; mkdir "$SB/tmp/mazda-hud-installer.lock"; ( while :; do /bin/sleep 1; done ) & LIVE=$!; echo "$LIVE" > "$SB/tmp/mazda-hud-installer.lock/pid"
+    runit 1; eq "6c: khoa song -> rc 0" "$?" 0
+    [ ! -f "$HOOK" ] && ok || bad "6c: instance trung van cai"
+    [ -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "6c: instance trung xoa khoa nguoi khac"
+    kill $LIVE 2>/dev/null; rm -rf "$SB/tmp/mazda-hud-installer.lock"
+    rm -f "$USB/run_ui.sh"
+    mksys; mkpayload
+else echo "SKIP 6c: thieu build/installer_ui_host (make installer_ui_host), curl hoac python3"; fi
+
 # =================== 7. Chung song voi MZD Tweaks (footprint gia) ===================
 # MZD Tweaks 2.0.0: /tmp/mnt/data/integration/developer_mode_GuiConfig.js + /data_persist/mzd-tweaks. Ta KHONG duoc dong vao.
 # Tweak "Remove Safety Warnings" doi systemApp.js (md5 f683cb5a...) -> ta van phai cai duoc va go dung.
