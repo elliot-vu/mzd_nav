@@ -24,7 +24,7 @@
 #      Row 3 "Auto Street/Lane": chạm để xoay Off -> Settings -> HUD direct (v7; mặc định Off;
 #      query autostreet=0|1|2) — tự chuyển CHudNavigation 4->3 khi có gợi ý làn rồi về 4 (logic nằm trong .so;
 #      1 = ghi registry qua Settings, 2 = gửi thẳng HUD).
-#      Row 4 "Speed Limit Alert": đọc chế độ Mazda, bấm để chuyển Off → Visual → Audio & Visual → Off.
+#      Row 4 "Speed Limit Alert": đọc chế độ Mazda, bấm để chuyển Off → Visual → Audio & Visual → Demo → Off.
 #   2) 1 case vào switch(appData) của _menuItemSelectCallback -> gọi listener
 #      localhost 127.0.0.1:47653 bằng XHR GET (tận dụng header CORS *), đồng
 #      thời tự đổi nhãn row cho khớp trạng thái.
@@ -44,7 +44,7 @@
 PORT=47653
 MARKER="SplimdSource"
 # Dau hieu ban va HIEN TAI (v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
-CUR_SIG="splimd-v11-speed-alert"
+CUR_SIG="splimd-v12-alert-demo"
 
 
 # KHOA THEO FIRMWARE: chi va dung vehsettingsApp.js GOC cua MAZ_CMU-150_74.00.324A
@@ -252,7 +252,7 @@ do_install() {
         print "            break;"
     }
     function printHelpers() {
-        print "//splimd-v11-speed-alert (v11): them Speed Limit Alert cua Mazda."
+        print "//splimd-v12-alert-demo (v12): them Demo 10 km/h cho Speed Limit Alert."
         print "vehsettingsApp.prototype._splimdReq = function(q, done)"
         print "{"
         print "    var t = this;"
@@ -282,7 +282,7 @@ do_install() {
         print "    this._splimdReq(toggle ? '\''speedalert=toggle'\'' : '\''speedalert=read'\'', function(body) {"
         print "        t._splimdAlertBusy = false;"
         print "        var state = String(body).split('\'','\'');"
-        print "        var modes = {1: '\''Off'\'', 2: '\''Visual'\'', 3: '\''Audio & Visual'\''};"
+        print "        var modes = {1: '\''Off'\'', 2: '\''Visual'\'', 3: '\''Audio & Visual'\'', 4: '\''Demo (10 km/h)'\''};"
         print "        var mode = modes[state[0]];"
         print "        t._splimdAlertKnown = !!mode;"
         print "        t._splimdAlertLabel(mode ? mode + (state[1] === '\''1'\'' ? '\'' (unchanged)'\'' : '\'''\'') : '\''Unavailable'\'');"

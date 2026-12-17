@@ -24,8 +24,10 @@ CẢNH BÁO QUÁ TỐC ĐỘ VÀ HƯỚNG DẪN LÀN
   - Lần cài đầu đặt Speed Limit Alert của Mazda thành Audio & Visual
     với ngưỡng +0 km/h. Các lần cập nhật sau giữ cài đặt của xe.
   - Settings > AD-Disp > Speed Limit Alert đọc lại chế độ Mazda mỗi khi
-    mở tab HUD. Bấm để chuyển vòng Off → Visual → Audio & Visual → Off.
+    mở tab HUD. Bấm để chuyển vòng Off → Visual → Audio & Visual → Demo → Off.
     Visual dùng viền cảnh báo của HUD. Audio & Visual thêm ba tiếng bíp.
+    Demo dùng Audio & Visual với biển 10 km/h trên HUD. Bấm tiếp để
+    dừng Demo và trả giới hạn HUD về nguồn dữ liệu đang dùng.
   - Khi qua nút dẫn làn, khoảng cách trên HUD giữ ở 0 m cho tới khi hướng
     dẫn làn tắt.
 

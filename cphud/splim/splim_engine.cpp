@@ -68,6 +68,7 @@ const long   kIdxRetryMs  = 30000;  // idx missing/corrupt/fallback: recheck eve
 
 // ---- cross-thread state (std::atomic only) ----
 std::atomic<bool>     g_started(false);
+std::atomic<bool>     g_alert_demo(false);  // transient HUD override, written by the control thread
 std::atomic<bool>     g_present(false);   // idx opened
 std::atomic<int>      g_enabled_a(1);
 std::atomic<int>      g_source_a(0);      // 0 waze, 1 vietmap (BLE: no idx, published by vmhud_rx)
@@ -163,8 +164,9 @@ size_t build_reply(char *out, size_t cap, const SplimConfig &c)
     return splim_ctl_reply(out, cap, &c, vmhud_rx_age_s());
 }
 
-// Mazda's SpeedLimitCaution is vehicle state: 1 Off, 2 Visual, 3 Audio & Visual.
-enum { kAlertUnavailable = 0, kAlertOff = 1, kAlertVisual = 2, kAlertAudioVisual = 3 };
+// Modes 1–3 are Mazda's registry values. Demo is only a local UI state.
+enum { kAlertUnavailable = 0, kAlertOff = 1, kAlertVisual = 2, kAlertAudioVisual = 3, kAlertDemo = 4 };
+const uint16_t kAlertDemoLimit = 10;
 
 size_t put_dbus_string(uint8_t *body, size_t off, const char *str)
 {
@@ -213,6 +215,8 @@ int mazda_alert_call(DbusConn *bus, int wanted)
 
 int mazda_alert_mode(bool toggle, bool *failed)
 {
+    // Drop the demo HUD override immediately on a click, even if the settings bus is down.
+    const bool leaving_demo = toggle && g_alert_demo.exchange(false);
     DbusConn bus;
     dbus_conn_init(&bus, {nullptr, nullptr});
     int mode = kAlertUnavailable;
@@ -222,8 +226,12 @@ int mazda_alert_mode(bool toggle, bool *failed)
         if (mode) break;
         dbus_conn_close(&bus);
     }
-    if (toggle && mode) {
-        int wanted = mode == kAlertAudioVisual ? kAlertOff : mode + 1;
+    if (mode == kAlertAudioVisual && !leaving_demo && (toggle || g_alert_demo.load())) {
+        // Audio & Visual was read back from Mazda. No separate registry value for Demo.
+        g_alert_demo.store(true);
+        mode = kAlertDemo;
+    } else if (toggle && mode) {
+        const int wanted = leaving_demo ? kAlertOff : mode + 1;
         if (mazda_alert_call(&bus, wanted)) {
             // 236 means sent to VBS. Show the new mode only after Get confirms it.
             for (int attempt = 0; attempt < 10; ++attempt) {
@@ -235,6 +243,9 @@ int mazda_alert_mode(bool toggle, bool *failed)
             mode = mazda_alert_call(&bus, 0);
         }
         *failed = mode != wanted;
+    } else if (!toggle) {
+        // A refresh can see a mode change made directly in Mazda Settings.
+        g_alert_demo.store(false);
     }
     dbus_conn_close(&bus);
     return mode;
@@ -758,6 +769,7 @@ void splim_engine_publish_external(int limit)
 
 uint16_t splim_engine_limit(void)
 {
+    if (g_alert_demo.load()) return kAlertDemoLimit;
     return static_cast<uint16_t>(splim_unpack_limit(splim_engine_present(),
                                  g_pub.load(std::memory_order_acquire), splim_now_ms()));
 }

@@ -121,7 +121,8 @@ eq "navunlock x2" "$(grep -c 'splimd-navunlock' "$T/p.js")" 2
 grep -q 'items\[0\]\.disabled = false; /\*splimd-navunlock\*/' "$T/p.js" && ok || bad "navunlock disabled"
 grep -q 'hasCaret = true; /\*splimd-navunlock\*/' "$T/p.js" && ok || bad "navunlock caret"
 eq "1 URL listener" "$(grep -c '127.0.0.1:47653/splimd' "$T/p.js")" 1
-eq "chu ky v11" "$(grep -cF 'splimd-v11-speed-alert' "$T/p.js")" 1
+eq "chu ky v12" "$(grep -cF 'splimd-v12-alert-demo' "$T/p.js")" 1
+eq "nhan Demo" "$(grep -cF "4: 'Demo (10 km/h)'" "$T/p.js")" 1
 eq "can ngoac" "$(tr -cd '{' < "$T/p.js" | wc -c | tr -d ' ')" "$(tr -cd '}' < "$T/p.js" | wc -c | tr -d ' ')"
 # row nam o CUOI list: dong truoc "]" la Speed Limit Alert
 awk '/SplimdSpeedAlert.*text1/ {getline n; if (n ~ /^[ \t]*\]/) c++} END {exit c==3?0:1}' "$T/p.js" && ok || bad "row khong o cuoi list"
@@ -143,7 +144,7 @@ cmp -s "$T/orig.js" "$T/p.js" && ok || bad "uninstall lan 2 doi file"
 
 # nang cap tu ban cu (chu ky cu) -> khoi phuc tu backup + va lai
 t "install (chuan bi nang cap)" SR install "$T/p.js"
-sed 's/splimd-v11-speed-alert/splimd-v10-hkt/' "$T/p.js" > "$T/p_old.js" && cp "$T/p_old.js" "$T/p.js"
+sed 's/splimd-v12-alert-demo/splimd-v11-speed-alert/' "$T/p.js" > "$T/p_old.js" && cp "$T/p_old.js" "$T/p.js"
 tn "current ban cu" SR current "$T/p.js"
 t "nang cap" SR install "$T/p.js"
 t "current sau nang cap" SR current "$T/p.js"
@@ -152,7 +153,7 @@ eq "nang cap: itemCount khong cong don" "$(grep -c 'itemCount : 6' "$T/p.js")" 3
 
 # da va nhung mat backup -> install + uninstall tu choi, khong doi file
 cp "$T/p.js" "$T/keep.js"; rm -f "$T/p.js.splimd.org"
-sed 's/splimd-v11-speed-alert/splimd-v10-hkt/' "$T/keep.js" > "$T/p.js"; cp "$T/p.js" "$T/keep.js"
+sed 's/splimd-v12-alert-demo/splimd-v11-speed-alert/' "$T/keep.js" > "$T/p.js"; cp "$T/p.js" "$T/keep.js"
 tn "install ban cu mat backup" SR install "$T/p.js"
 cmp -s "$T/keep.js" "$T/p.js" && ok || bad "mat backup: file bi doi"
 tn "uninstall mat backup" SR uninstall "$T/p.js"
