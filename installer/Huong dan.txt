@@ -14,8 +14,9 @@ libpatch-blmjcicarplay.so (đã gộp làm một), được nạp vào dịch v�
     /data_persist/splimd/vn_speed_waze.idx (Waze);
   - đường có dữ liệu -> hiện đứng yên; đường KHÔNG có dữ liệu / đường đôi nhiều
     làn suy luận -> nhấp nháy (1s hiện / 1s tắt);
-  - tự phục vụ dòng "Speed data" trong Settings (listener nội bộ 127.0.0.1:47653)
-    và lưu lựa chọn vào /data_persist/splimd/config (enabled=1, source=waze|vietmap).
+  - tự phục vụ dòng "Speed data" trong Settings (chương trình riêng `usercfg`, khởi động sớm bởi sm.conf, nghe 127.0.0.1:47650;
+    thư viện chỉ nhận thông báo đổi cài đặt ở 127.0.0.1:47653)
+    và lưu lựa chọn vào /data_persist/usercfg/config (enabled, source, lanes, autostreet).
 Vì vậy một lần Install/Update là cài đủ cả CarPlay HUD (.so + hook) lẫn Speed Limit.
 Cài xong xe tự khởi động lại để nạp thư viện mới.
 
@@ -79,15 +80,15 @@ Khi Install/Update, bộ cài HỎI có muốn thêm MỘT dòng "Speed data" v�
   - Bộ cài vá file giao diện vehsettingsApp.js (TỰ backup .splimd.org). An toàn:
     nếu file trên xe khác bản dự kiến (anchor không khớp) hoặc firmware khác
     74.00.324A thì TỰ BỎ QUA, KHÔNG sửa gì - biển tốc độ vẫn chạy bình thường.
-  - Chạm dòng -> gọi listener nội bộ (127.0.0.1:47653) trong thư viện -> ghi
-    /data_persist/splimd/config (enabled=0/1, source=waze/vietmap/hkt).
+  - Chạm dòng -> gọi `usercfg` (127.0.0.1:47650) -> ghi
+    /data_persist/usercfg/config (enabled=0/1, source=waze/vietmap/hkt).
   - Sau khi KHỞI ĐỘNG LẠI xe, nhãn dòng luôn hiện "Waze" (mặc định của giao diện)
     dù engine chạy theo config đã lưu; chạm 1-2 lần là nhãn khớp lại. HUD mới là
     chỉ báo thật của nguồn đang dùng.
   - Uninstall sẽ KHÔI PHỤC vehsettingsApp.js nguyên gốc từ .splimd.org.
   - Rủi ro: sửa file giao diện SAI có thể làm màn Settings không mở được (hiếm).
     Lưới an toàn = backup .splimd.org + gỡ qua USB sẽ phục hồi.
-  - Kiểm tra: bấm dòng "Speed data" rồi xem:  cat /data_persist/splimd/config
+  - Kiểm tra: bấm dòng "Speed data" rồi xem:  cat /data_persist/usercfg/config
 
 
 CÔNG CỤ (menu Tools...)
@@ -103,7 +104,9 @@ FILE TRÊN XE SAU KHI CÀI
   /data_persist/cp-hud-mod/libpatch-blmjcicarplay.so  - thư viện gộp (CarPlay HUD + engine tốc độ)
   /data_persist/splimd/vn_speed_waze.idx - index bản đồ
   /data_persist/splimd/settings-row.sh                 - trình vá/gỡ dòng Settings
-  /data_persist/splimd/config                          - enabled / source
+  /data_persist/usercfg/usercfg                        - chương trình cài đặt người dùng (sm.conf chạy sớm)
+  /data_persist/usercfg/config                         - enabled / source / lanes / autostreet
+  /jci/sm/sm.conf, sm_WCP.conf                         - thêm entry usercfg (đánh dấu <!--usercfg-->)
   /etc/devmgr_config_master.xml, /jci/sm/sm*.conf      - hook thư viện (có backup .bak_precphud)
 
 

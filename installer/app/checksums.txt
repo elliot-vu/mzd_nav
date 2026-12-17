@@ -1,6 +1,7 @@
-8f2b164f79aae02a23d8594085498b51 119239 libpatch-blmjcicarplay.so
+49769be0f6ab12daf3d43e6abec780dd 121443 libpatch-blmjcicarplay.so
 f1c392eb53b0e86edcc3ac58f1843e8b 42919 libbtle_shim.so
-992607dcb8dc87b804635eecf8e6cee5 25887 settings-row.sh
+1ba24224c31557e4b39f35d68454047c 70924 usercfg
+368914ac27d4da7f7adddb562c55cd08 26883 settings-row.sh
 a882fb8d3b072e5c0a60c05222613a00 22528302 vn_speed_waze.idx
 72cef5123945e845693b50a7625cbb91 103712 vn_lanes_waze.idx
 c7d8294c482bbbfdaa4331a2c7fd7568 113641618 vn_speed_hkt.idx

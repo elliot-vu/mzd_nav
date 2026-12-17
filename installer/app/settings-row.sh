@@ -24,13 +24,13 @@
 #      Row 3 "Auto Street/Lane": chạm để xoay Off -> Settings -> HUD direct (v7; mặc định Off;
 #      query autostreet=0|1|2) — tự chuyển CHudNavigation 4->3 khi có gợi ý làn rồi về 4 (logic nằm trong .so;
 #      1 = ghi registry qua Settings, 2 = gửi thẳng HUD).
-#      Row 4 "Speed Limit Alert": đọc chế độ Mazda, bấm để chuyển Off → Visual → Audio & Visual → Demo → Off.
+#      Row 4 "Speed Limit Alert": đọc GET /speedalert sau khi sync settings (vào tab HUD), ghi PUT /speedalert alert=N (đích tường minh, JS tính; chưa biết trạng thái -> chỉ đọc, KHÔNG ghi đoán), bấm để chuyển Off → Visual → Audio & Visual → Demo → Off.
 #   2) 1 case vào switch(appData) của _menuItemSelectCallback -> gọi listener
-#      localhost 127.0.0.1:47653 bằng XHR GET (tận dụng header CORS *), đồng
+#      usercfg 127.0.0.1:47650 (chương trình riêng; GET|PUT /settings cho 3 row còn lại; GET|PUT /speedalert (D-Bus Mazda, chậm) cho Speed Limit Alert) bằng XHR (usercfg trả header CORS *, kể cả preflight OPTIONS), đồng
 #      thời tự đổi nhãn row cho khớp trạng thái.
 #
 #   2b) (v6) Dong bo nhan khi vao tab HUD: 3 ham ContextIn (_HUDTabCtxtIn / _HUDJ78TabCtxtIn /
-#      _CHUDJ36CtxtIn) goi them this._splimdSync() -> XHR GET /splimd?status=1 -> .so tra
+#      _CHUDJ36CtxtIn) goi them this._splimdSync() -> XHR GET /settings -> usercfg tra
 #      "enabled=1;source=waze;lanes=2;autostreet=1" -> _splimdApply() dat 3 bo dem + nhan + updateItems.
 #      Moi lan toggle cung dung body tra ve de dat nhan (nguon su that = .so). XHR loi -> giu nhan cu.
 #
@@ -41,10 +41,10 @@
 #
 # Marker nhận diện đã vá: chuỗi  SplimdSource
 
-PORT=47653
+PORT=47650
 MARKER="SplimdSource"
 # Dau hieu ban va HIEN TAI (v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
-CUR_SIG="splimd-v12-alert-demo"
+CUR_SIG="splimd-v14-usercfg"
 
 
 # KHOA THEO FIRMWARE: chi va dung vehsettingsApp.js GOC cua MAZ_CMU-150_74.00.324A
@@ -209,84 +209,115 @@ do_install() {
     }
     function printSwitchCases() {
         print "        case '\''SplimdSpeedAlert'\'':"
-        print "            this._splimdSpeedAlert(this._splimdAlertKnown);"
+        print "            this._splimdAlertClick();"
         print "            break;"
         # 1 row gop: xoay vong Waze -> Vietmap -> Off (mac dinh Waze). Nhan tu cap nhat.
         print "        case '\''SplimdSource'\'':"
-        print "            try {"
-        print "                if (typeof this._splimdSrc !== '\''number'\'') this._splimdSrc = 0;"
-        print "                this._splimdSrc = (this._splimdSrc + 1) % 4;"
-        print "                var _sm = ['\''waze'\'','\''vietmap'\'','\''hkt'\'','\''off'\''];"
-        print "                var _sl = ['\''Speed data: Waze'\'','\''Speed data: Vietmap'\'','\''Speed data: HKT'\'','\''Speed data: OFF'\''];"
-        print "                var _sq = (this._splimdSrc === 3) ? '\''enabled=0'\'' : ('\''enabled=1&source='\'' + _sm[this._splimdSrc]);"
-        print "                this._splimdReq(_sq);"
-        print "                var _sL = [this._HUDTabCtxtDataListBrightnessControlOn, this._HUDJ78TabCtxtDataListBrightnessControlOn, this._CHUDJ36CtxtDataListBrightnessControlOn];"
-        print "                for (var _q = 0; _q < _sL.length; _q++) { var _si = _sL[_q] && _sL[_q].items; if (!_si) continue; for (var _k = 0; _k < _si.length; _k++) { if (_si[_k].appData === '\''SplimdSource'\'') { _si[_k].text1 = _sl[this._splimdSrc]; break; } } }"
-        print "                var _lc = this._currentContextTemplate && this._currentContextTemplate.list2Ctrl;"
-        print "                if (_lc && _lc.dataList && _lc.dataList.items) { var _di = _lc.dataList.items; for (var _j = 0; _j < _di.length; _j++) { if (_di[_j].appData === '\''SplimdSource'\'') { _di[_j].text1 = _sl[this._splimdSrc]; _lc.updateItems(_j, _j); break; } } }"
-        print "            } catch(e){}"
-        print "            break;"
         print "        case '\''SplimdLanes'\'':"
-        print "            try {"
-        print "                if (typeof this._splimdLane !== '\''number'\'') this._splimdLane = 1;"
-        print "                this._splimdLane = (this._splimdLane + 1) % 3;"
-        print "                var _ln = ['\''Lane guide: OFF'\'','\''Lane guide: On'\'','\''Lane guide: Demo'\''];"
-        print "                this._splimdReq('\''lanes='\'' + this._splimdLane);"
-        print "                var _lL = [this._HUDTabCtxtDataListBrightnessControlOn, this._HUDJ78TabCtxtDataListBrightnessControlOn, this._CHUDJ36CtxtDataListBrightnessControlOn];"
-        print "                for (var _q = 0; _q < _lL.length; _q++) { var _li = _lL[_q] && _lL[_q].items; if (!_li) continue; for (var _k = 0; _k < _li.length; _k++) { if (_li[_k].appData === '\''SplimdLanes'\'') { _li[_k].text1 = _ln[this._splimdLane]; break; } } }"
-        print "                var _lc2 = this._currentContextTemplate && this._currentContextTemplate.list2Ctrl;"
-        print "                if (_lc2 && _lc2.dataList && _lc2.dataList.items) { var _ld = _lc2.dataList.items; for (var _j = 0; _j < _ld.length; _j++) { if (_ld[_j].appData === '\''SplimdLanes'\'') { _ld[_j].text1 = _ln[this._splimdLane]; _lc2.updateItems(_j, _j); break; } } }"
-        print "            } catch(e){}"
-        print "            break;"
         print "        case '\''SplimdAutoStreet'\'':"
-        print "            try {"
-        print "                if (typeof this._splimdAuto !== '\''number'\'') this._splimdAuto = 0;"
-        print "                this._splimdAuto = (this._splimdAuto + 1) % 3;"
-        print "                var _an = ['\''Auto Street/Lane: Off'\'','\''Auto Street/Lane: Settings'\'','\''Auto Street/Lane: HUD direct'\''];"
-        print "                this._splimdReq('\''autostreet='\'' + this._splimdAuto);"
-        print "                var _aL = [this._HUDTabCtxtDataListBrightnessControlOn, this._HUDJ78TabCtxtDataListBrightnessControlOn, this._CHUDJ36CtxtDataListBrightnessControlOn];"
-        print "                for (var _q = 0; _q < _aL.length; _q++) { var _ai = _aL[_q] && _aL[_q].items; if (!_ai) continue; for (var _k = 0; _k < _ai.length; _k++) { if (_ai[_k].appData === '\''SplimdAutoStreet'\'') { _ai[_k].text1 = _an[this._splimdAuto]; break; } } }"
-        print "                var _ac = this._currentContextTemplate && this._currentContextTemplate.list2Ctrl;"
-        print "                if (_ac && _ac.dataList && _ac.dataList.items) { var _ad = _ac.dataList.items; for (var _j = 0; _j < _ad.length; _j++) { if (_ad[_j].appData === '\''SplimdAutoStreet'\'') { _ad[_j].text1 = _an[this._splimdAuto]; _ac.updateItems(_j, _j); break; } } }"
-        print "            } catch(e){}"
+        print "            this._splimdCycle(appData);"
         print "            break;"
     }
     function printHelpers() {
-        print "//splimd-v12-alert-demo (v12): them Demo 10 km/h cho Speed Limit Alert."
-        print "vehsettingsApp.prototype._splimdReq = function(q, done)"
+        print "//splimd-v14-usercfg (v14): XHR toi usercfg 127.0.0.1:47650; chi xoay row khi da dong bo that + retry sync."
+        print "vehsettingsApp.prototype._splimdReq = function(m, p, b, done)"
         print "{"
         print "    var t = this;"
         print "    try {"
         print "        var x = new XMLHttpRequest();"
-        print "        x.open('\''GET'\'', '\''http://127.0.0.1:" port "/splimd?'\'' + q + '\''&t='\'' + (new Date()).getTime(), true);"
+        print "        var u = '\''http://127.0.0.1:" port "/'\'' + p + (m === '\''GET'\'' ? '\''?t='\'' + (new Date()).getTime() : '\'''\'');"
+        print "        x.open(m, u, true);"
+        print "        if (b !== null && b !== undefined) x.setRequestHeader('\''Content-Type'\'', '\''application/x-www-form-urlencoded'\'');"
         print "        x.onreadystatechange = function() {"
         print "            if (x.readyState !== 4) return;"
         print "            var body = x.status === 200 ? x.responseText : '\'''\'';"
         print "            if (done) done(body);"
         print "            else if (body) t._splimdApply(body);"
         print "        };"
-        print "        x.send();"
+        print "        x.send((b === null || b === undefined) ? null : b);"
         print "    } catch(e){ if (done) done('\'''\''); }"
         print "};"
         print "vehsettingsApp.prototype._splimdSync = function()"
         print "{"
-        print "    this._splimdReq('\''status=1'\'');"
-        print "    this._splimdSpeedAlert(false);"
+        print "    var t = this;"
+        print "    t._splimdAlertRetried = false;"
+        print "    t._splimdStatus(0, function() { t._splimdSpeedAlert(0); });"
         print "};"
-        print "vehsettingsApp.prototype._splimdSpeedAlert = function(toggle)"
+        print "vehsettingsApp.prototype._splimdStatus = function(n, done)"
+        print "{"
+        print "    var t = this;"
+        print "    try { if (t._splimdRetryTimer) { clearTimeout(t._splimdRetryTimer); t._splimdRetryTimer = null; } } catch(e){}"
+        print "    t._splimdReq('\''GET'\'', '\''settings'\'', null, function(body) {"
+        print "        var ok = t._splimdApply(body);"
+        print "        if (ok) { if (done) done(true); return; }"
+        print "        if (n < 30) {"
+        print "            try { t._splimdRetryTimer = setTimeout(function() { t._splimdRetryTimer = null; t._splimdStatus(n + 1, done); }, 2000); } catch(e){}"
+        print "        } else if (done) done(false);"
+        print "    });"
+        print "};"
+        print "vehsettingsApp.prototype._splimdCycle = function(kind)"
+        print "{"
+        print "    var t = this;"
+        print "    var go = function() {"
+        print "        try {"
+        print "            var q, txt;"
+        print "            if (kind === '\''SplimdSource'\'') {"
+        print "                t._splimdSrc = (t._splimdSrc + 1) % 4;"
+        print "                q = (t._splimdSrc === 3) ? '\''enabled=0'\'' : ('\''enabled=1&source='\'' + ['\''waze'\'','\''vietmap'\'','\''hkt'\''][t._splimdSrc]);"
+        print "                txt = ['\''Speed data: Waze'\'','\''Speed data: Vietmap'\'','\''Speed data: HKT'\'','\''Speed data: OFF'\''][t._splimdSrc];"
+        print "            } else if (kind === '\''SplimdLanes'\'') {"
+        print "                t._splimdLane = (t._splimdLane + 1) % 3;"
+        print "                q = '\''lanes='\'' + t._splimdLane;"
+        print "                txt = ['\''Lane guide: OFF'\'','\''Lane guide: On'\'','\''Lane guide: Demo'\''][t._splimdLane];"
+        print "            } else if (kind === '\''SplimdAutoStreet'\'') {"
+        print "                t._splimdAuto = (t._splimdAuto + 1) % 3;"
+        print "                q = '\''autostreet='\'' + t._splimdAuto;"
+        print "                txt = ['\''Auto Street/Lane: Off'\'','\''Auto Street/Lane: Settings'\'','\''Auto Street/Lane: HUD direct'\''][t._splimdAuto];"
+        print "            } else return;"
+        print "            t._splimdReq('\''PUT'\'', '\''settings'\'', q);"
+        print "            t._splimdSetText(kind, txt);"
+        print "        } catch(e){}"
+        print "    };"
+        print "    if (t._splimdKnown) { go(); return; }"
+        print "    t._splimdReq('\''GET'\'', '\''settings'\'', null, function(body) {"
+        print "        if (t._splimdApply(body)) go();"
+        print "        else t._splimdSetText(kind, ({SplimdSource: '\''Speed data'\'', SplimdLanes: '\''Lane guide'\'', SplimdAutoStreet: '\''Auto Street/Lane'\''})[kind] + '\'': Unavailable'\'');"
+        print "    });"
+        print "};"
+        print "vehsettingsApp.prototype._splimdSetText = function(kind, txt)"
+        print "{"
+        print "    try {"
+        print "        var L = [this._HUDTabCtxtDataListBrightnessControlOn, this._HUDJ78TabCtxtDataListBrightnessControlOn, this._CHUDJ36CtxtDataListBrightnessControlOn];"
+        print "        for (var q = 0; q < L.length; q++) { var it = L[q] && L[q].items; if (!it) continue; for (var k = 0; k < it.length; k++) { if (it[k].appData === kind) { it[k].text1 = txt; break; } } }"
+        print "        var lc = this._currentContextTemplate && this._currentContextTemplate.list2Ctrl;"
+        print "        if (lc && lc.dataList && lc.dataList.items) { var di = lc.dataList.items; for (var j = 0; j < di.length; j++) { if (di[j].appData === kind) { di[j].text1 = txt; lc.updateItems(j, j); break; } } }"
+        print "    } catch(e){}"
+        print "};"
+        print "vehsettingsApp.prototype._splimdSpeedAlert = function(next)"
         print "{"
         print "    if (this._splimdAlertBusy) return;"
         print "    this._splimdAlertBusy = true;"
-        print "    this._splimdAlertLabel(toggle ? '\''Applying...'\'' : '\''Checking...'\'');"
+        print "    this._splimdAlertLabel(next ? '\''Applying...'\'' : '\''Checking...'\'');"
         print "    var t = this;"
-        print "    this._splimdReq(toggle ? '\''speedalert=toggle'\'' : '\''speedalert=read'\'', function(body) {"
+        print "    this._splimdReq(next ? '\''PUT'\'' : '\''GET'\'', '\''speedalert'\'', next ? '\''alert='\'' + next : null, function(body) {"
         print "        t._splimdAlertBusy = false;"
-        print "        var state = String(body).split('\'','\'');"
+        print "        var m = {}, p = String(body).split('\'';'\'');"
+        print "        for (var i = 0; i < p.length; i++) { var kv = p[i].split('\''='\''); if (kv.length === 2) m[kv[0]] = kv[1]; }"
         print "        var modes = {1: '\''Off'\'', 2: '\''Visual'\'', 3: '\''Audio & Visual'\'', 4: '\''Demo (10 km/h)'\''};"
-        print "        var mode = modes[state[0]];"
-        print "        t._splimdAlertKnown = !!mode;"
-        print "        t._splimdAlertLabel(mode ? mode + (state[1] === '\''1'\'' ? '\'' (unchanged)'\'' : '\'''\'') : '\''Unavailable'\'');"
+        print "        var mode = modes[m.alert];"
+        print "        t._splimdAlertCur = mode ? parseInt(m.alert, 10) : 0;"
+        print "        if (!mode && !next && !t._splimdAlertRetried) {"
+        print "            t._splimdAlertRetried = true;"
+        print "            try { setTimeout(function() { t._splimdSpeedAlert(0); }, 2500); } catch(e){}"
+        print "            return;"
+        print "        }"
+        print "        t._splimdAlertLabel(mode ? mode + (m.alertfailed === '\''1'\'' ? '\'' (unchanged)'\'' : '\'''\'') : '\''Unavailable'\'');"
         print "    });"
+        print "};"
+        print "vehsettingsApp.prototype._splimdAlertClick = function()"
+        print "{"
+        print "    var c = this._splimdAlertCur;"
+        print "    this._splimdSpeedAlert((c >= 1 && c <= 4) ? (c === 4 ? 1 : c + 1) : 0);"
         print "};"
         print "vehsettingsApp.prototype._splimdAlertLabel = function(label)"
         print "{"
@@ -309,7 +340,7 @@ do_install() {
         print "    try {"
         print "        var m = {}, p = String(body).split('\'';'\'');"
         print "        for (var i = 0; i < p.length; i++) { var kv = p[i].split('\''='\''); if (kv.length === 2) m[kv[0]] = kv[1]; }"
-        print "        if (m.enabled === undefined || m.source === undefined || m.lanes === undefined || m.autostreet === undefined) return;"
+        print "        if (m.enabled === undefined || m.source === undefined || m.lanes === undefined || m.autostreet === undefined) return false;"
         print "        this._splimdSrc = (parseInt(m.enabled, 10) === 0) ? 3 : ((m.source === '\''vietmap'\'') ? 1 : ((m.source === '\''hkt'\'') ? 2 : 0));"
         print "        var ln = parseInt(m.lanes, 10); this._splimdLane = (ln === 0 || ln === 2) ? ln : 1;"
         print "        var au = parseInt(m.autostreet, 10); this._splimdAuto = (au === 2) ? 2 : (au ? 1 : 0);"
@@ -321,7 +352,9 @@ do_install() {
         print "        for (var q = 0; q < L.length; q++) { var it = L[q] && L[q].items; if (!it) continue; for (var k = 0; k < it.length; k++) { if (lab[it[k].appData] !== undefined) it[k].text1 = lab[it[k].appData]; } }"
         print "        var lc = this._currentContextTemplate && this._currentContextTemplate.list2Ctrl;"
         print "        if (lc && lc.dataList && lc.dataList.items) { var di = lc.dataList.items; for (var j = 0; j < di.length; j++) { if (lab[di[j].appData] !== undefined) { di[j].text1 = lab[di[j].appData]; lc.updateItems(j, j); } } }"
-        print "    } catch(e){}"
+        print "        this._splimdKnown = true;"
+        print "        return true;"
+        print "    } catch(e){ return false; }"
         print "};"
     }
     END {
@@ -350,13 +383,13 @@ do_install() {
     nacase=$(grep -c "case 'SplimdAutoStreet'" "$TMP")
     nsarow=$(grep -c "SplimdSpeedAlert', text1" "$TMP")
     nsacase=$(grep -c "case 'SplimdSpeedAlert'" "$TMP")
-    nurl=$(grep -c "127.0.0.1:$PORT/splimd" "$TMP")
+    nurl=$(grep -c "127.0.0.1:$PORT/" "$TMP")
     nnav=$(grep -c "splimd-navunlock" "$TMP")
     nsync=$(grep -c "this._splimdSync(); /\*splimd-sync\*/" "$TMP")
     napply=$(grep -c "_splimdApply = function" "$TMP")
     nsig=$(grep -cF "$CUR_SIG" "$TMP")
     nreq=$(grep -c "this._splimdReq(" "$TMP")
-    if [ "$nrow" -ne 3 ] || [ "$nrowl" -ne 3 ] || [ "$ncase" -ne 1 ] || [ "$ncasel" -ne 1 ] || [ "$narow" -ne 3 ] || [ "$nacase" -ne 1 ] || [ "$nurl" -ne 1 ] || [ "$nnav" -ne 2 ] || [ "$nsync" -ne 3 ] || [ "$napply" -ne 1 ] || [ "$nsarow" -ne 3 ] || [ "$nsacase" -ne 1 ] || [ "$nreq" -ne 5 ] || [ "$nsig" -ne 1 ]; then
+    if [ "$nrow" -ne 3 ] || [ "$nrowl" -ne 3 ] || [ "$ncase" -ne 1 ] || [ "$ncasel" -ne 1 ] || [ "$narow" -ne 3 ] || [ "$nacase" -ne 1 ] || [ "$nurl" -ne 1 ] || [ "$nnav" -ne 2 ] || [ "$nsync" -ne 3 ] || [ "$napply" -ne 1 ] || [ "$nsarow" -ne 3 ] || [ "$nsacase" -ne 1 ] || [ "$nreq" -ne 1 ] || [ "$nsig" -ne 1 ]; then
         echo "LOI: so lan chen bat thuong (row=$nrow lrow=$nrowl case=$ncase lcase=$ncasel arow=$narow acase=$nacase sarow=$nsarow sacase=$nsacase url=$nurl nav=$nnav sync=$nsync apply=$napply req=$nreq sig=$nsig), huy."
         rm -f "$TMP" "$TMP.err"; return 1
     fi

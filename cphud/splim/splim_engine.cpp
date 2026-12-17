@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Speed-limit engine + control listener. See splim_engine.h.
+// Speed-limit engine + usercfg client (settings come from the separate `usercfg` program). See splim_engine.h.
 //
 // Device constraints (CMU150 glibc 2.11 / libstdc++ 6.0.14):
 //   * only std::atomic for cross-thread data (no std::chrono / cv.wait_for -> GLIBCXX_3.4.19)
@@ -24,6 +24,8 @@
 #include "splim_index.h"
 #include "splim_types.h"
 #include "splim_util.h"
+#include "usercfg_logic.h"
+#include "usercfg_net.h"
 
 #include <arpa/inet.h>
 #include <atomic>
@@ -45,7 +47,10 @@
 #define SPLIM_LDS_SOCK "/tmp/dbus_service_socket"
 #endif
 #ifndef SPLIM_CTL_PORT
-#define SPLIM_CTL_PORT 47653
+#define SPLIM_CTL_PORT UC_CB_PORT   // 47653: only RECEIVES usercfg callbacks (POST /usercfg-cb)
+#endif
+#ifndef USERCFG_CONFIG_PATH
+#define USERCFG_CONFIG_PATH "/data_persist/usercfg/config"
 #endif
 
 namespace {
@@ -55,7 +60,8 @@ const char kIdxWaze[]  = SPLIM_DIR "/vn_speed_waze.idx";   // logged only; path 
 const char* lane_path_for(int src) { return splim_lane_idx_path(src); }
 // Speed idx used for map-matching: vietmap publishes speed via BLE but still matches on HKT to gate lanes by way.
 int gate_speed_src(int src) { return splim_gate_src(src); }
-const char kCfgPath[]  = SPLIM_DIR "/config";
+const char kCfgPath[]  = USERCFG_CONFIG_PATH;     // fallback read only (the .so never writes config)
+const char kCfgLegacy[] = SPLIM_DIR "/config";     // pre-usercfg location, one-release fallback
 // Nhật ký chẩn đoán khớp làn: chỉ ghi khi tồn tại file cờ kLaneLogFlag.
 const char kLaneLogFlag[] = SPLIM_DIR "/lane_log";
 const char kLaneLogPath[] = SPLIM_DIR "/lane_match.log";
@@ -68,7 +74,7 @@ const long   kIdxRetryMs  = 30000;  // idx missing/corrupt/fallback: recheck eve
 
 // ---- cross-thread state (std::atomic only) ----
 std::atomic<bool>     g_started(false);
-std::atomic<bool>     g_alert_demo(false);  // transient HUD override, written by the control thread
+std::atomic<bool>     g_alert_demo(false);  // Demo 10 km/h flag (usercfg `alertdemo`)
 std::atomic<bool>     g_present(false);   // idx opened
 std::atomic<int>      g_enabled_a(1);
 std::atomic<int>      g_source_a(0);      // 0 waze, 1 vietmap (BLE: no idx, published by vmhud_rx)
@@ -131,8 +137,6 @@ bool open_lanes(int src, bool quiet)
     return true;
 }
 
-pthread_mutex_t g_cfg_mu = PTHREAD_MUTEX_INITIALIZER;   // serialises config file writes
-
 void publish(int limit, long now_ms)
 {
     g_pub.store(splim_pack_value(limit, now_ms), std::memory_order_release);
@@ -154,144 +158,33 @@ void core_log(void *ud, const char *lvl, const char *msg)
     else                    LOGI("splim: %s", msg);
 }
 
-// ------------------------------------------------------------------ ctl thread
-// Every reply carries the current state (source of truth for the Settings UI), e.g.
-//   enabled=1;source=waze;lanes=2;autostreet=0|1|2
-// `?status=1` is a read-only query (no config write); unknown/absent queries just report.
-size_t build_reply(char *out, size_t cap, const SplimConfig &c)
+const uint16_t kAlertDemoLimit = 10;   // Demo 10 km/h sign
+
+// ------------------------------------------------------------------ usercfg client
+// Settings are owned by the separate `usercfg` program (127.0.0.1:47650). The .so
+//   * reads them once at start (GET /settings; on failure the config file, new path then legacy),
+//   * receives changes as callbacks on 127.0.0.1:47653 (POST /usercfg-cb, body = settings line),
+//   * (re-)registers that callback with usercfg (idempotent) until it succeeds, then every 30 s.
+// It never writes config and never talks to Mazda's speed alert (usercfg does).
+const char kCbUrl[] = "url=http://127.0.0.1:47653" UC_CB_PATH;
+
+void apply_settings(const UcSettings &u)
 {
-    // `ble=<age>` is extra diagnostics; the Settings JS (_splimdApply) ignores unknown keys.
-    return splim_ctl_reply(out, cap, &c, vmhud_rx_age_s());
+    g_enabled_a.store(u.cfg.enabled);     // the engine reacts on its next tick
+    g_source_a.store(u.cfg.source);
+    g_lanes_a.store(u.cfg.lanes);
+    g_autostreet_a.store(u.cfg.autostreet);
+    g_alert_demo.store(u.alertdemo != 0);
 }
 
-// Modes 1–3 are Mazda's registry values. Demo is only a local UI state.
-enum { kAlertUnavailable = 0, kAlertOff = 1, kAlertVisual = 2, kAlertAudioVisual = 3, kAlertDemo = 4 };
-const uint16_t kAlertDemoLimit = 10;
-
-size_t put_dbus_string(uint8_t *body, size_t off, const char *str)
+bool fetch_settings(UcSettings *u)
 {
-    off = (off + 3) & ~size_t(3);
-    uint32_t len = strlen(str);
-    memcpy(body + off, &len, sizeof len);
-    memcpy(body + off + 4, str, len + 1);
-    return off + 4 + len + 1;
+    char body[200];
+    int code = uc_net_call(UC_PORT, "GET", "/settings", nullptr, body, sizeof body, 1000);
+    return code == 200 && uc_parse(body, u);
 }
 
-// Returns the confirmed registry mode for Get, or nonzero for an accepted Set.
-int mazda_alert_call(DbusConn *bus, int wanted)
-{
-    const char service[] = "com.jci.settings";
-    uint8_t body[128] = {}, reply[12] = {};
-    size_t off = put_dbus_string(body, 0, "com/jci/blm/settings");
-    off = put_dbus_string(body, off, "SpeedLimitInformation");
-    off = put_dbus_string(body, off, "SpeedLimitCaution");
-    if (wanted) {
-        off = (off + 1) & ~size_t(1);
-        int16_t value = wanted;
-        memcpy(body + off, &value, sizeof value);
-        off += sizeof value;
-    }
-    off = (off + 3) & ~size_t(3);
-    // The zero-filled user_fun precedes key_actions.
-    const uint32_t actions = 0x00690204;
-    memcpy(body + off + 4, &actions, sizeof actions);
-    uint32_t len = 0;
-    char error[128];
-    int rc = dbus_call_sync(bus, service, "/com/jci/settings", service,
-                           wanted ? "Set_Settings_S16" : "Get_Settings_S16",
-                           wanted ? "sssnuu" : "sssuu", body, off + 8,
-                           reply, sizeof reply, &len, error, sizeof error);
-    uint32_t status;
-    memcpy(&status, reply + 8, sizeof status);
-    if (rc != 0 || len != sizeof reply || (status != 100 && !(wanted && status == 236))) {
-        LOGW("splim: Mazda speed alert %s failed (rc=%d status=%u)", wanted ? "set" : "get", rc, status);
-        return kAlertUnavailable;
-    }
-    if (wanted) return wanted;
-    int16_t mode;
-    memcpy(&mode, reply, sizeof mode);
-    return mode >= kAlertOff && mode <= kAlertAudioVisual ? mode : kAlertUnavailable;
-}
-
-int mazda_alert_mode(bool toggle, bool *failed)
-{
-    // Drop the demo HUD override immediately on a click, even if the settings bus is down.
-    const bool leaving_demo = toggle && g_alert_demo.exchange(false);
-    DbusConn bus;
-    dbus_conn_init(&bus, {nullptr, nullptr});
-    int mode = kAlertUnavailable;
-    const char *sockets[] = {"/tmp/dbus_hmi_socket", "/tmp/dbus_service_socket"};
-    for (const char *socket : sockets) {
-        if (dbus_conn_open(&bus, socket, 1) == 0) mode = mazda_alert_call(&bus, 0);
-        if (mode) break;
-        dbus_conn_close(&bus);
-    }
-    if (mode == kAlertAudioVisual && !leaving_demo && (toggle || g_alert_demo.load())) {
-        // Audio & Visual was read back from Mazda. No separate registry value for Demo.
-        g_alert_demo.store(true);
-        mode = kAlertDemo;
-    } else if (toggle && mode) {
-        const int wanted = leaving_demo ? kAlertOff : mode + 1;
-        if (mazda_alert_call(&bus, wanted)) {
-            // 236 means sent to VBS. Show the new mode only after Get confirms it.
-            for (int attempt = 0; attempt < 10; ++attempt) {
-                mode = mazda_alert_call(&bus, 0);
-                if (!mode || mode == wanted) break;
-                if (attempt != 9) usleep(300000);
-            }
-        } else {
-            mode = mazda_alert_call(&bus, 0);
-        }
-        *failed = mode != wanted;
-    } else if (!toggle) {
-        // A refresh can see a mode change made directly in Mazda Settings.
-        g_alert_demo.store(false);
-    }
-    dbus_conn_close(&bus);
-    return mode;
-}
-
-// This query runs only from the Settings row and never changes the threshold.
-size_t alert_reply(const char *req, char *out, size_t cap)
-{
-    const char prefix[] = "GET /splimd?speedalert=";
-    if (strncmp(req, prefix, sizeof prefix - 1) != 0) return 0;
-    const char *value = req + sizeof prefix - 1;
-    size_t len = strcspn(value, "& ");
-    bool toggle = len == 6 && strncmp(value, "toggle", len) == 0;
-    bool read = len == 4 && strncmp(value, "read", len) == 0;
-    bool failed = false;
-    int mode = read || toggle ? mazda_alert_mode(toggle, &failed) : kAlertUnavailable;
-    char body[16];
-    int bl = snprintf(body, sizeof body, "%d,%d", mode, failed ? 1 : 0);
-    int n = snprintf(out, cap,
-        "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nContent-Type: text/plain\r\n"
-        "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n%s", bl, body);
-    return n > 0 && static_cast<size_t>(n) < cap ? static_cast<size_t>(n) : 0;
-}
-
-// Applies the request (if it changes anything) and returns the resulting config in *out.
-void handle_request(const char *reqline, SplimConfig *out)
-{
-    SplimConfig cfg;
-    cfg.enabled = g_enabled_a.load();
-    cfg.source  = g_source_a.load();
-    cfg.lanes   = g_lanes_a.load();
-    cfg.autostreet = g_autostreet_a.load();
-    if (!splim_ctl_apply(reqline, &cfg, out)) return;   // status / no-op query: nothing to store or write
-    cfg = *out;
-    g_enabled_a.store(cfg.enabled);     // the engine reacts on its next tick
-    g_source_a.store(cfg.source);
-    g_lanes_a.store(cfg.lanes);
-    g_autostreet_a.store(cfg.autostreet);
-    pthread_mutex_lock(&g_cfg_mu);
-    int wr = splim_config_write(kCfgPath, &cfg);
-    pthread_mutex_unlock(&g_cfg_mu);
-    LOGI("splim: ctl -> enabled=%d source=%s lanes=%d autostreet=%d%s", cfg.enabled, splim_source_name(cfg.source), cfg.lanes, cfg.autostreet,
-         wr == 0 ? "" : " (config write FAILED)");
-}
-
-void *ctl_main(void *)
+void *cb_main(void *)   // callback receiver; POST /usercfg-cb only
 {
     int fails = 0;
     for (;;) {
@@ -309,17 +202,14 @@ void *ctl_main(void *)
             ok = bind(s, reinterpret_cast<struct sockaddr *>(&a), sizeof a) == 0 && listen(s, 8) == 0;
             if (!ok) {
                 int e = errno;
-                // log the first failure, then about once a minute
                 if (fails == 0 || fails % 6 == 0)
-                    LOGE("splim: ctl bind/listen 127.0.0.1:%d failed (%s) -> retry every 10s",
-                         SPLIM_CTL_PORT, strerror(e));
+                    LOGE("splim: cb bind/listen 127.0.0.1:%d failed (%s) -> retry every 10s", SPLIM_CTL_PORT, strerror(e));
                 fails++;
                 close(s);
             }
         }
         if (!ok) { sleep(10); continue; }
-        if (fails) LOGI("splim: ctl listening on 127.0.0.1:%d (after %d failed tries)", SPLIM_CTL_PORT, fails);
-        else       LOGI("splim: ctl listening on 127.0.0.1:%d", SPLIM_CTL_PORT);
+        LOGI("splim: usercfg callback listening on 127.0.0.1:%d%s", SPLIM_CTL_PORT, fails ? " (after failed tries)" : "");
         fails = 0;
 
         int errs = 0;
@@ -333,28 +223,51 @@ void *ctl_main(void *)
             }
             errs = 0;
             fcntl(c, F_SETFD, FD_CLOEXEC);
-            // A silent client (e.g. browser preconnect) must not wedge the single-threaded accept loop.
-            struct timeval tv; tv.tv_sec = 3; tv.tv_usec = 0;
+            // A silent client must not wedge the single-threaded accept loop.
+            struct timeval tv; tv.tv_sec = 1; tv.tv_usec = 0;
             setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+            tv.tv_sec = 3;
             setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-            char buf[1024];
-            ssize_t n = recv(c, buf, sizeof buf - 1, 0);
-            char rep[320];
-            size_t rl = 0;
-            SplimConfig st;
-            st.enabled = g_enabled_a.load(); st.source = g_source_a.load();
-            st.lanes = g_lanes_a.load(); st.autostreet = g_autostreet_a.load();
-            if (n > 0) {
-                buf[n] = 0;
-                splim_ctl_first_line(buf);
-                rl = alert_reply(buf, rep, sizeof rep);
-                if (!rl) handle_request(buf, &st);
+            static char buf[UC_REQ_MAX + 1];
+            static UcHttpReq rq;
+            size_t n = 0;
+            long deadline = splim_now_ms() + 3000;
+            UcHttpState st = UC_HTTP_MORE;
+            while (st == UC_HTTP_MORE && n < UC_REQ_MAX && splim_now_ms() < deadline) {
+                ssize_t r = recv(c, buf + n, UC_REQ_MAX - n, 0);
+                if (r < 0 && errno == EINTR) continue;
+                if (r <= 0) break;
+                n += static_cast<size_t>(r);
+                st = uc_http_parse(buf, n, &rq);
             }
-            if (!rl) rl = build_reply(rep, sizeof rep, st);
-            if (rl) send(c, rep, rl, MSG_NOSIGNAL);
+            int code = 400;
+            UcSettings u;
+            if (st == UC_HTTP_OK) {
+                if (strcmp(rq.path, UC_CB_PATH) != 0) code = 404;
+                else if (strcmp(rq.method, "POST") != 0) code = 405;
+                else if (uc_parse(rq.body, &u)) { apply_settings(u); code = 200; }
+            }
+            if (n > 0) {
+                char rep[512];
+                size_t rl = uc_http_reply(rep, sizeof rep, code, code == 200 ? "ok" : "error");
+                if (rl) send(c, rep, rl, MSG_NOSIGNAL);
+            }
             close(c);
         }
         close(s);
+    }
+    return nullptr;
+}
+
+void *reg_main(void *)   // keep the callback registered (idempotent on usercfg's side)
+{
+    for (;;) {
+        char body[200];
+        int code = uc_net_call(UC_PORT, "POST", "/settings/listen", kCbUrl, body, sizeof body, 1000);
+        UcSettings u;
+        bool ok = code == 200;
+        if (ok && uc_parse(body, &u)) apply_settings(u);
+        for (int w = 0; w < (ok ? 30000 : 2000); w += 500) usleep(500 * 1000);
     }
     return nullptr;
 }
@@ -386,28 +299,29 @@ bool open_source(int src, SplimIndex *ix, int *eff, bool fallback, bool quiet)
 
 void *engine_main(void *)
 {
-    // 1. config: read, or create the defaults (enabled=1 source=waze).
+    // 1. settings from usercfg; if it is not reachable, the config file (new path, then legacy). Never written here.
     {
-        SplimConfig cfg;
-        pthread_mutex_lock(&g_cfg_mu);
-        int had = splim_config_read(kCfgPath, &cfg);
-        if (!had) {
-            if (splim_config_write(kCfgPath, &cfg) != 0)
-                LOGW("splim: cannot create %s (%s)", kCfgPath, strerror(errno));
+        UcSettings u;
+        memset(&u, 0, sizeof u);
+        const char *via = "usercfg";
+        if (!fetch_settings(&u)) {
+            via = kCfgPath;
+            if (!splim_config_read(kCfgPath, &u.cfg) && !splim_config_read(kCfgLegacy, &u.cfg)) via = "defaults";
+            else if (access(kCfgPath, F_OK) != 0) via = kCfgLegacy;
         }
-        pthread_mutex_unlock(&g_cfg_mu);
-        g_enabled_a.store(cfg.enabled);
-        g_source_a.store(cfg.source);
-        g_lanes_a.store(cfg.lanes);
-        g_autostreet_a.store(cfg.autostreet);
-        LOGI("splim: config %s enabled=%d source=%s lanes=%d autostreet=%d", had ? "loaded" : "defaulted",
-             cfg.enabled, splim_source_name(cfg.source), cfg.lanes, cfg.autostreet);
+        apply_settings(u);
+        LOGI("splim: settings (%s) enabled=%d source=%s lanes=%d autostreet=%d demo=%d", via, u.cfg.enabled,
+             splim_source_name(u.cfg.source), u.cfg.lanes, u.cfg.autostreet, u.alertdemo);
     }
 
-    // 2. control listener (independent of the index so the Settings row always works).
-    pthread_t cth;
-    if (pthread_create(&cth, nullptr, ctl_main, nullptr) == 0) pthread_detach(cth);
-    else LOGE("splim: cannot start ctl thread");
+    // 2. callback receiver + registration (independent of the index so the Settings row always works).
+    {
+        pthread_t cth, rth;
+        if (pthread_create(&cth, nullptr, cb_main, nullptr) == 0) pthread_detach(cth);
+        else LOGE("splim: cannot start callback thread");
+        if (pthread_create(&rth, nullptr, reg_main, nullptr) == 0) pthread_detach(rth);
+        else LOGE("splim: cannot start usercfg registration thread");
+    }
 
     hudnav_switch_start();   // dormant unless autostreet=1|2 (or a crash-recovery state file exists)
     open_lanes(gate_speed_src(g_source_a.load()), false);   // optional; retried every 30 s from the main loop

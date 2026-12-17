@@ -71,11 +71,12 @@ mkpayload() {
     rm -rf "$USB/app"; mkdir -p "$USB/app"
     echo "fake-hud-so-v1" > "$USB/app/libpatch-blmjcicarplay.so"
     echo "fake-btle-so-v1" > "$USB/app/libbtle_shim.so"
+    printf '#!/bin/sh\necho fake-usercfg-v1\n' > "$USB/app/usercfg"
     cp "$SETROW" "$USB/app/settings-row.sh"
     head -c 4096 /dev/zero > "$USB/app/vn_speed_waze.idx"
     echo lanes > "$USB/app/vn_lanes_waze.idx"
     : > "$USB/app/checksums.txt"
-    for f in libpatch-blmjcicarplay.so libbtle_shim.so settings-row.sh vn_speed_waze.idx vn_lanes_waze.idx; do
+    for f in libpatch-blmjcicarplay.so libbtle_shim.so usercfg settings-row.sh vn_speed_waze.idx vn_lanes_waze.idx; do
         printf '%s %s %s\n' "$(md5sum "$USB/app/$f" | awk '{print $1}')" "$(wc -c < "$USB/app/$f" | tr -d ' ')" "$f" >> "$USB/app/checksums.txt"
     done
 }
@@ -97,6 +98,13 @@ for c in sm.conf sm_WCP.conf; do
     f="$JCI/sm/$c"
     eq "$c: hook jciCARPLAY x1" "$(cnt "$HOOK" "$f")" 1
     eq "$c: dong bds hook x1" "$(cnt '<!--btle_shim-->' "$f")" 1
+    eq "$c: usercfg marker x2" "$(cnt '<!--usercfg-->' "$f")" 2
+    eq "$c: usercfg service x1" "$(cnt 'name="usercfg"' "$f")" 1
+    has "$c: usercfg process autorun" 'type="process" name="usercfg" path="'"$DP"'/usercfg/usercfg" autorun="yes"' "$f"
+    has "$c: usercfg reset_board no" 'name="usercfg" path="'"$DP"'/usercfg/usercfg" autorun="yes" retry_count="5" reset_board="no"' "$f"
+    eq "$c: so luong <service = </service>" "$(grep -c '<service[[:space:]]' "$f")" "$(grep -c '</service[[:space:]]*>' "$f")"
+    [ -s "$DP/usercfg/backup/$c.orig" ] && ok || bad "$c: thieu usercfg backup"
+    hasnt "$c: usercfg backup sach" 'name="usercfg"' "$DP/usercfg/backup/$c.orig"
     has "$c: reset_board no" 'reset_board="no"' "$f"
     has "$c: LD_LIBRARY_PATH them" 'LD_LIBRARY_PATH' "$f"
     has "$c: service khac giu nguyen" '/x/keep.so' "$f"
@@ -113,7 +121,11 @@ for f in vn_speed_waze.idx vn_lanes_waze.idx settings-row.sh; do
     cmp -s "$USB/app/$f" "$DP/splimd/$f" && ok || bad "payload $f khong duoc chep"
 done
 [ ! -e "$DP/splimd/vn_speed_hkt.idx" ] && ok || bad "optional vang thi khong duoc tao"
-eq "config mac dinh" "$(cat "$DP/splimd/config")" "enabled=1
+cmp -s "$USB/app/usercfg" "$DP/usercfg/usercfg" && ok || bad "usercfg binary khong duoc cai"
+[ -x "$DP/usercfg/usercfg" ] && ok || bad "usercfg khong executable"
+[ ! -e "$DP/splimd/usercfg" ] && ok || bad "usercfg khong duoc nam trong splimd"
+[ ! -e "$DP/splimd/config" ] && ok || bad "khong con ghi config o splimd"
+eq "config mac dinh" "$(cat "$DP/usercfg/config")" "enabled=1
 source=waze
 lanes=1
 autostreet=0"
@@ -125,14 +137,16 @@ snap_inst=$(snap)
 sm_inst=$(cat "$JCI/sm/sm.conf")
 
 # =================== 2. Cai lai (idempotent, giu config) ===================
-printf 'enabled=0\nsource=hkt\nlanes=2\nautostreet=1\n' > "$DP/splimd/config"
+printf 'enabled=0\nsource=hkt\nlanes=2\nautostreet=1\n' > "$DP/usercfg/config"
 rm -f "$SB/reboots"
 runit 1; eq "reinstall rc" "$?" 0
 has "menu Update" "Update" "$SB/stdout.txt"
 eq "reinstall: sm.conf giu nguyen" "$(cat "$JCI/sm/sm.conf")" "$sm_inst"
 eq "reinstall: hook x1" "$(cnt "$HOOK" "$JCI/sm/sm.conf")" 1
 eq "reinstall: bds x1" "$(cnt '<!--btle_shim-->' "$JCI/sm/sm_WCP.conf")" 1
-eq "reinstall: config giu" "$(cat "$DP/splimd/config")" "enabled=0
+eq "reinstall: usercfg marker x2" "$(cnt '<!--usercfg-->' "$JCI/sm/sm.conf")" 2
+eq "reinstall: usercfg service x1" "$(cnt 'name="usercfg"' "$JCI/sm/sm_WCP.conf")" 1
+eq "reinstall: config giu" "$(cat "$DP/usercfg/config")" "enabled=0
 source=hkt
 lanes=2
 autostreet=1"
@@ -147,6 +161,13 @@ cp "$SB/ck" "$USB/app/checksums.txt"
 runit 1; eq "update payload moi rc" "$?" 0
 cmp -s "$USB/app/libpatch-blmjcicarplay.so" "$HOOK" && ok || bad ".so khong duoc cap nhat"
 eq "update: hook van x1" "$(cnt "$HOOK" "$JCI/sm/sm.conf")" 1
+printf '#!/bin/sh\necho fake-usercfg-v2\n' > "$USB/app/usercfg"
+sed '/ usercfg$/d' "$USB/app/checksums.txt" > "$SB/ck"
+printf '%s %s %s\n' "$(md5sum "$USB/app/usercfg" | awk '{print $1}')" "$(wc -c < "$USB/app/usercfg" | tr -d ' ')" usercfg >> "$SB/ck"
+cp "$SB/ck" "$USB/app/checksums.txt"
+runit 1; eq "update usercfg moi rc" "$?" 0
+cmp -s "$USB/app/usercfg" "$DP/usercfg/usercfg" && ok || bad "usercfg khong duoc cap nhat"
+eq "update usercfg: marker van x2" "$(cnt '<!--usercfg-->' "$JCI/sm/sm.conf")" 2
 
 # =================== 3. Cai de len legacy ===================
 mksys; mkpayload
@@ -171,6 +192,16 @@ printf '#!/bin/sh\n# c\nsh %s/splimd/splimd_start.sh &\n' "$DP" > "$DP/dev/bin/a
 runit 1; eq "legacy autorun rc" "$?" 0
 [ ! -e "$DP/dev/bin/autorun" ] && ok || bad "autorun rong phai bi xoa"
 
+# ---- nang cap tu ban KHONG co usercfg: config cu o splimd duoc di cu (khong bi doi), entry them
+mksys; mkpayload
+mkdir -p "$DP/splimd"
+printf 'enabled=0\nsource=hkt\nlanes=2\nautostreet=2\n' > "$DP/splimd/config"
+cp "$DP/splimd/config" "$SB/legacy.cfg"
+runit 1; eq "migrate rc" "$?" 0
+cmp -s "$SB/legacy.cfg" "$DP/usercfg/config" && ok || bad "config khong duoc di cu"
+cmp -s "$SB/legacy.cfg" "$DP/splimd/config" && ok || bad "config cu bi doi"
+eq "migrate: usercfg x1" "$(cnt 'name="usercfg"' "$JCI/sm/sm.conf")" 1
+
 # =================== 4. Preflight fail-closed ===================
 failcase() { # $1 ten ; $2 = ham chuan bi (chay sau mksys/mkpayload)
     mksys; mkpayload; "$2"
@@ -187,6 +218,8 @@ f_badmd5() { printf 'fake-hud-so-v9' > "$USB/app/libpatch-blmjcicarplay.so"
              # cung kich thuoc, khac md5
              head -c "$(grep libpatch "$USB/app/checksums.txt" | awk '{print $2}')" /dev/zero > "$USB/app/libpatch-blmjcicarplay.so"; }
 f_miss_idx() { rm -f "$USB/app/vn_speed_waze.idx"; }
+f_miss_uc()  { rm -f "$USB/app/usercfg"; }
+f_foreign_uc() { sed 's#<service name="bds"#<service type="process" name="usercfg" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
 f_miss_so()  { rm -f "$USB/app/libbtle_shim.so"; }
 f_empty()    { : > "$USB/app/vn_speed_waze.idx"; }
 f_foreign()  { sed 's#<environ_var env_name="BAR" env_value="2"/>#<environ_var env_name="LD_PRELOAD" env_value="/other/foreign.so"/>#' "$JCI/sm/sm_WCP.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm_WCP.conf"; }
@@ -201,6 +234,8 @@ failcase "checksum size sai" f_badsum
 failcase "checksum md5 sai" f_badmd5
 failcase "thieu REQUIRED idx" f_miss_idx
 failcase "thieu REQUIRED shim" f_miss_so
+failcase "thieu REQUIRED usercfg" f_miss_uc
+failcase "usercfg la trong sm.conf" f_foreign_uc
 failcase "REQUIRED rong" f_empty
 failcase "bds LD_PRELOAD la" f_foreign
 failcase "thieu master xml" f_nomaster
@@ -220,11 +255,12 @@ for c in sm.conf sm_WCP.conf; do
     eq "$c: hook go" "$(cnt libpatch-blmjcicarplay "$JCI/sm/$c")" 0
     eq "$c: bds hook go" "$(cnt libbtle_shim "$JCI/sm/$c")" 0
     eq "$c: marker go" "$(cnt btle_shim "$JCI/sm/$c")" 0
+    eq "$c: usercfg go" "$(cnt usercfg "$JCI/sm/$c")" 0
     has "$c: reset_board khoi phuc" 'reset_board="yes"' "$JCI/sm/$c"
     cmp -s "$SB/orig.conf" "$JCI/sm/$c" && ok || bad "$c: khong giong goc sau uninstall"
 done
 has "NaviSupported khoi phuc" '<value>FALSE</value>' "$ETC/devmgr_config_master.xml"
-for d in "$DP/splimd" "$DP/cp-hud-mod" "$DP/btle_shim"; do
+for d in "$DP/splimd" "$DP/cp-hud-mod" "$DP/btle_shim" "$DP/usercfg"; do
     [ ! -e "$d" ] && ok || bad "con sot $d"
 done
 [ ! -e "$HOOK" ] && ok || bad "con sot .so"
@@ -240,13 +276,17 @@ mksys; mkpayload; runit 1
 runit 2; eq "vong doi go rc" "$?" 0
 runit 1; eq "vong doi cai lai rc" "$?" 0
 eq "vong doi hook x1" "$(cnt '<!--btle_shim-->' "$JCI/sm/sm.conf")" 1
+eq "vong doi usercfg x2" "$(cnt '<!--usercfg-->' "$JCI/sm/sm.conf")" 2
 
 # =================== 6. Save Logs ===================
 mksys; mkpayload; runit 1
 before=$(snap); rm -f "$SB/reboots"
 runit 3; eq "save logs rc" "$?" 0
 [ -s "$USB/logs/diag.log" ] && ok || bad "thieu diag.log"
-[ -f "$USB/logs/splimd_config.txt" ] && ok || bad "thieu splimd_config.txt"
+[ -f "$USB/logs/usercfg_config.txt" ] && ok || bad "thieu usercfg_config.txt"
+[ -f "$USB/logs/usercfg_dir.txt" ] && ok || bad "thieu usercfg_dir.txt"
+[ -f "$USB/logs/usercfg_sm_entry.txt" ] && ok || bad "thieu usercfg_sm_entry.txt"
+has "diag co usercfg entry" 'name="usercfg"' "$USB/logs/usercfg_sm_entry.txt"
 [ -f "$USB/logs/splimd_dir.txt" ] && ok || bad "thieu splimd_dir.txt"
 eq "save logs khong doi he thong" "$(snap)" "$before"
 [ ! -f "$SB/reboots" ] && ok || bad "save logs khong duoc reboot"

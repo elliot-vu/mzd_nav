@@ -95,33 +95,3 @@ bool splim_hold_allowed(bool trust, long now_ms, long hold_ok_ms)
 }
 
 const char *splim_hold_reason(bool trust) { return trust ? "chain" : "slow"; }
-
-void splim_ctl_first_line(char *buf)
-{
-    char *nl = strpbrk(buf, "\r\n");
-    if (nl) *nl = 0;
-}
-
-bool splim_ctl_apply(const char *reqline, const SplimConfig *cur, SplimConfig *out)
-{
-    SplimConfig cfg = *cur;
-    *out = *cur;
-    if (!splim_config_apply_query(reqline, &cfg)) return false;
-    if (cfg.enabled == cur->enabled && cfg.source == cur->source && cfg.lanes == cur->lanes &&
-        cfg.autostreet == cur->autostreet)
-        return false;
-    *out = cfg;
-    return true;
-}
-
-size_t splim_ctl_reply(char *out, size_t cap, const SplimConfig *c, int ble_age_s)
-{
-    char body[160];
-    int bl = snprintf(body, sizeof body, "enabled=%d;source=%s;lanes=%d;autostreet=%d;ble=%d",
-                      c->enabled, splim_source_name(c->source), c->lanes, c->autostreet, ble_age_s);
-    if (bl < 0 || bl >= static_cast<int>(sizeof body)) bl = 0, body[0] = 0;
-    int n = snprintf(out, cap,
-        "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nContent-Type: text/plain\r\n"
-        "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n%s", bl, body);
-    return (n > 0 && static_cast<size_t>(n) < cap) ? static_cast<size_t>(n) : 0;
-}

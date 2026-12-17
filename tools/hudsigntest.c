@@ -5,7 +5,7 @@
  *   com.jci.vbs.navi.tmc.SetHUD_Display_Msg2 (sy)  ten duong rong, cung sync
  *   com.jci.vbs.navi.tmc.NaviSignal (y)            1 luc dau, 0 luc cuoi
  *
- * Listener Settings 127.0.0.1:47653: luc dau luu enabled/lanes goc vao hudtest.restore roi tat het
+ * usercfg 127.0.0.1:47650 (GET/PUT /settings; alertdemo khong lien quan): luc dau luu enabled/lanes goc vao hudtest.restore roi tat het
  * (enabled=0&lanes=0) de .so khong ve de; luc thoat (ke ca SIGTERM/INT/HUP) khoi phuc roi xoa file.
  *
  * Dung: hudsigntest [--dry] [--total S] [--no-ctl]
@@ -29,7 +29,7 @@
 #include "dbus_wire.h"
 
 #define RESEND_MS 500
-#define CTL_PORT 47653
+#define CTL_PORT 47650
 #define RESTORE_FILE "/data_persist/splimd/hudtest.restore"
 #define MAZDA_RESTORE_FILE "/data_persist/hudtest-mazda.restore"
 
@@ -135,6 +135,7 @@ static void next_sync(void){ g_sync = (uint8_t)((g_sync % 7) + 1); }
 /* ---------------- listener Settings ---------------- */
 /* Gui 1 request, tra ve 0 va dien reply body vao rep; -1 neu khong noi duoc. */
 static int ctl_query(const char *query, char *rep, size_t cap){
+    /* query rong -> GET /settings; nguoc lai PUT /settings (body form enabled=..&lanes=..) */
     int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0) return -1;
     struct timeval tv = { 3, 0 };
@@ -144,9 +145,15 @@ static int ctl_query(const char *query, char *rep, size_t cap){
     a.sin_family = AF_INET; a.sin_port = htons(CTL_PORT);
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (connect(s, (struct sockaddr *)&a, sizeof a) < 0){ close(s); return -1; }
-    char req[160];
-    int n = snprintf(req, sizeof req, "GET /splimd?%s&t=%ld HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
-                     query, (long)time(NULL));
+    char req[256];
+    int n;
+    if (!strcmp(query, "status=1"))
+        n = snprintf(req, sizeof req, "GET /settings HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    else
+        n = snprintf(req, sizeof req,
+                     "PUT /settings HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n"
+                     "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
+                     (int)strlen(query), query);
     if (send(s, req, (size_t)n, 0) != n){ close(s); return -1; }
     size_t got = 0;
     for (;;){

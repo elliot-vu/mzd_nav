@@ -5,11 +5,14 @@
 ## Dự án là gì
 Bộ mod cho **Mazda Connect CMU150** (ARMv7 Cortex-A9, i.MX6, firmware
 `cmu150_ADR 74.00.324A`) đã root: HUD CarPlay + biển giới hạn tốc độ theo GPS.
-**Một tiến trình duy nhất**: `libpatch-blmjcicarplay.so` (LD_PRELOAD vào `jciCARPLAY`)
-chứa cả HUD CarPlay, **engine giới hạn tốc độ** (đọc GPS từ LDS D-Bus → map-match trên
-`/data_persist/splimd/vn_speed_waze.idx` → `std::atomic`) và **listener
-Settings** `127.0.0.1:47653`, hai cái sau chạy như **thread** trong `.so`. KHÔNG còn
-`splimd` / `splimctl` / `splimd_start.sh` / autorun. Toàn bộ đóng thành **bộ cài/gỡ qua USB**.
+**Hai thành phần**: (1) `libpatch-blmjcicarplay.so` (LD_PRELOAD vào `jciCARPLAY`) chứa HUD
+CarPlay + **engine giới hạn tốc độ** (đọc GPS từ LDS D-Bus → map-match trên
+`/data_persist/splimd/vn_speed_waze.idx` → `std::atomic`) + client nhận callback cài đặt;
+(2) chương trình riêng **`usercfg`** (xem mục "usercfg") giữ **cài đặt người dùng của mod** và
+Speed Limit Alert của Mazda, do service manager (`sm.conf`) chạy SỚM lúc boot (`.so` chỉ lên
+~46 s sau boot nên row Settings đôi khi không đọc được trạng thái). KHÔNG còn
+`splimd` / `splimctl` / `splimd_start.sh` / autorun, KHÔNG còn listener ctl/alert trong `.so`.
+Toàn bộ đóng thành **bộ cài/gỡ qua USB**.
 
 ## Hợp đồng dữ liệu (data contract) — ĐỪNG phá
 - Engine công bố 1 giá trị atomic (bit0..7 = limit, bit8..31 = thời gian đơn vị 100 ms);
@@ -18,14 +21,18 @@ Settings** `127.0.0.1:47653`, hai cái sau chạy như **thread** trong `.so`. K
 - Giá trị **> 8 giây là cũ** → ẩn biển; chỉ hiện khi `5 ≤ limit ≤ 200`. Mất fix > 5s,
   tắt trong Settings → limit 0.
 - Nhấp nháy = ghi xen kẽ `<limit>` và `0` (`flags` bit0 trong `.idx`).
-- File cấu hình: `/data_persist/splimd/config` (`enabled=0|1`, `source=waze|vietmap|hkt`), ghi
-  nguyên tử (tmp + fsync + rename). Listener nhận query `enabled=`/`source=`/`toggle=`,
-  chỉ bind `INADDR_LOOPBACK`, `SO_RCVTIMEO`/`SO_SNDTIMEO` = 3s (client im lặng không treo vòng accept).
+- File cấu hình: **`/data_persist/usercfg/config`** (`enabled=0|1`, `source=waze|vietmap|hkt`, `lanes`, `autostreet`),
+  do `usercfg` ghi nguyên tử (tmp + fsync + rename). File cũ `/data_persist/splimd/config` được
+  **di cư 1 lần** (copy, không sửa/xoá) nếu file mới chưa có; `.so` fallback đọc file mới rồi file cũ.
+  HTTP chỉ bind `INADDR_LOOPBACK`, `SO_RCVTIMEO`/`SO_SNDTIMEO` = 3s, SIGPIPE bị bỏ qua.
 
 ## Bố cục mã
 - `cphud/` — C++ của `.so` (**AGPL**, từ `mzd-carplay-hud`): `main.cpp` (khởi động, gọi
   `splim_engine_start()`), `hud/hud_send.cpp` (`read_splim`), `splim/splim_engine.cpp`
-  (thread engine + thread ctl), `oem/`, `nav.cpp`, `devmgr_shim.cpp`.
+  (thread engine + client usercfg: GET /settings lúc khởi động, nhận callback ở 47653), `oem/`, `nav.cpp`, `devmgr_shim.cpp`.
+- `usercfg/` — **toàn bộ** mã chương trình `usercfg` (xem mục "usercfg"): `main.c`, `usercfg_logic.{c,h}`,
+  `usercfg_net.{c,h}`, `test/{usercfg_logic_test.c,smoke.sh}`. `usercfg_logic` + `usercfg_net` (parse dòng
+  settings, HTTP loopback client) ĐƯỢC biên dịch cả vào `.so` (`-Iusercfg`); phần còn lại KHÔNG vào `.so`.
 - `core/` — **C99** dùng chung cho `.so` và tools: `splim_index` (mmap idx + map-match),
   `nmea`, `lds_gps`, `dbus_wire`, `splim_config`, `splim_util`, `splim_types.h`.
 - `tools/` — `lanetest.c` (dò mã làn HUD; **chỉ dùng khi dev, KHÔNG còn trong bộ cài USB** (đã bỏ menu Lane Test + payload); gửi `SetRecommLaneReq`; lệnh `sweep [s]|set b0..b7 [s]|clear`; tuỳ chọn trước lệnh: `--dry`, `--navisig N` (gửi `tmc.NaviSignal` y=N đầu, 0 cuối), `--native` (Msg1+Msg2+lanes như navi gốc, gửi lại mỗi 1s cùng sync); khi dev: `--navisig 1 --native sweep 3`),
@@ -41,10 +48,18 @@ Settings** `127.0.0.1:47653`, hai cái sau chạy như **thread** trong `.so`. K
   là an toàn). **Khoá firmware 74.00.324A**: `/jci/version.ini` + md5 file gốc `c7efc082…`
   (lệch → KHÔNG sửa gì) + kiểm anchor. Backup `.splimd.org`. Còn **mở khoá** Display Information
   → Navigation (J36) khi không có thẻ SD (marker `/*splimd-navunlock*/`; CHudNavigation
-  1=Off 2=Adaptive 3=Lane+TBT 4=Street+TBT). Nguồn `hkt` (`SPLIM_SRC_HKT=2` trong `core/splim_config.h`; `SOURCES={waze,vietmap,hkt}`): nguồn tốc độ và nguồn làn nay **GẮN VỚI NHAU**: `waze` → match tốc độ trên `vn_speed_waze.idx`, làn từ `vn_lanes_waze.idx`, tốc độ publish từ matcher; `hkt` → `vn_speed_hkt.idx` + `vn_lanes_hkt.idx`, tốc độ từ matcher; `vietmap` → tốc độ publish từ BLE (`vmhud_rx`) như cũ, engine chỉ match thêm trên `vn_speed_hkt.idx` để lấy way cho cổng làn và hiện làn từ `vn_lanes_hkt.idx` (tốc độ của matcher KHÔNG BAO GIỜ được publish khi source=vietmap). gid riêng theo từng nguồn nên làn phải dùng đúng bản build cùng nguồn với idx tốc độ. Row Settings 'Speed data' nay xoay 4 trạng thái Waze→Vietmap→HKT→Off (settings-row `splimd-v10-hkt`). Installer: payload REQUIRED `vn_speed_waze.idx`; OPTIONAL `vn_lanes_waze.idx`, `vn_speed_hkt.idx`, `vn_lanes_hkt.idx` (copy nếu có, xoá theo MOD_DIR khi gỡ); `vn_lanes.idx` cũ đã bỏ khỏi payload. Marker `SplimdSource`; bản vá hiện tại **v10** (`splimd-v10-hkt`), tự nâng cấp từ bản cũ.
+  1=Off 2=Adaptive 3=Lane+TBT 4=Street+TBT). Nguồn `hkt` (`SPLIM_SRC_HKT=2` trong `core/splim_config.h`; `SOURCES={waze,vietmap,hkt}`): nguồn tốc độ và nguồn làn nay **GẮN VỚI NHAU**: `waze` → match tốc độ trên `vn_speed_waze.idx`, làn từ `vn_lanes_waze.idx`, tốc độ publish từ matcher; `hkt` → `vn_speed_hkt.idx` + `vn_lanes_hkt.idx`, tốc độ từ matcher; `vietmap` → tốc độ publish từ BLE (`vmhud_rx`) như cũ, engine chỉ match thêm trên `vn_speed_hkt.idx` để lấy way cho cổng làn và hiện làn từ `vn_lanes_hkt.idx` (tốc độ của matcher KHÔNG BAO GIỜ được publish khi source=vietmap). gid riêng theo từng nguồn nên làn phải dùng đúng bản build cùng nguồn với idx tốc độ. Row Settings 'Speed data' nay xoay 4 trạng thái Waze→Vietmap→HKT→Off (settings-row `splimd-v10-hkt`). Installer: payload REQUIRED `vn_speed_waze.idx`; OPTIONAL `vn_lanes_waze.idx`, `vn_speed_hkt.idx`, `vn_lanes_hkt.idx` (copy nếu có, xoá theo MOD_DIR khi gỡ); `vn_lanes.idx` cũ đã bỏ khỏi payload. Marker `SplimdSource`; bản vá hiện tại **v13** (`splimd-v13-sync-retry`: tap chỉ xoay sau khi đồng bộ status thật từ .so, sync retry 2 s ≤60 s), tự nâng cấp từ bản cũ.
   Lệnh: `install|uninstall|check|current <file>`.
-- `installer_hudtest/` + `tools/hudsigntest.c` — bộ USB RIÊNG thử các biến thể biển tốc độ HUD (14 bước, số bước hiện ở ô khoảng cách; tạm tắt enabled/lanes qua listener rồi khôi phục); `make hudtest_payload`.
+- `installer_hudtest/` + `tools/hudsigntest.c` — bộ USB RIÊNG thử các biến thể biển tốc độ HUD (14 bước, số bước hiện ở ô khoảng cách; tạm tắt enabled/lanes qua `PUT /settings` của usercfg (47650) rồi khôi phục); `make hudtest_payload`.
 - `installer/` — bộ cài USB (xem dưới). `installer/app/` = payload do `make payload` sinh.
+
+## usercfg (cài đặt người dùng, chương trình riêng, nguồn `usercfg/`)
+- **Kiến trúc**: `usercfg` chạy sớm do `sm.conf`/`sm_WCP.conf` (entry `<service type="process" name="usercfg" path="/data_persist/usercfg/usercfg" autorun="yes" retry_count="5" reset_board="no">`, 2 dòng đều đánh dấu `<!--usercfg-->`, chèn ngay trước `<service ... bds>`). Musl tĩnh ARMv7 (`make usercfg`). Là chủ DUY NHẤT của config và (qua D-Bus) Speed Limit Alert Mazda; `.so` không còn code ghi config/alert.
+- **Đường dẫn**: `/data_persist/usercfg/{usercfg,config,backup/<conf>.orig}`; log `/tmp/usercfg.log` (xoay `.1`). **Cổng**: usercfg `127.0.0.1:47650` (HTTP); `.so` nhận callback ở `127.0.0.1:47653` (`POST /usercfg-cb`, body = dòng settings).
+- **API** (body form, `Content-Length`, req ≤2048 B, body ≤512 B; CORS `*` + `OPTIONS` 204; 404/405): `GET /settings` → `enabled=1;source=hkt;lanes=1;autostreet=0;alertdemo=0` (tức thì, KHÔNG chạm D-Bus); `PUT /settings` body đích tường minh, tập con của enabled/source/lanes/autostreet (khoá bắt đầu bằng `alert` → 400); `POST|DELETE /settings/listen` body `url=http://127.0.0.1:<port>/<path>` (validate chặt, dedupe, tối đa 8, subscriber mới được push ngay 1 lần, rớt sau 3 lần lỗi liên tiếp); `GET /speedalert` → `alert=<0..4>;alertfailed=0|1` (đọc D-Bus thật, 0 = không đọc được); `PUT /speedalert` body `alert=<1..4>` (1 Off, 2 Visual, 3 Audio&Visual, 4 Demo 10 km/h). Mọi thao tác alert chạy ở worker riêng, mỗi lần 1 cái, yêu cầu đồng thời → **409**. Demo là state do usercfg giữ, lộ cho `.so` chỉ qua `alertdemo` trong dòng settings + broadcast; đổi tay trong Settings Mazda thì reset demo.
+- **Settings JS** (`scripts/settings-row.sh`, `splimd-v14-usercfg`): 3 row đầu dùng `PUT/GET /settings`; row Speed Limit Alert đọc `GET /speedalert` sau khi sync settings (vào tab HUD), ghi `PUT /speedalert alert=N` (N tính từ trạng thái đã biết; chưa biết → chỉ đọc, KHÔNG ghi đoán), hiện "Applying...", `alertfailed=1` → " (unchanged)".
+- **Installer**: payload REQUIRED `usercfg`; cài atomic, kill bản đang chạy trước khi thay; backup 1 lần `backup/<conf>.orig`; sửa conf bằng mktemp+mv và kiểm lại số `<service`/`</service>` + marker (lệch → fail, conf không đổi); entry lạ tên `usercfg` → từ chối. Uninstall gỡ đúng 2 dòng marker rồi xoá `/data_persist/usercfg`. Save Logs thu `/tmp/usercfg.log*`, config, entry sm.
+- **Test**: `make usercfg_test` (66 check logic), `make usercfg_smoke` (`usercfg/test/smoke.sh`: host build `UC_HOST_STUB`, `UC_STUB_DELAY_MS` giả D-Bus chậm → chứng minh `/settings` vẫn trả ngay khi alert đang chạy, 409, callback, migrate); `tests/test_installer.sh` có kiểm entry sm.
 
 ## Auto Street/Lane (tự chuyển layout HUD Navigation)
 - Config `autostreet=0|1|2` (0 Off, 1 Settings/registry ExtSet, 2 HUD direct VBS; mặc định 0; query `autostreet=`/`autostreet_toggle`); row Settings "Auto Street/Lane" (marker `SplimdAutoStreet`, settings-row v7 — KHÔNG có hook ý định người dùng).
@@ -133,7 +148,7 @@ từ backup), gỡ dòng `<!--btle_shim-->`/legacy khỏi `bds` (không ghi đè
 - **GPS filter** (`core/gps_filter.{c,h}`, C99, caller truyền `now_ms`): chạy TRƯỚC `splim_match`; fix đã lọc (`ffix`) dùng cho cả matcher tốc độ lẫn lane lookup (engine giữ `fix` raw cho log/overspeed). Loại nhảy lùi, nhảy ngang 1 fix (đầu ra dịch ngang ≤1,5 m/s, raw nhất quán ≥3 s mới snap), giữ heading khi nhảy >30° chưa được vị trí xác nhận; reset khi gap >3 s / lệch >50 m kéo dài. `splimd_host --nofilter` để so sánh; test trong `core_test`. Tunables `GPSF_*` ở đầu `gps_filter.h`.
 - **lane_loss.log** (luôn bật, `/data_persist/splimd/lane_loss.log`, xoay `.1` @256 KB; `core/lane_loss.{c,h}`): vòng đệm 20 fix; khi mất làn (hold `chain`, drop `offchain`, có→không `none`) ghi `EVENT` + vòng đệm rồi mỗi fix tiếp tới 15 s hoặc `REACQ`. Replay: `python3 -I tools/lane_loss_to_nmea.py <log> [--event N] | splimd_host <speed.idx> --lanes-track <lanes.idx> --stdin [--nofilter]`. Save Logs thu cả `.1`. `splimd_host --loss-log <file>` ghi cùng định dạng.
 - **Khung làn rảnh (không dẫn đường):** logic thuần ở `core/lane_index` `lane_idle_frame(h,&LaneIdleFrame)` (cổng nút ≤`LANE_IDLE_MAX_M`=300 m + `lane_idle_man`≥0 + `lane_select`≠0; điền turn_event/side, distance: <10 m mét thật, ≥10 m làm tròn 10 m, <5 m → return 0; marks); `hud_send.cpp::lane_prepare` chỉ chép vào `lc.snap`. Test: `make lane_test` (`tools/lane_poly_test.c`).
-- Config `lanes=0|1|2` (Off/On/Demo, mặc định 1); listener `lanes=N`, `lanes_toggle` (xoay 0->1->2->0).
+- Config `lanes=0|1|2` (Off/On/Demo, mặc định 1); đặt qua `PUT /settings` body `lanes=N` (JS tự tính giá trị kế tiếp 0->1->2->0).
   Settings có row thứ 2 "Lane guide: Off/On/Demo" (settings-row.sh v4, +2 item mỗi list HUD).
 - `splim_match(..., uint32_t *out_way)` (tham số cuối nullable) trả way (gid) khớp; giá trị/mode/định dạng file không đổi. Index làn là **riêng của thread engine và nạp lại theo nguồn**; hint làn đầy đủ publish qua slot có mutex (`publish_lane_hint`; `lane_engine_get` không còn đọc `g_lane_index`); matcher chạy cho MỌI nguồn để lấy way làm cổng. Engine publish hint (stale > 3 s); `hud_send.cpp` gửi `SetRecommLaneReq` bằng D-Bus thô (`core/dbus_wire`)
   ngay sau Msg2 (cả khi CarPlay nav đang chạy); mất hint/Off -> gửi 0 làn. Xe phải đặt "Lane + TBT". Demo
@@ -147,7 +162,7 @@ từ backup), gỡ dòng `<!--btle_shim-->`/legacy khỏi `bds` (không ghi đè
   (~1/s khi đang kết nối; ngắt → 1 gói `VMHUD1 link=0 lim=0`; `lim=0` = không biển).
 - Nhận trong `.so` jciCARPLAY: `cphud/splim/vmhud_rx.{h,cpp}` (thread pthread, bind chỉ loopback, SO_RCVTIMEO 1s, validate chặt: prefix, len<512, lim 0..255).
   `source=vietmap` dùng trực tiếp Vietmap Live BLE (`vmhud_rx`, không dùng OCR và không cần `.idx`): gói link=1 → `splim_engine_publish_external(lim)`;
-  link=0 → publish 0 một lần. Trường nav (icon/ndist/street) lưu trong struct có mutex, `vmhud_rx_get_nav()` (chưa vẽ lên HUD). ctl trả thêm `;ble=<tuổi giây | -1>`.
+  link=0 → publish 0 một lần. Trường nav (icon/ndist/street) lưu trong struct có mutex, `vmhud_rx_get_nav()` (chưa vẽ lên HUD). (ctl/`;ble=` cũ đã bỏ cùng listener).
 - **Tích hợp & bộ cài riêng**: `installer/run.sh` đã tích hợp cài/gỡ/thu log `libbtle_shim.so` dùng cùng dấu chân `/data_persist/btle_shim/` + `bds` (`<!--btle_shim-->`); **`installer_btle/` vẫn giữ nguyên độc lập** (`make btle_payload` → `installer_btle/app/{libbtle_shim.so,checksums.txt}`) để test riêng BLE mà không cần cập nhật HUD.
   Dấu chân duy nhất: `/data_persist/btle_shim/` (`libbtle_shim.so`, `backup/`, `btle_off`, `btle_crash`, `install.log`) + dòng `<environ_var LD_PRELOAD .../> <!--btle_shim-->` trong service `bds` của `/jci/sm/sm.conf`, `sm_WCP.conf`.
   Install: preflight fail-closed (checksums, đúng 1 bds, parse OK; bds có LD_PRELOAD lạ → từ chối, không đổi gì) → backup 1 lần `backup/<conf>.orig(+.md5)` → thêm dòng → ghi `<conf>.written.md5`; idempotent.

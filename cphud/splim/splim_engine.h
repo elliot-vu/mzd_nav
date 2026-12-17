@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Speed-limit engine (merged from the former splimd daemon + splimctl listener).
-// Runs as 2 detached threads inside jciCARPLAY: engine (LDS GPS -> map-match -> limit)
-// and ctl (127.0.0.1:47653 HTTP control). No /data_persist/splim file hand-off.
+// Speed-limit engine. Runs as detached threads inside jciCARPLAY: engine (LDS GPS -> map-match -> limit),
+// a callback receiver (127.0.0.1:47653, POST /usercfg-cb only) and a registration thread. User settings are owned by
+// the separate `usercfg` program (127.0.0.1:47650, see usercfg/): the .so reads them at start, receives changes as
+// callbacks, never writes config.
 
 #ifndef CPHUD_SPLIM_ENGINE_H
 #define CPHUD_SPLIM_ENGINE_H

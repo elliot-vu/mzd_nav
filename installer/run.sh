@@ -1,12 +1,15 @@
 #!/bin/sh
 # Mazda HUD USB installer: CarPlay HUD + Speed Limit as ONE product.
 #
-# The speed-limit engine (GPS via LDS D-Bus, map matching on vn_speed_waze.idx, the
-# Settings listener on 127.0.0.1:47653, /data_persist/splimd/config) lives INSIDE
-# libpatch-blmjcicarplay.so. Single menu: Install/Update | Uninstall | Save Logs.
+# The speed-limit engine (GPS via LDS D-Bus, map matching on vn_speed_waze.idx) lives INSIDE
+# libpatch-blmjcicarplay.so. User settings belong to the separate early-started program `usercfg`
+# (/data_persist/usercfg, HTTP 127.0.0.1:47650, launched by an sm.conf process entry); the .so
+# only receives change callbacks on 127.0.0.1:47653.
+# Single menu: Install/Update | Uninstall | Save Logs.
 #   Install/Update: preflight (fail-closed) -> clean legacy splimd/splimctl/autorun
 #                   -> install/update the .so + hook jciCARPLAY / NaviSupported
-#                   -> idx data + settings-row.sh + default config (kept if present)
+#                   -> usercfg program + sm.conf entry (<!--usercfg-->), config migrated/kept
+#                   -> idx data + settings-row.sh
 #                   -> Settings row -> reboot.
 #   Uninstall:      remove everything (hook, .so, backups, MOD_DIR, Settings row) -> reboot.
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -29,6 +32,10 @@ BTLE_LEGACY=/data_persist/cp-hud-mod/libbtle_shim.so
 BTLE_MARK='<!--btle_shim-->'
 CONFS="/jci/sm/sm.conf /jci/sm/sm_WCP.conf"
 
+UCDIR=/data_persist/usercfg
+UCBIN="$UCDIR/usercfg"
+UCBAK="$UCDIR/backup"
+UC_MARK='<!--usercfg-->'
 MOD_DIR=/data_persist/splimd
 SETROW="$MOD_DIR/settings-row.sh"
 ALERT_BACKUP=/data_persist/mazda-hud-speed-alert.backup
@@ -39,7 +46,7 @@ OUTFILE=/data_persist/splim
 CPHUD_BAK=/data_persist/libpatch-blmjcicarplay.so.bak_presplimd
 DONE_NOTE=""
 
-REQUIRED="vn_speed_waze.idx settings-row.sh libpatch-blmjcicarplay.so libbtle_shim.so"
+REQUIRED="vn_speed_waze.idx settings-row.sh libpatch-blmjcicarplay.so libbtle_shim.so usercfg"
 OPTIONAL="vn_lanes_waze.idx vn_speed_hkt.idx vn_lanes_hkt.idx"
 
 LOCK=/tmp/mazda-hud-installer.lock
@@ -91,7 +98,7 @@ mkdir -p "$MYDIR/logs" 2>/dev/null || :
 # Menu: Install/Update | Uninstall | Save Logs
 # ==============================================================================
 ALREADY=0
-{ [ -f "$CPHUD_HOOK" ] || [ -d "$MOD_DIR" ] || [ -f "$BLIB" ]; } && ALREADY=1
+{ [ -f "$CPHUD_HOOK" ] || [ -d "$MOD_DIR" ] || [ -f "$BLIB" ] || [ -d "$UCDIR" ]; } && ALREADY=1
 if [ "$ALREADY" = 1 ]; then
     ACT_LBL="Update"; ACT_MODE="update"
     PROMPT_TXT="Already installed. What would you like to do?"
@@ -328,8 +335,17 @@ dump_runtime_diag() {
     ps 2>&1 || :
     echo "--- ls $MOD_DIR ---"
     ls -la "$MOD_DIR" 2>&1 || :
-    echo "--- config (engine runs inside the CarPlay HUD .so) ---"
-    cat "$MOD_DIR/config" 2>/dev/null || echo "(no config)"
+    echo "--- usercfg: $UCDIR ---"
+    ls -la "$UCDIR" "$UCBAK" 2>&1 || :
+    echo "--- usercfg config (user settings; owner = usercfg program) ---"
+    cat "$UCDIR/config" 2>/dev/null || echo "(no config)"
+    echo "--- legacy $MOD_DIR/config (migration source, untouched) ---"
+    cat "$MOD_DIR/config" 2>/dev/null || echo "(none)"
+    echo "--- usercfg process & sm.conf entry ---"
+    ps 2>&1 | grep '[u]sercfg' || echo "(usercfg not running)"
+    grep -n -B1 -A3 'name="usercfg"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf 2>/dev/null || echo "(no usercfg entry in sm*.conf)"
+    echo "--- /tmp/usercfg.log (tail 200) ---"
+    tail -n 200 /tmp/usercfg.log 2>/dev/null || echo "(no usercfg.log)"
     echo "--- autostreet.state (exists only while the HUD layout is auto-switched to Lane+TBT) ---"
     cat "$MOD_DIR/autostreet.state" 2>/dev/null || echo "(none)"
     echo "--- autorun (legacy splimd lines must be gone) ---"
@@ -379,6 +395,12 @@ if [ "$MODE" = logs ]; then
     [ -f "$MOD_DIR/splimd.log" ] && cp -f "$MOD_DIR/splimd.log" "$MYDIR/logs/splimd.log" 2>/dev/null || :
     [ -f "$MOD_DIR/boot.log" ] && cp -f "$MOD_DIR/boot.log" "$MYDIR/logs/boot.log" 2>/dev/null || :
     [ -f "$MOD_DIR/config" ] && cp -f "$MOD_DIR/config" "$MYDIR/logs/splimd_config.txt" 2>/dev/null || :
+    [ -f "$UCDIR/config" ] && cp -f "$UCDIR/config" "$MYDIR/logs/usercfg_config.txt" 2>/dev/null || :
+    for f in /tmp/usercfg.log /tmp/usercfg.log.1; do
+        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
+    done
+    ls -la "$UCDIR" "$UCBAK" > "$MYDIR/logs/usercfg_dir.txt" 2>&1 || :
+    grep -n -B1 -A3 'name="usercfg"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/usercfg_sm_entry.txt" 2>&1 || :
     [ -f "$MOD_DIR/autostreet.state" ] && cp -f "$MOD_DIR/autostreet.state" "$MYDIR/logs/autostreet_state.txt" 2>/dev/null || :
     # Lane-loss GPS log (always on, rotates to .1 at 256KB) + lane-match diagnostic log (dev opt-in via flag $MOD_DIR/lane_log; rotates to .1 at 256KB)
     for f in "$MOD_DIR/lane_match.log" "$MOD_DIR/lane_match.log.1" "$MOD_DIR/lane_loss.log" "$MOD_DIR/lane_loss.log.1"; do
@@ -727,6 +749,72 @@ btle_backup_conf() {
 
 
 # ==============================================================================
+# usercfg process entry (sm.conf / sm_WCP.conf): two marked lines inserted right before the
+# bds <service>, i.e. at the same level as an entry that is known to exist and parse.
+# ==============================================================================
+uc_count() { # <conf> -> number of marker lines
+    grep -cF -- "$UC_MARK" "$1" 2>/dev/null || :
+}
+uc_edit() { # <conf> add|del -> new content on stdout
+    awk -v mode="$2" -v mark="$UC_MARK" -v bin="$UCBIN" '
+    function isbds(s) { return (s ~ /<service[[:space:]]/ && s ~ /name[[:space:]]*=[[:space:]]*"bds"/) }
+    index($0, mark) { next }
+    {
+        if (mode=="add" && !done && isbds($0)) {
+            print "    <service type=\"process\" name=\"usercfg\" path=\"" bin "\" autorun=\"yes\" retry_count=\"5\" reset_board=\"no\"> " mark
+            print "    </service> " mark
+            done=1
+        }
+        print
+    }
+    ' "$1"
+}
+uc_apply_edit() { # <conf> add|del  (atomic; verified; conf untouched on doubt)
+    _c=$1; _m=$2
+    _s=$(mktemp "${_c}.uc.XXXXXX") || fail "Cannot stage $_c"
+    TMP="$_s"
+    cp -p "$_c" "$_s" || fail "Cannot preserve permissions: $_c"
+    uc_edit "$_c" "$_m" > "$_s" || fail "Cannot edit $_c"
+    [ -s "$_s" ] || fail "Empty result for $_c"
+    _o=$(grep -c '<service[[:space:]]' "$_c"); _oc=$(grep -c '</service[[:space:]]*>' "$_c")
+    _n=$(grep -c '<service[[:space:]]' "$_s"); _nc=$(grep -c '</service[[:space:]]*>' "$_s")
+    case "$_m" in
+        add) [ "$(uc_count "$_s")" = 2 ] && [ "$_n" = $((_o + 1)) ] && [ "$_nc" = $((_oc + 1)) ] \
+               || fail "usercfg edit verification failed for $_c" ;;
+        del) [ "$(uc_count "$_s")" = 0 ] && [ "$_n" = $((_o - 1)) ] && [ "$_nc" = $((_oc - 1)) ] \
+               || fail "usercfg edit verification failed for $_c" ;;
+    esac
+    grep -q 'name[[:space:]]*=[[:space:]]*"bds"' "$_s" || fail "bds entry lost while editing $_c"
+    mv -f "$_s" "$_c" || fail "Cannot replace $_c"
+    TMP=""
+}
+uc_backup_conf() {
+    _n=$(basename "$1")
+    if [ -e "$UCBAK/$_n.orig" ] || [ -L "$UCBAK/$_n.orig" ]; then
+        [ -f "$UCBAK/$_n.orig" ] && [ -s "$UCBAK/$_n.orig" ] && [ ! -L "$UCBAK/$_n.orig" ] || fail "Invalid backup: $UCBAK/$_n.orig"
+        return 0
+    fi
+    cp -p "$1" "$UCBAK/$_n.orig" || fail "Backup failed: $1"
+    cmp -s "$1" "$UCBAK/$_n.orig" || fail "Backup verification failed: $1"
+    log "Backup: $UCBAK/$_n.orig"
+}
+# Config: keep the new file; else migrate the legacy one (copy, legacy untouched); else defaults. Atomic.
+uc_config_install() {
+    [ -s "$UCDIR/config" ] && return 0
+    _t=$(mktemp "$UCDIR/.config.XXXXXX") || fail "Cannot stage $UCDIR/config"
+    TMP="$_t"
+    if [ -s "$MOD_DIR/config" ] && [ ! -L "$MOD_DIR/config" ]; then
+        cp -f "$MOD_DIR/config" "$_t" || fail "Cannot migrate config"
+        log "Migrated $MOD_DIR/config -> $UCDIR/config"
+    else
+        printf 'enabled=1\nsource=waze\nlanes=1\nautostreet=0\n' > "$_t" || fail "Cannot write default config"
+    fi
+    sync
+    mv -f "$_t" "$UCDIR/config" || fail "Cannot place $UCDIR/config"
+    TMP=""
+}
+
+# ==============================================================================
 # Legacy cleanup, Settings row, install / uninstall
 # ==============================================================================
 # Remove the pre-merge architecture (separate splimd daemon, splimctl listener,
@@ -825,8 +913,34 @@ run_install() {
         HOOKABLE="$HOOKABLE $c"
     done
 
+    UCHOOK=""
+    for c in $HOOKABLE; do
+        _n=$(grep -cF 'name="usercfg"' "$c" 2>/dev/null || :)
+        _k=$(uc_count "$c")
+        if [ "$_k" = 0 ] && [ "$_n" != 0 ]; then fail "A foreign usercfg service exists in $c; refusing (nothing changed)"; fi
+        [ "$_k" = 2 ] || [ "$_k" = 0 ] || fail "Unexpected usercfg markers in $c ($_k)"
+        UCHOOK="$UCHOOK $c"
+    done
+    [ -n "$UCHOOK" ] || fail "No sm.conf with a bds entry found for the usercfg service"
+
     legacy_cleanup
     cphud_apply            # install/update the .so + hook jciCARPLAY + NaviSupported
+
+    # usercfg: stop a running copy, install atomically, config, then the sm entries (last).
+    mkdir -p "$UCDIR" "$UCBAK" || fail "Cannot create $UCDIR"
+    pkill -x usercfg 2>/dev/null || :
+    install_file "usercfg" "$UCBIN" "$UCDIR/.usercfg.sig"
+    chmod 0755 "$UCBIN" 2>/dev/null || :
+    uc_config_install
+    for c in $UCHOOK; do
+        uc_backup_conf "$c"
+        if [ "$(uc_count "$c")" = 2 ]; then
+            log "usercfg entry already present in $c (kept)"
+        else
+            uc_apply_edit "$c" add
+            log "Added usercfg service to $c"
+        fi
+    done
 
     mkdir -p "$BBAK" || fail "Cannot create $BBAK"
     install_file "libbtle_shim.so" "$BLIB" ""
@@ -862,16 +976,12 @@ run_install() {
     for f in $REQUIRED $OPTIONAL; do
         [ "$f" = "libpatch-blmjcicarplay.so" ] && continue
         [ "$f" = "libbtle_shim.so" ] && continue
+        [ "$f" = "usercfg" ] && continue
         [ -f "$APP/$f" ] || continue
         install_file "$f" "$MOD_DIR/$f" "$MOD_DIR/.$f.sig"
     done
     chmod +x "$MOD_DIR/settings-row.sh" 2>/dev/null || :
     rm -f "$MOD_DIR/vn_lanes.idx" "$MOD_DIR/.vn_lanes.idx.sig" 2>/dev/null || :  # legacy single lanes idx
-
-    # Defaults only if absent: keep the user's Settings choice across updates.
-    if [ ! -s "$MOD_DIR/config" ]; then
-        printf 'enabled=1\nsource=waze\nlanes=1\nautostreet=0\n' > "$MOD_DIR/config" || fail "Cannot write $MOD_DIR/config"
-    fi
 
     settings_row_install
     DONE_NOTE="\nA reboot is required to load the new HUD library."
@@ -885,6 +995,20 @@ run_install() {
 
 run_uninstall() {
     legacy_cleanup
+    for c in $CONFS; do
+        [ -f "$c" ] && [ ! -L "$c" ] || continue
+        if [ "$(uc_count "$c")" != 0 ]; then
+            uc_apply_edit "$c" del
+            log "Removed usercfg service from $c"
+        fi
+    done
+    for c in $CONFS; do
+        [ -f "$c" ] || continue
+        grep -qF 'name="usercfg"' "$c" 2>/dev/null && fail "usercfg reference remains in $c"
+    done
+    pkill -x usercfg 2>/dev/null || :
+    rm -rf "$UCDIR" || fail "Cannot remove $UCDIR"
+    rm -f /tmp/usercfg.log /tmp/usercfg.log.1 2>/dev/null || :
     settings_row_uninstall
     cphud_apply            # MODE=uninstall: un-hook jciCARPLAY, restore NaviSupported
     for c in $CONFS; do

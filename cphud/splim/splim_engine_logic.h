@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Pure decisions of the speed-limit engine / ctl listener (no threads, sockets, globals, clock reads:
+// Pure decisions of the speed-limit engine / usercfg client (no threads, sockets, globals, clock reads:
 // time and values are parameters). Unit-tested by tools/splim_logic_test.cpp.
 
 #ifndef CPHUD_SPLIM_ENGINE_LOGIC_H
@@ -51,13 +51,5 @@ bool splim_lane_publish_ok(bool lanes_on, bool have_fix, long now_ms, long last_
 // chain lookup; no trusted heading (slow/stopped) -> unlimited.
 bool        splim_hold_allowed(bool trust, long now_ms, long hold_ok_ms);
 const char *splim_hold_reason(bool trust);   // "chain" | "slow"
-
-// ctl listener. Keeps only the first line of the request (cut at CR/LF), in place.
-void   splim_ctl_first_line(char *buf);
-// Applies the query to cur. Returns true iff the result differs from cur (caller stores + writes config);
-// *out = result (== cur when nothing changed).
-bool   splim_ctl_apply(const char *reqline, const SplimConfig *cur, SplimConfig *out);
-// HTTP/1.1 200 reply with body "enabled=..;source=..;lanes=..;autostreet=..;ble=<age>". 0 if cap too small.
-size_t splim_ctl_reply(char *out, size_t cap, const SplimConfig *c, int ble_age_s);
 
 #endif

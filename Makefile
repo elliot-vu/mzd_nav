@@ -28,7 +28,7 @@ BUILD   := build
 APP     := installer/app
 DRUN    := $(DOCKER) run --rm --platform linux/amd64 -v "$(CURDIR)":/work -w /work
 
-.PHONY: all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test btle_payload hudsigntest hudtest_payload
+.PHONY: all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test btle_payload hudsigntest hudtest_payload usercfg usercfg_host usercfg_test usercfg_smoke
 all: so lanetest host
 
 # ---------------------------------------------------------------- .so (chạy trong container)
@@ -49,15 +49,16 @@ ARCH := -march=armv7-a -mtune=cortex-a9 -mfpu=neon
 # -fvisibility=hidden: giấu symbol; -fPIC bắt buộc cho .so.
 # SPLIM_SYSCALL_CLOCK: core/ đọc đồng hồ bằng syscall -> không cần -lrt (không thêm NEEDED).
 CXXFLAGS_SO := -std=c++11 --sysroot=$(SYSROOT) $(ARCH) -fPIC -fvisibility=hidden \
-               -D_GLIBCXX_USE_CXX11_ABI=0 -Icore \
+               -D_GLIBCXX_USE_CXX11_ABI=0 -Icore -Iusercfg \
                -O3 -DNDEBUG -ffunction-sections -fdata-sections -flto $(EXTRA_DEFS)
 CFLAGS_SO   := -std=c99 -Wall -Wextra --sysroot=$(SYSROOT) $(ARCH) -fPIC -fvisibility=hidden \
-               -Icore -DSPLIM_SYSCALL_CLOCK -O2 -DNDEBUG -ffunction-sections -fdata-sections -flto $(EXTRA_DEFS)
+               -Icore -Iusercfg -DSPLIM_SYSCALL_CLOCK -O2 -DNDEBUG -ffunction-sections -fdata-sections -flto $(EXTRA_DEFS)
 LDFLAGS_SO  := --sysroot=$(SYSROOT) -shared -Wl,--no-undefined -lpthread -ldl -lm \
                -O3 -flto -Wl,--gc-sections -Wl,-s -Wl,-soname,libpatch-blmjcicarplay.so
 
 CPP_SRCS := $(shell find cphud -name '*.cpp' -type f)
-C_SRCS   := $(wildcard core/*.c)
+# .so dùng thêm phần client dùng chung của usercfg (parse dòng settings + HTTP loopback); phần còn lại của usercfg/ KHÔNG vào .so.
+C_SRCS   := $(wildcard core/*.c) usercfg/usercfg_logic.c usercfg/usercfg_net.c
 CPP_OBJS := $(patsubst %.cpp,$(SODIR)/%.o,$(CPP_SRCS))
 C_OBJS   := $(patsubst %.c,$(SODIR)/%.o,$(C_SRCS))
 
@@ -75,6 +76,31 @@ $(SODIR)/libpatch-blmjcicarplay.so: $(CPP_OBJS) $(C_OBJS)
 	$(CXX) $^ $(LDFLAGS_SO) -o $@
 
 -include $(CPP_OBJS:.o=.d) $(C_OBJS:.o=.d)
+
+# ---------------------------------------------------------------- usercfg (chương trình riêng, musl tĩnh ARMv7; nguồn trong usercfg/)
+USERCFG_SRCS := usercfg/main.c usercfg/usercfg_logic.c usercfg/usercfg_net.c core/splim_config.c core/dbus_wire.c core/splim_util.c
+usercfg: $(BUILD)/usercfg
+
+$(BUILD)/usercfg: $(USERCFG_SRCS) $(wildcard usercfg/*.h core/*.h)
+	@mkdir -p $(BUILD)
+	$(DRUN) $(MUSL_IMAGE) sh -c 'cc -std=gnu99 -O2 -Wall -Wextra -march=armv7-a -mtune=cortex-a9 -mfpu=neon -static \
+	  -Icore -Iusercfg -o $(BUILD)/usercfg $(USERCFG_SRCS) -lpthread && strip $(BUILD)/usercfg'
+	@file $(BUILD)/usercfg
+
+# host: bản có D-Bus GIẢ (UC_HOST_STUB, độ trễ $$UC_STUB_DELAY_MS) cho smoke test
+usercfg_host: $(BUILD)/usercfg_host
+$(BUILD)/usercfg_host: $(USERCFG_SRCS) $(wildcard usercfg/*.h core/*.h)
+	@mkdir -p $(BUILD)
+	cc -std=gnu99 -O2 -Wall -Wextra -DUC_HOST_STUB -Icore -Iusercfg -o $@ $(USERCFG_SRCS) -lpthread
+
+usercfg_test: $(BUILD)/usercfg_test
+	$(BUILD)/usercfg_test
+$(BUILD)/usercfg_test: usercfg/test/usercfg_logic_test.c usercfg/usercfg_logic.c core/splim_config.c core/splim_util.c $(wildcard usercfg/*.h core/*.h)
+	@mkdir -p $(BUILD)
+	cc -std=gnu99 -O2 -Wall -Wextra -Icore -Iusercfg -o $@ usercfg/test/usercfg_logic_test.c usercfg/usercfg_logic.c core/splim_config.c core/splim_util.c
+
+usercfg_smoke: $(BUILD)/usercfg_host
+	sh usercfg/test/smoke.sh $(BUILD)/usercfg_host
 
 # ---------------------------------------------------------------- lanetest (musl tĩnh ARMv7)
 lanetest: $(BUILD)/lanetest
@@ -174,7 +200,7 @@ script_test:
 	sh tests/run_all.sh
 
 # ---------------------------------------------------------------- test: gom toan bo test host
-test: core_test lane_test match_test hud_logic_test splim_logic_test script_test host
+test: core_test lane_test match_test hud_logic_test splim_logic_test usercfg_test usercfg_smoke script_test host
 	$(BUILD)/splimd_host --marks-selftest
 	sh tools/lane_regression.sh
 	@$(MAKE) --no-print-directory btle_test
@@ -182,12 +208,14 @@ test: core_test lane_test match_test hud_logic_test splim_logic_test script_test
 # ---------------------------------------------------------------- payload cho bộ cài USB
 # Chép sản phẩm build vào installer/app/ rồi tạo lại checksums.txt (md5 size tên) cho các
 # file CÓ MẶT. Index (vn_speed_waze.idx) do scripts/build_index.py sinh (cả tốc độ + làn), đặt thủ công vào installer/app/.
-CKSUM_FILES := libpatch-blmjcicarplay.so libbtle_shim.so settings-row.sh vn_speed_waze.idx vn_lanes_waze.idx vn_speed_hkt.idx vn_lanes_hkt.idx
+CKSUM_FILES := libpatch-blmjcicarplay.so libbtle_shim.so usercfg settings-row.sh vn_speed_waze.idx vn_lanes_waze.idx vn_speed_hkt.idx vn_lanes_hkt.idx
 
-payload: so btle_shim
+payload: so btle_shim usercfg
 	@mkdir -p $(APP)
 	cp $(SODIR)/libpatch-blmjcicarplay.so $(APP)/libpatch-blmjcicarplay.so
 	cp $(BTLE_OBJ)/libbtle_shim.so $(APP)/libbtle_shim.so
+	cp $(BUILD)/usercfg $(APP)/usercfg
+	chmod 755 $(APP)/usercfg
 	cp scripts/settings-row.sh $(APP)/settings-row.sh
 	chmod 755 $(APP)/settings-row.sh
 	@md5() { if command -v md5sum >/dev/null 2>&1; then md5sum "$$1" | cut -d' ' -f1; else md5 -q "$$1"; fi; }; \
