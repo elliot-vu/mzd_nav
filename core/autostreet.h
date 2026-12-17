@@ -2,7 +2,7 @@
  *
  * THUẦN (không I/O, không đồng hồ): caller đưa vào thời gian `now` (ms), trạng thái bật/tắt,
  * có hint làn hay không và giá trị CHudNavigation vừa đọc được (fresh, 0 = chưa biết/cũ); hàm trả về giá trị
- * cần GHI (0 = không ghi). Dùng chung cho .so (cphud/splim/hudnav_switch.cpp) và splimd_host (mô phỏng).
+ * cần GHI (0 = không ghi). Dùng chung cho .so (drive_assist_svc/hudnav_switch.cpp) và splimd_host (mô phỏng).
  *
  * Quy tắc (đơn giản, KHÔNG có base / phát hiện "người dùng đổi" / điều kiện base==4):
  *  - Cần làn (hint) -> đích = 3 ngay. Hết hint -> giữ 3 thêm AS_HOLD_MS rồi đích = 4.

@@ -460,109 +460,6 @@ int lane_hud_bytes(int count, unsigned marks, uint8_t out[8]){
     return n;
 }
 
-/* ---- demo ---- */
-static uint32_t demo_rnd(LaneDemo *d){
-    uint32_t x = d->rng ? d->rng : 0x9E3779B9u;
-    x ^= x << 13; x ^= x >> 17; x ^= x << 5;      /* xorshift32 */
-    d->rng = x;
-    return x;
-}
-
-void lane_demo_init(LaneDemo *d, uint32_t seed){
-    memset(d, 0, sizeof *d);
-    d->rng = seed ? seed : 0x9E3779B9u;
-    d->cycle = -1;
-}
-
-static void demo_layout(LaneDemo *d){
-    int n = 2 + (int)(demo_rnd(d) % 6u);            /* 2..7 */
-    LaneHint *h = &d->hint;
-    memset(h, 0, sizeof *h);
-    h->lane_count = n;
-    int has_l = (demo_rnd(d) % 2u) != 0;
-    int has_r = (demo_rnd(d) % 2u) != 0;
-    if (!has_l && !has_r) { if (demo_rnd(d) % 2u) has_l = 1; else has_r = 1; }   /* luôn có làn không-thẳng để thấy khác biệt */
-    for (int i = 1; i < n - 1; i++) h->dirs[i] = LANE_D_STRAIGHT;
-    if (has_l) {
-        h->dirs[0] = LANE_D_LEFT;
-        if (demo_rnd(d) % 4u == 0) h->dirs[0] |= LANE_D_UTURN;
-        else if (demo_rnd(d) % 3u == 0) h->dirs[0] |= LANE_D_STRAIGHT;
-    } else h->dirs[0] = LANE_D_STRAIGHT;
-    if (has_r) {
-        h->dirs[n - 1] = LANE_D_RIGHT;
-        if (demo_rnd(d) % 3u == 0) h->dirs[n - 1] |= LANE_D_STRAIGHT;
-    } else h->dirs[n - 1] = LANE_D_STRAIGHT;
-    int any = 0;
-    for (int i = 0; i < n; i++) if (h->dirs[i] & LANE_D_STRAIGHT) any = 1;
-    if (!any) h->dirs[n / 2] |= LANE_D_STRAIGHT;
-    d->new_layout = 1;
-}
-
-int lane_demo_step(LaneDemo *d, long t_ms, LaneHint *out){
-    if (t_ms < 0) t_ms = 0;
-    long cyc = t_ms / LANE_DEMO_CYCLE_MS, ph = t_ms % LANE_DEMO_CYCLE_MS;
-    if (cyc != d->cycle){ d->cycle = cyc; demo_layout(d); }
-    if (ph >= LANE_DEMO_ACTIVE_MS) return 0;
-    *out = d->hint;
-    out->distance_m = (int)(300 - (300L * ph) / LANE_DEMO_ACTIVE_MS);
-    return 1;
-}
-
-void lane_mandemo_init(LaneManDemo *m, uint32_t seed){
-    memset(m, 0, sizeof *m);
-    lane_demo_init(&m->d, seed);
-    m->key = -1;
-}
-
-static void mandemo_layout(LaneDemo *d, int man){
-    LaneHint *h = &d->hint;
-    int n = 2 + (int)(demo_rnd(d) % 6u);            /* 2..7 */
-    memset(h, 0, sizeof *h);
-    h->lane_count = n;
-    for (int i = 0; i < n; i++) h->dirs[i] = LANE_D_STRAIGHT;
-    switch (man){
-    case LANE_MAN_LEFT:
-    case LANE_MAN_UTURN:
-    case LANE_MAN_SLIGHT_LEFT: {
-        uint8_t f = man == LANE_MAN_LEFT ? LANE_D_LEFT
-                  : man == LANE_MAN_UTURN ? (LANE_D_UTURN | LANE_D_LEFT) : LANE_D_SLIGHT_LEFT;
-        h->dirs[0] = f;
-        if (man != LANE_MAN_UTURN && demo_rnd(d) % 3u == 0) h->dirs[0] |= LANE_D_STRAIGHT;
-        if (man != LANE_MAN_UTURN && n >= 4 && demo_rnd(d) % 2u) h->dirs[1] = f;
-        if (demo_rnd(d) % 2u) h->dirs[n - 1] = LANE_D_RIGHT | LANE_D_STRAIGHT;
-        break; }
-    case LANE_MAN_RIGHT:
-    case LANE_MAN_SLIGHT_RIGHT: {
-        uint8_t f = man == LANE_MAN_RIGHT ? LANE_D_RIGHT : LANE_D_SLIGHT_RIGHT;
-        h->dirs[n - 1] = f;
-        if (demo_rnd(d) % 3u == 0) h->dirs[n - 1] |= LANE_D_STRAIGHT;
-        if (n >= 4 && demo_rnd(d) % 2u) h->dirs[n - 2] = f;
-        if (demo_rnd(d) % 2u) h->dirs[0] = LANE_D_LEFT | LANE_D_STRAIGHT;
-        break; }
-    default:                                        /* straight: giữa là thẳng, mép có thể rẽ */
-        if (n >= 3 && demo_rnd(d) % 2u) h->dirs[0] = LANE_D_LEFT;
-        if (n >= 3 && demo_rnd(d) % 2u) h->dirs[n - 1] = LANE_D_RIGHT;
-        break;
-    }
-}
-
-int lane_mandemo_step(LaneManDemo *m, int man, int key, int mdist_m, LaneHint *out){
-    if (man < 0){ m->have_layout = 0; m->key = -1; m->last_dist = -1; return 0; }
-    /* Khoảng cách chưa biết (Google Maps gửi manoeuvre không có số) = sắp tới: hiện với 0 m.
-     * Biết <-> chưa biết KHÔNG sinh lại bố cục (chỉ key/đổi manoeuvre hoặc nhảy khoảng cách). */
-    const int known = mdist_m >= 0;
-    if (!known) mdist_m = 0;
-    if (!m->have_layout || key != m->key || (known && m->last_dist >= 0 && mdist_m > m->last_dist + 60)){
-        mandemo_layout(&m->d, man);
-        m->key = key; m->have_layout = 1;
-    }
-    m->last_dist = known ? mdist_m : -1;
-    if (mdist_m > LANE_DEMO_MAN_MAX_M) return 0;
-    *out = m->d.hint;
-    out->distance_m = mdist_m;
-    return 1;
-}
-
 int lane_idle_man(const LaneHint *h){
     static const struct { unsigned mask; int man; } cls[5] = {
         { LANE_D_RIGHT | LANE_D_SHARP_RIGHT, LANE_MAN_RIGHT },
@@ -582,26 +479,16 @@ int lane_idle_man(const LaneHint *h){
     return -1;
 }
 
-unsigned lane_marks_for(const LaneHint *h, int guid, int has_man, int man, int mdist_m, int demo){
+unsigned lane_marks_for(const LaneHint *h, int guid, int has_man, int man, int mdist_m){
     int use = LANE_MAN_STRAIGHT;
     if (!guid){
         int im = lane_idle_man(h);
         return im < 0 ? 0 : lane_select(h->dirs, h->lane_count, im);
     }
     if (guid && has_man){
-        if (demo){
-            /* Demo: nút giả không liên quan tuyến -> không bao giờ ẩn. */
-            if (mdist_m < 0) mdist_m = 0;
-            if (man >= 0 &&
-                mdist_m >= h->distance_m - 40 && mdist_m <= h->distance_m + 40){
-                unsigned m = lane_select(h->dirs, h->lane_count, man);
-                if (m) return m;
-            }
-            return lane_select(h->dirs, h->lane_count, LANE_MAN_STRAIGHT);
-        }
         if (mdist_m < 0){
             /* Khoảng cách manoeuvre không rõ: nút <= 300 m và có làn khớp -> làn manoeuvre, không thì không làn. */
-            if (h->distance_m > LANE_DEMO_MAN_MAX_M) return 0;
+            if (h->distance_m > LANE_MARKS_MAX_M) return 0;
             /* man<0 (không ánh xạ được hướng, vd bùng binh) -> làn thẳng, không ẩn. */
             return lane_select(h->dirs, h->lane_count, man < 0 ? LANE_MAN_STRAIGHT : man);
         }

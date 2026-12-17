@@ -105,7 +105,6 @@ extern "C" void nav_on_devmgr_msg(const void *msgp, long n);
 // ---- HUD output lifecycle (hud/hud_send.cpp, reused verbatim) ---------------
 void hud_send_start(void);
 void hud_send_stop(void);
-void hud_send_start_boot(void);   // [BOOT-HUD] speed-limit sign without CarPlay
 // [NAV-END] request an immediate HUD wipe (called from the OEM CarPlay TBT-status cb thread).
 void hud_request_clear(void);
 // [ANTI-FLICKER] withdraw a pending (delayed) TBT-off clear when the entity returns to CARPLAY.

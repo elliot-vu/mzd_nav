@@ -20,7 +20,7 @@
 #      Chèn ở CUỐI vì firmware truy cập item theo chỉ số cố định (HUDTab/J36: 0..5,
 #      J78: 0..6, vòng for disable cũng cố định) -> item thêm không làm lệch gì.
 #      Row 1 "Speed data": chạm để xoay vòng nguồn Waze -> Vietmap -> HKT -> Off (mặc định Waze; v10; Vietmap = nhận giới hạn tốc độ từ Vietmap Live qua BLE (vmhud_rx), query source=vietmap).
-#      Row 2 "Lane guide": chạm để xoay vòng Off -> On -> Demo (mặc định On; query lanes=N).
+#      Row 2 "Lane guide": chạm để xoay vòng Off <-> On (mặc định On; query lanes=N).
 #      Row 3 "Auto Street/Lane": chạm để xoay Off -> Settings -> HUD direct (v7; mặc định Off;
 #      query autostreet=0|1|2) — tự chuyển CHudNavigation 4->3 khi có gợi ý làn rồi về 4 (logic nằm trong .so;
 #      1 = ghi registry qua Settings, 2 = gửi thẳng HUD).
@@ -31,7 +31,7 @@
 #
 #   2b) (v6) Dong bo nhan khi vao tab HUD: 3 ham ContextIn (_HUDTabCtxtIn / _HUDJ78TabCtxtIn /
 #      _CHUDJ36CtxtIn) goi them this._splimdSync() -> XHR GET /settings -> usercfg tra
-#      "enabled=1;source=waze;lanes=2;autostreet=1" -> _splimdApply() dat 3 bo dem + nhan + updateItems.
+#      "enabled=1;source=waze;lanes=1;autostreet=1" -> _splimdApply() dat 3 bo dem + nhan + updateItems.
 #      Moi lan toggle cung dung body tra ve de dat nhan (nguon su that = .so). XHR loi -> giu nhan cu.
 #
 #   3) Mở khoá mục "Navigation" ở Settings > AD-Disp > Display Information (CHUD J36)
@@ -43,8 +43,8 @@
 
 PORT=47650
 MARKER="SplimdSource"
-# Dau hieu ban va HIEN TAI (v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
-CUR_SIG="splimd-v14-usercfg"
+# Dau hieu ban va HIEN TAI (v15: Lane guide chi Off/On, bo Demo; v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
+CUR_SIG="splimd-v15-lanes01"
 
 
 # KHOA THEO FIRMWARE: chi va dung vehsettingsApp.js GOC cua MAZ_CMU-150_74.00.324A
@@ -219,7 +219,7 @@ do_install() {
         print "            break;"
     }
     function printHelpers() {
-        print "//splimd-v14-usercfg (v14): XHR toi usercfg 127.0.0.1:47650; chi xoay row khi da dong bo that + retry sync."
+        print "//splimd-v15-lanes01 (v15): XHR toi usercfg 127.0.0.1:47650; chi xoay row khi da dong bo that + retry sync."
         print "vehsettingsApp.prototype._splimdReq = function(m, p, b, done)"
         print "{"
         print "    var t = this;"
@@ -266,9 +266,9 @@ do_install() {
         print "                q = (t._splimdSrc === 3) ? '\''enabled=0'\'' : ('\''enabled=1&source='\'' + ['\''waze'\'','\''vietmap'\'','\''hkt'\''][t._splimdSrc]);"
         print "                txt = ['\''Speed data: Waze'\'','\''Speed data: Vietmap'\'','\''Speed data: HKT'\'','\''Speed data: OFF'\''][t._splimdSrc];"
         print "            } else if (kind === '\''SplimdLanes'\'') {"
-        print "                t._splimdLane = (t._splimdLane + 1) % 3;"
+        print "                t._splimdLane = (t._splimdLane + 1) % 2;"
         print "                q = '\''lanes='\'' + t._splimdLane;"
-        print "                txt = ['\''Lane guide: OFF'\'','\''Lane guide: On'\'','\''Lane guide: Demo'\''][t._splimdLane];"
+        print "                txt = ['\''Lane guide: OFF'\'','\''Lane guide: On'\''][t._splimdLane];"
         print "            } else if (kind === '\''SplimdAutoStreet'\'') {"
         print "                t._splimdAuto = (t._splimdAuto + 1) % 3;"
         print "                q = '\''autostreet='\'' + t._splimdAuto;"
@@ -342,11 +342,11 @@ do_install() {
         print "        for (var i = 0; i < p.length; i++) { var kv = p[i].split('\''='\''); if (kv.length === 2) m[kv[0]] = kv[1]; }"
         print "        if (m.enabled === undefined || m.source === undefined || m.lanes === undefined || m.autostreet === undefined) return false;"
         print "        this._splimdSrc = (parseInt(m.enabled, 10) === 0) ? 3 : ((m.source === '\''vietmap'\'') ? 1 : ((m.source === '\''hkt'\'') ? 2 : 0));"
-        print "        var ln = parseInt(m.lanes, 10); this._splimdLane = (ln === 0 || ln === 2) ? ln : 1;"
+        print "        var ln = parseInt(m.lanes, 10); this._splimdLane = (ln === 0) ? 0 : 1;"
         print "        var au = parseInt(m.autostreet, 10); this._splimdAuto = (au === 2) ? 2 : (au ? 1 : 0);"
         print "        var lab = {};"
         print "        lab.SplimdSource = ['\''Speed data: Waze'\'','\''Speed data: Vietmap'\'','\''Speed data: HKT'\'','\''Speed data: OFF'\''][this._splimdSrc];"
-        print "        lab.SplimdLanes = ['\''Lane guide: OFF'\'','\''Lane guide: On'\'','\''Lane guide: Demo'\''][this._splimdLane];"
+        print "        lab.SplimdLanes = ['\''Lane guide: OFF'\'','\''Lane guide: On'\''][this._splimdLane];"
         print "        lab.SplimdAutoStreet = ['\''Auto Street/Lane: Off'\'','\''Auto Street/Lane: Settings'\'','\''Auto Street/Lane: HUD direct'\''][this._splimdAuto];"
         print "        var L = [this._HUDTabCtxtDataListBrightnessControlOn, this._HUDJ78TabCtxtDataListBrightnessControlOn, this._CHUDJ36CtxtDataListBrightnessControlOn];"
         print "        for (var q = 0; q < L.length; q++) { var it = L[q] && L[q].items; if (!it) continue; for (var k = 0; k < it.length; k++) { if (lab[it[k].appData] !== undefined) it[k].text1 = lab[it[k].appData]; } }"
@@ -405,7 +405,7 @@ do_install() {
 
     cat "$TMP" > "$F"
     rm -f "$TMP" "$TMP.err"
-    echo "OK: da chen row nguon (Waze/Vietmap/Off) + row Lane guide (Off/On/Demo) + row Auto Street/Lane (Off/Settings/HUD direct) + row Speed Limit Alert + mo khoa AD-Disp > Display Information > Navigation (backup: $BAK)."
+    echo "OK: da chen row nguon (Waze/Vietmap/Off) + row Lane guide (Off/On) + row Auto Street/Lane (Off/Settings/HUD direct) + row Speed Limit Alert + mo khoa AD-Disp > Display Information > Navigation (backup: $BAK)."
     return 0
 }
 

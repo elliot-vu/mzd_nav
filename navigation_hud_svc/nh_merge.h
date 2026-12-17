@@ -1,0 +1,68 @@
+// nh_merge.h - logic thuan (khong socket/D-Bus/thread/dong ho toan cuc) cua navigation_hud_svc:
+// luu du lieu theo nguon, hop nhat theo nhom truong theo uu tien, lease, quy tac 409/400, API /hud/*.
+// C++11, khong std::chrono (xem CLAUDE.md: rang buoc thiet bi). Dong ho duoc truyen vao (now ms).
+#ifndef NH_MERGE_H
+#define NH_MERGE_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "hud_logic.h"
+
+#ifndef NH_LEASE_MS
+#define NH_LEASE_MS 10000   // nguon khac carplay tu deactive sau chung nay ms khong co request
+#endif
+
+namespace nh {
+
+enum Src { S_CARPLAY = 0, S_VIETMAP = 1, S_LANE = 2, S_SPLIM = 3, S_COUNT = 4, S_NONE = -1 };
+
+const char *src_name(int s);
+int         src_from(const char *name);   // S_NONE neu la
+
+struct SrcData {
+    bool                  active;
+    long long             seen_ms;      // request cuoi (lease)
+    bool                  has_nav;      // da ghi >=1 truong nav (carplay/vietmap/lane)
+    hudlogic::NaviSnapshot nav;         // distance_dec = gia tri*10, distance_unit = enum Mazda 1..5
+    bool                  has_limit;
+    uint16_t              limit;
+    bool                  has_lanes;
+    uint8_t               lanes[8];
+};
+
+// Frame da giai quyet (cai HUD phai ve).
+struct Frame {
+    hudlogic::NaviSnapshot nav;         // trong (0) khi khong co chu
+    int                   nav_owner;    // Src hoac S_NONE
+    uint16_t              limit;
+    int                   limit_owner;
+    uint8_t               lanes[8];
+    int                   lanes_owner;
+};
+bool frame_eq(const Frame &a, const Frame &b);
+
+struct State {
+    SrcData   s[S_COUNT];
+    long long lease_ms;
+    bool      carplay_armed;            // carplay da tung active (roi boot-mode nhuong NNG)
+};
+
+void init(State *st, long long lease_ms);
+// Uu tien: nav carplay>vietmap>lane (chu phai ACTIVE va co nav), limit vietmap>splim (ACTIVE va da ghi limit),
+// lanes chi lane (ACTIVE va da ghi lanes).
+void resolve(const State &st, Frame *f);
+// Lease: deactive nguon khac carplay qua han. Tra true neu co thay doi.
+bool expire(State *st, long long now_ms);
+
+// Xu ly 1 request (da parse). Tra ma HTTP; out = body tra ve; *changed = frame giai quyet doi.
+//   POST /hud/active|/hud/deactive  body source=<carplay|vietmap|lane|splim>
+//   PUT  /hud/data    body source=..&field=..  (409 neu nguon chua active, 400 neu truong khong thuoc nguon)
+//   GET  /hud/snapshot
+int handle(State *st, const char *method, const char *path, const char *body, long long now_ms,
+           char *out, size_t cap, bool *changed);
+
+// Van ban snapshot (cung noi dung GET /hud/snapshot).
+void snapshot_text(const State &st, char *out, size_t cap);
+
+} // namespace nh
+#endif

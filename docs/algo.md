@@ -28,7 +28,7 @@ a. `splim_match` trên idx speed của `gate_speed_src(source)` (waze→waze, hk
 b. Nếu có way khớp và hướng đáng tin (có course và tốc độ ≥ ngưỡng): `lane_lookup_way(way, lat, lon, heading)` — binary search way → thử cả `fwd_node` và `rev_node`, chọn node nằm PHÍA TRƯỚC trong tầm và cùng hướng đi; node ngược chiều nằm sau bị loại (nên không cần cờ chiều). Trả hint `{lane_count, dirs, distance_m}`.
 
 c. Publish:
-   - Speed: waze/hkt đẩy value của matcher lên HUD; vietmap KHÔNG đẩy (BLE `vmhud_rx` sở hữu giá trị), matcher chỉ để lấy way gate làn.
+   - Speed: waze/hkt đẩy value của matcher lên HUD; vietmap KHÔNG đẩy (BLE `vmhud_rx` trong `btle_svc` sở hữu giá trị), matcher chỉ để lấy way gate làn.
    - Lane hint publish qua slot có mutex; stale > 3 s → ẩn. `hud_send` gửi `SetRecommLaneReq` (D-Bus thô) ngay sau Msg2; mất hint/Off → gửi 0 làn.
    - Ẩn/hiện biển: chỉ hiện khi 5 ≤ limit ≤ 200; giá trị cũ > 8 s → ẩn.
 
@@ -90,4 +90,4 @@ Replay: `python3 -I tools/lane_loss_to_nmea.py <log> --event N` in `$GPRMC` (gi�
 
 ## Ngưỡng gần nút (LANE_EXACT_M / LANE_PASS_M)
 
-Trong `core/lane_index.h`: khoảng cách tới nút làn <10 m (`LANE_EXACT_M`) hiện số mét thật trên HUD (unit 1, dec = m*10), ≥10 m làm tròn 10 m. Nút còn <5 m (`LANE_PASS_M`) coi là đã tới/qua: `lane_lookup*`/`lane_lookup_chain` bỏ nút (không bắt lại → không nhấp nháy, nút kế tiếp được chọn), `lane_hold` trả 0, `lane_idle_frame` trả 0 nên HUD gửi 0 làn và xoá khung như khi mất hint. Lý do mất làn ghi `passed` (`lane_node_passed`) trong lane_loss, phân biệt với `chain`/`none`. Demo đếm 300->0 m nên tắt ở <5 m (~0,2 s cuối chu kỳ hint).
+Trong `core/lane_index.h`: khoảng cách tới nút làn <10 m (`LANE_EXACT_M`) hiện số mét thật trên HUD (unit 1, dec = m*10), ≥10 m làm tròn 10 m. Nút còn <5 m (`LANE_PASS_M`) coi là đã tới/qua: `lane_lookup*`/`lane_lookup_chain` bỏ nút (không bắt lại → không nhấp nháy, nút kế tiếp được chọn), `lane_hold` trả 0, `lane_idle_frame` trả 0 nên HUD gửi 0 làn và xoá khung như khi mất hint. Lý do mất làn ghi `passed` (`lane_node_passed`) trong lane_loss, phân biệt với `chain`/`none`.

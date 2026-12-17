@@ -23,7 +23,7 @@
 // ARM EABI: devmgr fns take args in r0..r3; we declare 4 void* and forward all.
 
 #include "patch.h"
-#include "oem/libjcidbus.h"
+#include "../jcidbus/libjcidbus.h"
 
 #include <dlfcn.h>
 #include <pthread.h>
@@ -64,7 +64,7 @@ bool addr_is_own(void *a)
            a == (void *)&eDevMgriPodSendLocationInformation;
 }
 
-void *resolve_oem(const char *name)
+void *resolve_jci(const char *name)
 {
     void *p = dlsym(RTLD_NEXT, name);
     if (p && !addr_is_own(p)) return p;
@@ -72,21 +72,21 @@ void *resolve_oem(const char *name)
         g_devmgr_handle = dlopen("libdevmgr_interface.so", RTLD_NOW | RTLD_NOLOAD);
         if (!g_devmgr_handle)
             g_devmgr_handle = dlopen("/usr/lib/libdevmgr_interface.so", RTLD_NOW | RTLD_NOLOAD);
-        if (!g_devmgr_handle) { LOGE("resolve_oem: dlopen NOLOAD failed: %s", dlerror()); return nullptr; }
+        if (!g_devmgr_handle) { LOGE("resolve_jci: dlopen NOLOAD failed: %s", dlerror()); return nullptr; }
     }
     p = dlsym(g_devmgr_handle, name);
-    if (!p) { LOGE("resolve_oem(%s): dlsym failed: %s", name, dlerror()); return nullptr; }
-    if (addr_is_own(p)) { LOGC("resolve_oem(%s): interposition trap", name); return nullptr; }
+    if (!p) { LOGE("resolve_jci(%s): dlsym failed: %s", name, dlerror()); return nullptr; }
+    if (addr_is_own(p)) { LOGC("resolve_jci(%s): interposition trap", name); return nullptr; }
     return p;
 }
 
 void resolve_all_once(void)
 {
-    if (!g_real_register)  g_real_register  = (pfn4)resolve_oem("eDevMgrRegisterProcess");
-    if (!g_real_callstate) g_real_callstate = (pfn4)resolve_oem("eDevMgriPodStartCallStateUpdates");
-    if (!g_real_commupd)   g_real_commupd   = (pfn4)resolve_oem("eDevMgriPodStartCommunicationUpdates");
-    if (!g_real_sendloc)   g_real_sendloc   = (pfn4)resolve_oem("eDevMgriPodSendLocationInformation");
-    if (!g_real_startnavi) g_real_startnavi = (pfn4)resolve_oem("eDevMgriPodStartNaviRouteGuidenceUpdates");
+    if (!g_real_register)  g_real_register  = (pfn4)resolve_jci("eDevMgrRegisterProcess");
+    if (!g_real_callstate) g_real_callstate = (pfn4)resolve_jci("eDevMgriPodStartCallStateUpdates");
+    if (!g_real_commupd)   g_real_commupd   = (pfn4)resolve_jci("eDevMgriPodStartCommunicationUpdates");
+    if (!g_real_sendloc)   g_real_sendloc   = (pfn4)resolve_jci("eDevMgriPodSendLocationInformation");
+    if (!g_real_startnavi) g_real_startnavi = (pfn4)resolve_jci("eDevMgriPodStartNaviRouteGuidenceUpdates");
 }
 
 void *navi_retry_thread(void *)

@@ -12,7 +12,6 @@
  *                                    giả lập manoeuvre CarPlay đang hiển thị (cách `m` mét) để thử
  *                                    luật chọn làn khi có CarPlay guidance
  *   --autostreet                     mô phỏng máy trạng thái Auto Street/Lane (in các lần ghi CHudNavigation)
- *   --demo                           in chu kỳ DEMO làn (60 s mô phỏng, tua nhanh, không cần idx/GPS)
  *
  * Ra stdout (mỗi lần ĐỔI): "val=<km/h> mode=<0 none|1 steady|2 blink>" — cùng khuôn với
  * dòng log của splimd cũ (kể cả khi mất fix > 5s -> val=0 mode=0).
@@ -61,9 +60,8 @@ static int man_parse(const char *v){
 }
 
 /* in dòng hint + 8 byte HUD, theo đúng luật của hud_send (guid = có CarPlay manoeuvre) */
-static int g_demo_rule = 0;   /* --demo: luật demo của lane_marks_for */
 static void print_lane(const char *tag, const LaneHint *h, int guid, int man, int mdist){
-    unsigned marks = lane_marks_for(h, guid, guid, man, mdist, g_demo_rule);
+    unsigned marks = lane_marks_for(h, guid, guid, man, mdist);
     uint8_t b[8];
     lane_hud_bytes(h->lane_count, marks, b);
     char d[LANE_MAX_LANES * 3 + 1]; int o = 0;
@@ -76,7 +74,7 @@ static void print_lane(const char *tag, const LaneHint *h, int guid, int man, in
 
 /* Mô phỏng máy trạng thái Auto Street/Lane (core/autostreet.*), đồng hồ giả bước 100 ms, "xe" = registry/getter.
  * Mô hình xe: ghi (cả 2 mode) làm getter = giá trị ghi sau 300 ms (HUD echo -> registry). Getter đọc mỗi 1 s (mới <= 1,1 s).
- * Kịch bản chính: 0-60 s hint demo (10 s có / 10 s không), 60-75 s hint chớp 1 s/2 s (thử throttle).
+ * Kịch bản chính: 0-60 s hint (10 s có / 10 s không), 60-75 s hint chớp 1 s/2 s (thử throttle).
  * Thêm: (a) xe đang sẵn 3 -> không ghi; (b) echo cũ: getter tự lật về 3 sau khi đã về 4 -> phải gửi lại 4;
  * (c) echo kẹt vĩnh viễn -> chỉ 5 lần gửi lại rồi nghỉ 60 s; (d) tắt autostreet khi đang giữ 3 -> ghi 4 đúng 1 lần. */
 typedef struct { AutoStreet st; int car, pend; long apply_at; long last_read; int cur; int nw, gap_ok; long last_wr; } AsSim;
@@ -106,12 +104,11 @@ static int as_sim_tick(AsSim *m, long t, int active, int hint, int verbose, cons
 
 static int autostreet_sim_mode(int mode){
     AsSim m; as_sim_init(&m, mode, 4);
-    LaneDemo d; lane_demo_init(&d, 12345u);
     int ok = 1, last_ready = -1;
     printf("=== mode %d (%s) ===\n", mode, mode == AS_MODE_SETTINGS ? "Settings / registry" : "HUD direct / VBS");
     for (long t = 0; t <= 100000; t += 100){
-        LaneHint h; int hint;
-        if (t < 60000) hint = lane_demo_step(&d, t, &h);
+        int hint;
+        if (t < 60000) hint = (t % 20000) < 10000;
         else if (t < 75000) hint = (t % 2000) < 1000;
         else hint = 0;
         as_sim_tick(&m, t, 1, hint, 1, "main");
@@ -360,21 +357,21 @@ int main(int argc, char **argv){
         LaneHint h; memset(&h, 0, sizeof h);
         h.lane_count = 3; h.dirs[0] = LANE_D_LEFT; h.dirs[1] = LANE_D_STRAIGHT; h.dirs[2] = LANE_D_STRAIGHT | LANE_D_RIGHT;
         int bad = 0;
-        h.distance_m = 118; bad += lane_marks_for(&h, 1, 1, -1, 100, 0) == 0;   /* in-window, man<0 */
-        h.distance_m = 200; bad += lane_marks_for(&h, 1, 1, -1, -1, 0) == 0;    /* nodist, node 200 */
-        h.distance_m = 350; bad += lane_marks_for(&h, 1, 1, -1, -1, 0) != 0;    /* nodist, node>300 */
-        h.distance_m = 118; bad += lane_marks_for(&h, 1, 1, -1, 50, 0) != 0;    /* rẽ trước nút */
-        h.distance_m = 118; bad += lane_marks_for(&h, 1, 1, LANE_MAN_STRAIGHT, 100, 0) == 0;
+        h.distance_m = 118; bad += lane_marks_for(&h, 1, 1, -1, 100) == 0;   /* in-window, man<0 */
+        h.distance_m = 200; bad += lane_marks_for(&h, 1, 1, -1, -1) == 0;    /* nodist, node 200 */
+        h.distance_m = 350; bad += lane_marks_for(&h, 1, 1, -1, -1) != 0;    /* nodist, node>300 */
+        h.distance_m = 118; bad += lane_marks_for(&h, 1, 1, -1, 50) != 0;    /* rẽ trước nút */
+        h.distance_m = 118; bad += lane_marks_for(&h, 1, 1, LANE_MAN_STRAIGHT, 100) == 0;
         {   /* lane_idle_man + guid=0 */
             LaneHint g; memset(&g, 0, sizeof g); g.lane_count = 2;
             g.dirs[0] = g.dirs[1] = LANE_D_RIGHT;
-            bad += lane_idle_man(&g) != LANE_MAN_RIGHT || lane_marks_for(&g, 0, 0, -1, -1, 0) != 0x3;
+            bad += lane_idle_man(&g) != LANE_MAN_RIGHT || lane_marks_for(&g, 0, 0, -1, -1) != 0x3;
             g.dirs[0] = LANE_D_STRAIGHT | LANE_D_LEFT; g.dirs[1] = LANE_D_RIGHT;
-            bad += lane_idle_man(&g) != LANE_MAN_STRAIGHT || lane_marks_for(&g, 0, 0, -1, -1, 0) != 0x1;
+            bad += lane_idle_man(&g) != LANE_MAN_STRAIGHT || lane_marks_for(&g, 0, 0, -1, -1) != 0x1;
             g.dirs[0] = LANE_D_LEFT; g.dirs[1] = LANE_D_RIGHT;
-            bad += lane_idle_man(&g) != -1 || lane_marks_for(&g, 0, 0, -1, -1, 0) != 0;
+            bad += lane_idle_man(&g) != -1 || lane_marks_for(&g, 0, 0, -1, -1) != 0;
             g.dirs[0] = LANE_D_RIGHT; g.dirs[1] = LANE_D_SLIGHT_RIGHT;
-            bad += lane_idle_man(&g) != LANE_MAN_SLIGHT_RIGHT || lane_marks_for(&g, 0, 0, -1, -1, 0) != 0x2;
+            bad += lane_idle_man(&g) != LANE_MAN_SLIGHT_RIGHT || lane_marks_for(&g, 0, 0, -1, -1) != 0x2;
             g.dirs[0] = LANE_D_LEFT; g.dirs[1] = LANE_D_LEFT | LANE_D_UTURN;
             bad += lane_idle_man(&g) != LANE_MAN_LEFT;
         }
@@ -416,7 +413,7 @@ int main(int argc, char **argv){
     }
     const char *idx_path = NULL, *lds_sock = "/tmp/dbus_service_socket";
     int query = 0, lanes_check = 0, have_way = 0; unsigned long way_id = 0;
-    int use_stdin = 0, use_lds = 0, check = 0, verbose = 0, demo = 0, as_sim = 0;
+    int use_stdin = 0, use_lds = 0, check = 0, verbose = 0, as_sim = 0;
     const char *lanes_path = NULL; const char *track_path = NULL; const char *lane_log_path = NULL; const char *loss_log_path = NULL; long vt_ms = 0; const char *src_name = "hkt"; int man = -1, mdist = -1, mdist_set = 0;
     for (int i = 1; i < argc; i++){
         if (!strcmp(argv[i], "--stdin")) use_stdin = 1;
@@ -429,7 +426,6 @@ int main(int argc, char **argv){
         else if (!strcmp(argv[i], "--lanes-check")) lanes_check = 1;
         else if (!strcmp(argv[i], "--way") && i + 1 < argc){ way_id = strtoul(argv[++i], NULL, 10); have_way = 1; }
         else if (!strcmp(argv[i], "-v")) verbose = 1;
-        else if (!strcmp(argv[i], "--demo")) demo = 1;
         else if (!strcmp(argv[i], "--autostreet")) as_sim = 1;
         else if (!strcmp(argv[i], "--lanes") && i + 1 < argc) lanes_path = argv[++i];
         else if (!strcmp(argv[i], "--lanes-track") && i + 1 < argc) track_path = argv[++i];
@@ -448,43 +444,6 @@ int main(int argc, char **argv){
     int guid = man >= 0;
     if (guid && mdist < 0 && !mdist_set) mdist = 0;   /* --mdist -1 = khoảng cách CHƯA BIẾT */
     if (as_sim) return autostreet_sim();
-    if (demo && man >= 0){          /* demo có CarPlay: đếm ngược mdist (mặc định 350 -> 0) từng 25 m */
-        g_demo_rule = 1;
-        LaneManDemo md; lane_mandemo_init(&md, 777u);
-        if (mdist_set && mdist <= 0){   /* chưa biết (-1) hoặc 0: vẫn phải có làn, không sinh lại khi biết<->chưa biết */
-            static const int seq[] = { -1, 0, -1, 120, -1, 120, 0, -1 };
-            for (unsigned k = 0; k < sizeof seq / sizeof *seq; k++){
-                LaneHint h; char tag[32]; snprintf(tag, sizeof tag, "m=%4d", seq[k]);
-                if (lane_mandemo_step(&md, man, 1 + man, seq[k], &h)) print_lane(tag, &h, 1, man, seq[k]);
-                else printf("%s none\n", tag);
-            }
-            g_demo_rule = 0;     /* dữ liệu thật: nút <= 300 m + mdist chưa biết */
-            LaneHint rh; memset(&rh, 0, sizeof rh);
-            rh.lane_count = 3; rh.dirs[0] = LANE_D_LEFT; rh.dirs[1] = LANE_D_STRAIGHT; rh.dirs[2] = LANE_D_STRAIGHT | LANE_D_RIGHT;
-            rh.distance_m = 120; print_lane("real node=120", &rh, 1, man, -1);
-            rh.distance_m = 500; print_lane("real node=500", &rh, 1, man, -1);
-            return 0;
-        }
-        for (int dist = mdist > 0 ? mdist : 350; dist >= 0; dist -= 25){
-            LaneHint h; char tag[32]; snprintf(tag, sizeof tag, "m=%4d", dist);
-            if (lane_mandemo_step(&md, man, 1 + man, dist, &h)) print_lane(tag, &h, 1, man, dist);
-            else printf("%s none (>300m)\n", tag);
-        }
-        return 0;
-    }
-    if (demo){
-        g_demo_rule = 1;
-        LaneDemo d; lane_demo_init(&d, 12345u);
-        for (long t = 0; t < 60000; t += 1000){
-            LaneHint h;
-            int have = lane_demo_step(&d, t, &h);
-            if (d.new_layout){ d.new_layout = 0; printf("--- new layout at t=%lds\n", t / 1000); }
-            if (have) { char tag[32]; snprintf(tag, sizeof tag, "t=%2lds", t / 1000);
-                        print_lane(tag, &h, guid, man, mdist >= 0 ? mdist : -1); }
-            else printf("t=%2lds none (lanes cleared)\n", t / 1000);
-        }
-        return 0;
-    }
     if (lanes_check){
         const char *lp = lanes_path ? lanes_path : idx_path;
         LaneIndex t; char e2[160]; memset(&t, 0, sizeof t);
@@ -507,7 +466,7 @@ int main(int argc, char **argv){
         fprintf(stderr, "dung: %s [<idx>] [--lanes <lanes.idx>] (--stdin | --lds [sock] | --check) [-v]\n"
                         "      [--lanes-track <lanes.idx> --lane-log <file> --loss-log <file> --src <name>] [--nofilter]\n"
                         "      %s <speed.idx> --lanes-track <lanes_v3.idx> --query [--src <nhan>] --stdin   (dong \"lat lon [hdg]\" -> JSON)\n"
-                        "      %s --demo [--maneuver M --mdist N]\n", argv[0], argv[0], argv[0]);
+                        , argv[0], argv[0]);
         return 2;
     }
 

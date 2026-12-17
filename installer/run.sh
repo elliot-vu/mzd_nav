@@ -4,7 +4,7 @@
 # The speed-limit engine (GPS via LDS D-Bus, map matching on vn_speed_waze.idx) lives INSIDE
 # libpatch-blmjcicarplay.so. User settings belong to the separate early-started program `usercfg`
 # (/data_persist/usercfg, HTTP 127.0.0.1:47650, launched by an sm.conf process entry); the .so
-# only receives change callbacks on 127.0.0.1:47653.
+# no longer has a settings client (Vietmap BLE lives in btle_svc).
 # Single menu: Install/Update | Uninstall | Save Logs.
 #   Install/Update: preflight (fail-closed) -> clean legacy splimd/splimctl/autorun
 #                   -> install/update the .so + hook jciCARPLAY / NaviSupported
@@ -36,6 +36,18 @@ UCDIR=/data_persist/usercfg
 UCBIN="$UCDIR/usercfg"
 UCBAK="$UCDIR/backup"
 UC_MARK='<!--usercfg-->'
+NHDIR=/data_persist/navigation_hud_svc
+NHBIN="$NHDIR/navigation_hud_svc"
+NHBAK="$NHDIR/backup"
+NH_MARK='<!--navigation_hud_svc-->'
+DADIR=/data_persist/drive_assist_svc
+DABIN="$DADIR/drive_assist_svc"
+DABAK="$DADIR/backup"
+DA_MARK='<!--drive_assist_svc-->'
+BSDIR=/data_persist/btle_svc
+BSBIN="$BSDIR/btle_svc"
+BSBAK="$BSDIR/backup"
+BS_MARK='<!--btle_svc-->'
 MOD_DIR=/data_persist/splimd
 SETROW="$MOD_DIR/settings-row.sh"
 ALERT_BACKUP=/data_persist/mazda-hud-speed-alert.backup
@@ -46,7 +58,7 @@ OUTFILE=/data_persist/splim
 CPHUD_BAK=/data_persist/libpatch-blmjcicarplay.so.bak_presplimd
 DONE_NOTE=""
 
-REQUIRED="vn_speed_waze.idx settings-row.sh libpatch-blmjcicarplay.so libbtle_shim.so usercfg"
+REQUIRED="vn_speed_waze.idx settings-row.sh libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc"
 OPTIONAL="vn_lanes_waze.idx vn_speed_hkt.idx vn_lanes_hkt.idx"
 
 LOCK=/tmp/mazda-hud-installer.lock
@@ -98,7 +110,7 @@ mkdir -p "$MYDIR/logs" 2>/dev/null || :
 # Menu: Install/Update | Uninstall | Save Logs
 # ==============================================================================
 ALREADY=0
-{ [ -f "$CPHUD_HOOK" ] || [ -d "$MOD_DIR" ] || [ -f "$BLIB" ] || [ -d "$UCDIR" ]; } && ALREADY=1
+{ [ -f "$CPHUD_HOOK" ] || [ -d "$MOD_DIR" ] || [ -f "$BLIB" ] || [ -d "$UCDIR" ] || [ -d "$NHDIR" ] || [ -d "$BSDIR" ]; } && ALREADY=1
 if [ "$ALREADY" = 1 ]; then
     ACT_LBL="Update"; ACT_MODE="update"
     PROMPT_TXT="Already installed. What would you like to do?"
@@ -344,6 +356,24 @@ dump_runtime_diag() {
     echo "--- usercfg process & sm.conf entry ---"
     ps 2>&1 | grep '[u]sercfg' || echo "(usercfg not running)"
     grep -n -B1 -A3 'name="usercfg"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf 2>/dev/null || echo "(no usercfg entry in sm*.conf)"
+    echo "--- navigation_hud_svc: $NHDIR ---"
+    ls -la "$NHDIR" "$NHBAK" 2>&1 || :
+    ps 2>&1 | grep '[n]avigation_hud_svc' || echo "(navigation_hud_svc not running)"
+    grep -n -B1 -A3 'name="navigation_hud_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf 2>/dev/null || echo "(no navigation_hud_svc entry in sm*.conf)"
+    echo "--- /tmp/navigation_hud_svc.log (tail 200) ---"
+    tail -n 200 /tmp/navigation_hud_svc.log 2>/dev/null || echo "(no navigation_hud_svc.log)"
+    echo "--- drive_assist_svc: $DADIR ---"
+    ls -la "$DADIR" "$DABAK" 2>&1 || :
+    ps 2>&1 | grep '[d]rive_assist_svc' || echo "(drive_assist_svc not running)"
+    grep -n -B1 -A3 'name="drive_assist_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf 2>/dev/null || echo "(no drive_assist_svc entry in sm*.conf)"
+    echo "--- /tmp/drive_assist_svc.log (tail 200) ---"
+    tail -n 200 /tmp/drive_assist_svc.log 2>/dev/null || echo "(no drive_assist_svc.log)"
+    echo "--- btle_svc: $BSDIR ---"
+    ls -la "$BSDIR" "$BSBAK" 2>&1 || :
+    ps 2>&1 | grep '[b]tle_svc' || echo "(btle_svc not running)"
+    grep -n -B1 -A3 'name="btle_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf 2>/dev/null || echo "(no btle_svc entry in sm*.conf)"
+    echo "--- /tmp/btle_svc.log (tail 200) ---"
+    tail -n 200 /tmp/btle_svc.log 2>/dev/null || echo "(no btle_svc.log)"
     echo "--- /tmp/usercfg.log (tail 200) ---"
     tail -n 200 /tmp/usercfg.log 2>/dev/null || echo "(no usercfg.log)"
     echo "--- autostreet.state (exists only while the HUD layout is auto-switched to Lane+TBT) ---"
@@ -401,6 +431,21 @@ if [ "$MODE" = logs ]; then
     done
     ls -la "$UCDIR" "$UCBAK" > "$MYDIR/logs/usercfg_dir.txt" 2>&1 || :
     grep -n -B1 -A3 'name="usercfg"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/usercfg_sm_entry.txt" 2>&1 || :
+    for f in /tmp/navigation_hud_svc.log /tmp/navigation_hud_svc.log.1; do
+        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
+    done
+    ls -la "$NHDIR" "$NHBAK" > "$MYDIR/logs/navigation_hud_svc_dir.txt" 2>&1 || :
+    grep -n -B1 -A3 'name="navigation_hud_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/navigation_hud_svc_sm_entry.txt" 2>&1 || :
+    for f in /tmp/drive_assist_svc.log /tmp/drive_assist_svc.log.1; do
+        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
+    done
+    ls -la "$DADIR" "$DABAK" > "$MYDIR/logs/drive_assist_svc_dir.txt" 2>&1 || :
+    grep -n -B1 -A3 'name="drive_assist_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/drive_assist_svc_sm_entry.txt" 2>&1 || :
+    for f in /tmp/btle_svc.log /tmp/btle_svc.log.1; do
+        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
+    done
+    ls -la "$BSDIR" "$BSBAK" > "$MYDIR/logs/btle_svc_dir.txt" 2>&1 || :
+    grep -n -B1 -A3 'name="btle_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/btle_svc_sm_entry.txt" 2>&1 || :
     [ -f "$MOD_DIR/autostreet.state" ] && cp -f "$MOD_DIR/autostreet.state" "$MYDIR/logs/autostreet_state.txt" 2>/dev/null || :
     # Lane-loss GPS log (always on, rotates to .1 at 256KB) + lane-match diagnostic log (dev opt-in via flag $MOD_DIR/lane_log; rotates to .1 at 256KB)
     for f in "$MOD_DIR/lane_match.log" "$MOD_DIR/lane_match.log.1" "$MOD_DIR/lane_loss.log" "$MOD_DIR/lane_loss.log.1"; do
@@ -815,6 +860,159 @@ uc_config_install() {
 }
 
 # ==============================================================================
+# navigation_hud_svc process entry (sm.conf / sm_WCP.conf): two marked lines inserted right before the
+# bds <service>, i.e. at the same level as an entry that is known to exist and parse.
+# ==============================================================================
+nh_count() { # <conf> -> number of marker lines
+    grep -cF -- "$NH_MARK" "$1" 2>/dev/null || :
+}
+nh_edit() { # <conf> add|del -> new content on stdout
+    awk -v mode="$2" -v mark="$NH_MARK" -v bin="$NHBIN" '
+    function isbds(s) { return (s ~ /<service[[:space:]]/ && s ~ /name[[:space:]]*=[[:space:]]*"bds"/) }
+    index($0, mark) { next }
+    {
+        if (mode=="add" && !done && isbds($0)) {
+            print "    <service type=\"process\" name=\"navigation_hud_svc\" path=\"" bin "\" autorun=\"yes\" retry_count=\"5\" reset_board=\"no\"> " mark
+            print "    </service> " mark
+            done=1
+        }
+        print
+    }
+    ' "$1"
+}
+nh_apply_edit() { # <conf> add|del  (atomic; verified; conf untouched on doubt)
+    _c=$1; _m=$2
+    _s=$(mktemp "${_c}.uc.XXXXXX") || fail "Cannot stage $_c"
+    TMP="$_s"
+    cp -p "$_c" "$_s" || fail "Cannot preserve permissions: $_c"
+    nh_edit "$_c" "$_m" > "$_s" || fail "Cannot edit $_c"
+    [ -s "$_s" ] || fail "Empty result for $_c"
+    _o=$(grep -c '<service[[:space:]]' "$_c"); _oc=$(grep -c '</service[[:space:]]*>' "$_c")
+    _n=$(grep -c '<service[[:space:]]' "$_s"); _nc=$(grep -c '</service[[:space:]]*>' "$_s")
+    case "$_m" in
+        add) [ "$(nh_count "$_s")" = 2 ] && [ "$_n" = $((_o + 1)) ] && [ "$_nc" = $((_oc + 1)) ] \
+               || fail "navigation_hud_svc edit verification failed for $_c" ;;
+        del) [ "$(nh_count "$_s")" = 0 ] && [ "$_n" = $((_o - 1)) ] && [ "$_nc" = $((_oc - 1)) ] \
+               || fail "navigation_hud_svc edit verification failed for $_c" ;;
+    esac
+    grep -q 'name[[:space:]]*=[[:space:]]*"bds"' "$_s" || fail "bds entry lost while editing $_c"
+    mv -f "$_s" "$_c" || fail "Cannot replace $_c"
+    TMP=""
+}
+nh_backup_conf() {
+    _n=$(basename "$1")
+    if [ -e "$NHBAK/$_n.orig" ] || [ -L "$NHBAK/$_n.orig" ]; then
+        [ -f "$NHBAK/$_n.orig" ] && [ -s "$NHBAK/$_n.orig" ] && [ ! -L "$NHBAK/$_n.orig" ] || fail "Invalid backup: $NHBAK/$_n.orig"
+        return 0
+    fi
+    cp -p "$1" "$NHBAK/$_n.orig" || fail "Backup failed: $1"
+    cmp -s "$1" "$NHBAK/$_n.orig" || fail "Backup verification failed: $1"
+    log "Backup: $NHBAK/$_n.orig"
+}
+
+# ==============================================================================
+# drive_assist_svc process entry (sm.conf / sm_WCP.conf): two marked lines inserted right before the
+# bds <service>, i.e. at the same level as an entry that is known to exist and parse.
+# ==============================================================================
+da_count() { # <conf> -> number of marker lines
+    grep -cF -- "$DA_MARK" "$1" 2>/dev/null || :
+}
+da_edit() { # <conf> add|del -> new content on stdout
+    awk -v mode="$2" -v mark="$DA_MARK" -v bin="$DABIN" '
+    function isbds(s) { return (s ~ /<service[[:space:]]/ && s ~ /name[[:space:]]*=[[:space:]]*"bds"/) }
+    index($0, mark) { next }
+    {
+        if (mode=="add" && !done && isbds($0)) {
+            print "    <service type=\"process\" name=\"drive_assist_svc\" path=\"" bin "\" autorun=\"yes\" retry_count=\"5\" reset_board=\"no\"> " mark
+            print "    </service> " mark
+            done=1
+        }
+        print
+    }
+    ' "$1"
+}
+da_apply_edit() { # <conf> add|del  (atomic; verified; conf untouched on doubt)
+    _c=$1; _m=$2
+    _s=$(mktemp "${_c}.uc.XXXXXX") || fail "Cannot stage $_c"
+    TMP="$_s"
+    cp -p "$_c" "$_s" || fail "Cannot preserve permissions: $_c"
+    da_edit "$_c" "$_m" > "$_s" || fail "Cannot edit $_c"
+    [ -s "$_s" ] || fail "Empty result for $_c"
+    _o=$(grep -c '<service[[:space:]]' "$_c"); _oc=$(grep -c '</service[[:space:]]*>' "$_c")
+    _n=$(grep -c '<service[[:space:]]' "$_s"); _nc=$(grep -c '</service[[:space:]]*>' "$_s")
+    case "$_m" in
+        add) [ "$(da_count "$_s")" = 2 ] && [ "$_n" = $((_o + 1)) ] && [ "$_nc" = $((_oc + 1)) ] \
+               || fail "drive_assist_svc edit verification failed for $_c" ;;
+        del) [ "$(da_count "$_s")" = 0 ] && [ "$_n" = $((_o - 1)) ] && [ "$_nc" = $((_oc - 1)) ] \
+               || fail "drive_assist_svc edit verification failed for $_c" ;;
+    esac
+    grep -q 'name[[:space:]]*=[[:space:]]*"bds"' "$_s" || fail "bds entry lost while editing $_c"
+    mv -f "$_s" "$_c" || fail "Cannot replace $_c"
+    TMP=""
+}
+da_backup_conf() {
+    _n=$(basename "$1")
+    if [ -e "$DABAK/$_n.orig" ] || [ -L "$DABAK/$_n.orig" ]; then
+        [ -f "$DABAK/$_n.orig" ] && [ -s "$DABAK/$_n.orig" ] && [ ! -L "$DABAK/$_n.orig" ] || fail "Invalid backup: $DABAK/$_n.orig"
+        return 0
+    fi
+    cp -p "$1" "$DABAK/$_n.orig" || fail "Backup failed: $1"
+    cmp -s "$1" "$DABAK/$_n.orig" || fail "Backup verification failed: $1"
+    log "Backup: $DABAK/$_n.orig"
+}
+
+# ==============================================================================
+# btle_svc process entry (sm.conf / sm_WCP.conf): two marked lines inserted right before the
+# bds <service>, i.e. at the same level as an entry that is known to exist and parse.
+# ==============================================================================
+bs_count() { # <conf> -> number of marker lines
+    grep -cF -- "$BS_MARK" "$1" 2>/dev/null || :
+}
+bs_edit() { # <conf> add|del -> new content on stdout
+    awk -v mode="$2" -v mark="$BS_MARK" -v bin="$BSBIN" '
+    function isbds(s) { return (s ~ /<service[[:space:]]/ && s ~ /name[[:space:]]*=[[:space:]]*"bds"/) }
+    index($0, mark) { next }
+    {
+        if (mode=="add" && !done && isbds($0)) {
+            print "    <service type=\"process\" name=\"btle_svc\" path=\"" bin "\" autorun=\"yes\" retry_count=\"5\" reset_board=\"no\"> " mark
+            print "    </service> " mark
+            done=1
+        }
+        print
+    }
+    ' "$1"
+}
+bs_apply_edit() { # <conf> add|del  (atomic; verified; conf untouched on doubt)
+    _c=$1; _m=$2
+    _s=$(mktemp "${_c}.uc.XXXXXX") || fail "Cannot stage $_c"
+    TMP="$_s"
+    cp -p "$_c" "$_s" || fail "Cannot preserve permissions: $_c"
+    bs_edit "$_c" "$_m" > "$_s" || fail "Cannot edit $_c"
+    [ -s "$_s" ] || fail "Empty result for $_c"
+    _o=$(grep -c '<service[[:space:]]' "$_c"); _oc=$(grep -c '</service[[:space:]]*>' "$_c")
+    _n=$(grep -c '<service[[:space:]]' "$_s"); _nc=$(grep -c '</service[[:space:]]*>' "$_s")
+    case "$_m" in
+        add) [ "$(bs_count "$_s")" = 2 ] && [ "$_n" = $((_o + 1)) ] && [ "$_nc" = $((_oc + 1)) ] \
+               || fail "btle_svc edit verification failed for $_c" ;;
+        del) [ "$(bs_count "$_s")" = 0 ] && [ "$_n" = $((_o - 1)) ] && [ "$_nc" = $((_oc - 1)) ] \
+               || fail "btle_svc edit verification failed for $_c" ;;
+    esac
+    grep -q 'name[[:space:]]*=[[:space:]]*"bds"' "$_s" || fail "bds entry lost while editing $_c"
+    mv -f "$_s" "$_c" || fail "Cannot replace $_c"
+    TMP=""
+}
+bs_backup_conf() {
+    _n=$(basename "$1")
+    if [ -e "$BSBAK/$_n.orig" ] || [ -L "$BSBAK/$_n.orig" ]; then
+        [ -f "$BSBAK/$_n.orig" ] && [ -s "$BSBAK/$_n.orig" ] && [ ! -L "$BSBAK/$_n.orig" ] || fail "Invalid backup: $BSBAK/$_n.orig"
+        return 0
+    fi
+    cp -p "$1" "$BSBAK/$_n.orig" || fail "Backup failed: $1"
+    cmp -s "$1" "$BSBAK/$_n.orig" || fail "Backup verification failed: $1"
+    log "Backup: $BSBAK/$_n.orig"
+}
+
+# ==============================================================================
 # Legacy cleanup, Settings row, install / uninstall
 # ==============================================================================
 # Remove the pre-merge architecture (separate splimd daemon, splimctl listener,
@@ -922,6 +1120,33 @@ run_install() {
         UCHOOK="$UCHOOK $c"
     done
     [ -n "$UCHOOK" ] || fail "No sm.conf with a bds entry found for the usercfg service"
+    NHHOOK=""
+    for c in $HOOKABLE; do
+        _n=$(grep -cF 'name="navigation_hud_svc"' "$c" 2>/dev/null || :)
+        _k=$(nh_count "$c")
+        if [ "$_k" = 0 ] && [ "$_n" != 0 ]; then fail "A foreign navigation_hud_svc service exists in $c; refusing (nothing changed)"; fi
+        [ "$_k" = 2 ] || [ "$_k" = 0 ] || fail "Unexpected navigation_hud_svc markers in $c ($_k)"
+        NHHOOK="$NHHOOK $c"
+    done
+    [ -n "$NHHOOK" ] || fail "No sm.conf with a bds entry found for the navigation_hud_svc service"
+    DAHOOK=""
+    for c in $HOOKABLE; do
+        _n=$(grep -cF 'name="drive_assist_svc"' "$c" 2>/dev/null || :)
+        _k=$(da_count "$c")
+        if [ "$_k" = 0 ] && [ "$_n" != 0 ]; then fail "A foreign drive_assist_svc service exists in $c; refusing (nothing changed)"; fi
+        [ "$_k" = 2 ] || [ "$_k" = 0 ] || fail "Unexpected drive_assist_svc markers in $c ($_k)"
+        DAHOOK="$DAHOOK $c"
+    done
+    [ -n "$DAHOOK" ] || fail "No sm.conf with a bds entry found for the drive_assist_svc service"
+    BSHOOK=""
+    for c in $HOOKABLE; do
+        _n=$(grep -cF 'name="btle_svc"' "$c" 2>/dev/null || :)
+        _k=$(bs_count "$c")
+        if [ "$_k" = 0 ] && [ "$_n" != 0 ]; then fail "A foreign btle_svc service exists in $c; refusing (nothing changed)"; fi
+        [ "$_k" = 2 ] || [ "$_k" = 0 ] || fail "Unexpected btle_svc markers in $c ($_k)"
+        BSHOOK="$BSHOOK $c"
+    done
+    [ -n "$BSHOOK" ] || fail "No sm.conf with a bds entry found for the btle_svc service"
 
     legacy_cleanup
     cphud_apply            # install/update the .so + hook jciCARPLAY + NaviSupported
@@ -939,6 +1164,51 @@ run_install() {
         else
             uc_apply_edit "$c" add
             log "Added usercfg service to $c"
+        fi
+    done
+
+    # navigation_hud_svc: sole owner of the HUD wire (Msg1/Msg2/lanes); stop a running copy, atomic install, then sm entries.
+    mkdir -p "$NHDIR" "$NHBAK" || fail "Cannot create $NHDIR"
+    pkill -x navigation_hud_svc 2>/dev/null || :
+    install_file "navigation_hud_svc" "$NHBIN" "$NHDIR/.navigation_hud_svc.sig"
+    chmod 0755 "$NHBIN" 2>/dev/null || :
+    for c in $NHHOOK; do
+        nh_backup_conf "$c"
+        if [ "$(nh_count "$c")" = 2 ]; then
+            log "navigation_hud_svc entry already present in $c (kept)"
+        else
+            nh_apply_edit "$c" add
+            log "Added navigation_hud_svc service to $c"
+        fi
+    done
+
+    # drive_assist_svc: speed-limit engine + lane guide (publishes to navigation_hud_svc); same atomic install + entry rigor.
+    mkdir -p "$DADIR" "$DABAK" || fail "Cannot create $DADIR"
+    pkill -x drive_assist_svc 2>/dev/null || :
+    install_file "drive_assist_svc" "$DABIN" "$DADIR/.drive_assist_svc.sig"
+    chmod 0755 "$DABIN" 2>/dev/null || :
+    for c in $DAHOOK; do
+        da_backup_conf "$c"
+        if [ "$(da_count "$c")" = 2 ]; then
+            log "drive_assist_svc entry already present in $c (kept)"
+        else
+            da_apply_edit "$c" add
+            log "Added drive_assist_svc service to $c"
+        fi
+    done
+
+    # btle_svc: Vietmap BLE logic (UDP from libbtle_shim.so -> navigation_hud_svc source `vietmap`); same atomic install + entry rigor.
+    mkdir -p "$BSDIR" "$BSBAK" || fail "Cannot create $BSDIR"
+    pkill -x btle_svc 2>/dev/null || :
+    install_file "btle_svc" "$BSBIN" "$BSDIR/.btle_svc.sig"
+    chmod 0755 "$BSBIN" 2>/dev/null || :
+    for c in $BSHOOK; do
+        bs_backup_conf "$c"
+        if [ "$(bs_count "$c")" = 2 ]; then
+            log "btle_svc entry already present in $c (kept)"
+        else
+            bs_apply_edit "$c" add
+            log "Added btle_svc service to $c"
         fi
     done
 
@@ -977,6 +1247,9 @@ run_install() {
         [ "$f" = "libpatch-blmjcicarplay.so" ] && continue
         [ "$f" = "libbtle_shim.so" ] && continue
         [ "$f" = "usercfg" ] && continue
+        [ "$f" = "navigation_hud_svc" ] && continue
+        [ "$f" = "drive_assist_svc" ] && continue
+        [ "$f" = "btle_svc" ] && continue
         [ -f "$APP/$f" ] || continue
         install_file "$f" "$MOD_DIR/$f" "$MOD_DIR/.$f.sig"
     done
@@ -1008,6 +1281,39 @@ run_uninstall() {
     done
     pkill -x usercfg 2>/dev/null || :
     rm -rf "$UCDIR" || fail "Cannot remove $UCDIR"
+    for c in $CONFS; do
+        [ -f "$c" ] && [ ! -L "$c" ] || continue
+        if [ "$(bs_count "$c")" != 0 ]; then
+            bs_apply_edit "$c" del
+            log "Removed btle_svc service from $c"
+        fi
+        grep -qF 'name="btle_svc"' "$c" 2>/dev/null && fail "btle_svc reference remains in $c"
+    done
+    pkill -x btle_svc 2>/dev/null || :
+    rm -rf "$BSDIR" || fail "Cannot remove $BSDIR"
+    rm -f /tmp/btle_svc.log /tmp/btle_svc.log.1 2>/dev/null || :
+    for c in $CONFS; do
+        [ -f "$c" ] && [ ! -L "$c" ] || continue
+        if [ "$(da_count "$c")" != 0 ]; then
+            da_apply_edit "$c" del
+            log "Removed drive_assist_svc service from $c"
+        fi
+        grep -qF 'name="drive_assist_svc"' "$c" 2>/dev/null && fail "drive_assist_svc reference remains in $c"
+    done
+    pkill -x drive_assist_svc 2>/dev/null || :
+    rm -rf "$DADIR" || fail "Cannot remove $DADIR"
+    rm -f /tmp/drive_assist_svc.log /tmp/drive_assist_svc.log.1 2>/dev/null || :
+    for c in $CONFS; do
+        [ -f "$c" ] && [ ! -L "$c" ] || continue
+        if [ "$(nh_count "$c")" != 0 ]; then
+            nh_apply_edit "$c" del
+            log "Removed navigation_hud_svc service from $c"
+        fi
+        grep -qF 'name="navigation_hud_svc"' "$c" 2>/dev/null && fail "navigation_hud_svc reference remains in $c"
+    done
+    pkill -x navigation_hud_svc 2>/dev/null || :
+    rm -rf "$NHDIR" || fail "Cannot remove $NHDIR"
+    rm -f /tmp/navigation_hud_svc.log /tmp/navigation_hud_svc.log.1 2>/dev/null || :
     rm -f /tmp/usercfg.log /tmp/usercfg.log.1 2>/dev/null || :
     settings_row_uninstall
     cphud_apply            # MODE=uninstall: un-hook jciCARPLAY, restore NaviSupported

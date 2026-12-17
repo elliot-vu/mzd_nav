@@ -1,19 +1,21 @@
-# Makefile — hud_osm: libpatch-blmjcicarplay.so (CarPlay HUD + speed-limit engine) + công cụ.
+# Makefile — hud_osm: libpatch-blmjcicarplay.so (CHỈ CarPlay HUD client) + 4 dịch vụ riêng (usercfg, navigation_hud_svc, drive_assist_svc, btle_svc) + công cụ.
 #
 #   make so        # build .so ARMv7 glibc trong Docker (image hud_osm-m3-builder) -> build/so/
 #   make lanetest  # build tools/lanetest TĨNH musl armv7 qua Docker              -> build/lanetest
 #   make host      # build native tools/splimd_host (test trên máy dev)           -> build/splimd_host
 #   make btle_shim # build libbtle_shim.so (LD_PRELOAD vào bds) trong Docker      -> build/so_btle/
 #   make btle_test # test host native (ASan+UBSan) cho tools/btle_shim/btle_core
-#   make test      # gom: core_test lane_test match_test hud_logic_test splim_logic_test
+#   make drive_assist # build drive_assist_svc (glibc 2.11, Docker) -> build/drive_assist_svc + kiểm objdump -T
+#   make btle_svc  # build btle_svc (Vietmap BLE, glibc 2.11, Docker) -> build/btle_svc + kiểm objdump -T
+#   make test      # gom: btle_smoke vmhud_logic_test cp_logic_test core_test lane_test match_test hud_logic_test vm_logic_test lane_logic_test splim_logic_test da_smoke
 #                  #       script_test (tests/run_all.sh) + host --marks-selftest + lane_regression.sh + btle_test
-#   make core_test / hud_logic_test / splim_logic_test / script_test  # từng suite riêng
+#   make core_test / hud_logic_test / vm_logic_test / lane_logic_test / splim_logic_test / script_test  # từng suite riêng
 #   make payload   # chép .so + libbtle_shim.so + scripts/settings-row.sh vào installer/app/
 #   make btle_payload # chép libbtle_shim.so vào installer_btle/app/ (bộ cài USB RIÊNG)
 #                  # và tạo lại installer/app/checksums.txt
 #   make clean
 #
-# Layout: cphud/ (C++ .so, AGPL) · core/ (C99 libc+libm, dùng chung .so và tools/) ·
+# Layout: cphud/ (C++ .so, AGPL) · jcidbus/ (binding libjcidbus dùng chung .so + navigation_hud_svc) · navigation_hud_svc/ (gửi HUD) · drive_assist_svc/ (tốc độ + làn) · core/ (C99 libc+libm, dùng chung .so và tools/) ·
 #         tools/ (lanetest, splimd_host) · scripts/ (build_index*.py, settings-row.sh).
 #
 # Toolchain .so: m3-toolchain (gcc 4.9.1, glibc 2.11) nằm trong image tại /opt/m3-toolchain.
@@ -28,12 +30,12 @@ BUILD   := build
 APP     := installer/app
 DRUN    := $(DOCKER) run --rm --platform linux/amd64 -v "$(CURDIR)":/work -w /work
 
-.PHONY: all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test btle_payload hudsigntest hudtest_payload usercfg usercfg_host usercfg_test usercfg_smoke
+.PHONY: all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test btle_payload hudsigntest hudtest_payload usercfg usercfg_host usercfg_test usercfg_smoke navhud _navhud navhud_host navhud_test navhud_smoke drive_assist _drive_assist drive_assist_host da_smoke vm_logic_test vmhud_logic_test cp_logic_test lane_logic_test symcheck btle_svc _btle_svc btle_svc_host btle_smoke
 all: so lanetest host
 
 # ---------------------------------------------------------------- .so (chạy trong container)
 so:
-	$(DRUN) $(TC_IMAGE) make -f Makefile _so
+	$(DRUN) $(TC_IMAGE) make -f Makefile _so symcheck
 	@echo "built -> $(BUILD)/so/libpatch-blmjcicarplay.so"
 
 # Phần dưới chạy BÊN TRONG container (toolchain ở $(TC_DIR)).
@@ -49,16 +51,16 @@ ARCH := -march=armv7-a -mtune=cortex-a9 -mfpu=neon
 # -fvisibility=hidden: giấu symbol; -fPIC bắt buộc cho .so.
 # SPLIM_SYSCALL_CLOCK: core/ đọc đồng hồ bằng syscall -> không cần -lrt (không thêm NEEDED).
 CXXFLAGS_SO := -std=c++11 --sysroot=$(SYSROOT) $(ARCH) -fPIC -fvisibility=hidden \
-               -D_GLIBCXX_USE_CXX11_ABI=0 -Icore -Iusercfg \
+               -D_GLIBCXX_USE_CXX11_ABI=0 -Icore -Iusercfg -Inavigation_hud_svc \
                -O3 -DNDEBUG -ffunction-sections -fdata-sections -flto $(EXTRA_DEFS)
 CFLAGS_SO   := -std=c99 -Wall -Wextra --sysroot=$(SYSROOT) $(ARCH) -fPIC -fvisibility=hidden \
-               -Icore -Iusercfg -DSPLIM_SYSCALL_CLOCK -O2 -DNDEBUG -ffunction-sections -fdata-sections -flto $(EXTRA_DEFS)
+               -Icore -Iusercfg -Inavigation_hud_svc -DSPLIM_SYSCALL_CLOCK -O2 -DNDEBUG -ffunction-sections -fdata-sections -flto $(EXTRA_DEFS)
 LDFLAGS_SO  := --sysroot=$(SYSROOT) -shared -Wl,--no-undefined -lpthread -ldl -lm \
                -O3 -flto -Wl,--gc-sections -Wl,-s -Wl,-soname,libpatch-blmjcicarplay.so
 
-CPP_SRCS := $(shell find cphud -name '*.cpp' -type f)
-# .so dùng thêm phần client dùng chung của usercfg (parse dòng settings + HTTP loopback); phần còn lại của usercfg/ KHÔNG vào .so.
-C_SRCS   := $(wildcard core/*.c) usercfg/usercfg_logic.c usercfg/usercfg_net.c
+CPP_SRCS := $(shell find cphud -name '*.cpp' -type f) jcidbus/libjcidbus.cpp
+# .so chỉ còn CarPlay: client navigation_hud_svc (nh_http); KHÔNG còn usercfg/Vietmap (đã sang btle_svc).
+C_SRCS   := core/splim_util.c navigation_hud_svc/nh_http.c
 CPP_OBJS := $(patsubst %.cpp,$(SODIR)/%.o,$(CPP_SRCS))
 C_OBJS   := $(patsubst %.c,$(SODIR)/%.o,$(C_SRCS))
 
@@ -101,6 +103,112 @@ $(BUILD)/usercfg_test: usercfg/test/usercfg_logic_test.c usercfg/usercfg_logic.c
 
 usercfg_smoke: $(BUILD)/usercfg_host
 	sh usercfg/test/smoke.sh $(BUILD)/usercfg_host
+
+# ---------------------------------------------------------------- navigation_hud_svc (dich vu rieng gui HUD; glibc 2.11 m3 toolchain, nguon navigation_hud_svc/)
+# KHONG bien dich file nao cua cphud/. Ban ARM them jci_vbs_navi_client + jcidbus/libjcidbus (-DNH_JCI); ban host (-DNH_HOST_STUB) bo qua.
+NH_DIR     := navigation_hud_svc
+NH_OBJ     := $(BUILD)/navhud_obj
+NH_CPP     := $(NH_DIR)/main.cpp $(NH_DIR)/nh_merge.cpp $(NH_DIR)/nh_sender.cpp $(NH_DIR)/hud_logic.cpp
+NH_CPP_ARM := $(NH_CPP) $(NH_DIR)/jci_vbs_navi_client.cpp jcidbus/libjcidbus.cpp
+NH_C       := $(NH_DIR)/nh_http.c core/lane_index.c core/splim_util.c core/dbus_wire.c
+NH_INC     := -Icore -I$(NH_DIR)
+
+navhud:
+	$(DRUN) $(TC_IMAGE) make -f Makefile _navhud symcheck
+	@echo "built -> $(BUILD)/navigation_hud_svc"
+
+_navhud:
+	@rm -rf $(NH_OBJ); mkdir -p $(NH_OBJ)
+	for f in $(NH_C); do $(CC_ARM) -std=gnu99 -Wall -Wextra --sysroot=$(SYSROOT) $(ARCH) -O2 -DNDEBUG -DSPLIM_SYSCALL_CLOCK $(NH_INC) -c $$f -o $(NH_OBJ)/$$(echo $$f | tr / _).o || exit 1; done
+	for f in $(NH_CPP_ARM); do $(CXX) -std=c++11 -Wall -Wextra --sysroot=$(SYSROOT) $(ARCH) -O2 -DNDEBUG -D_GLIBCXX_USE_CXX11_ABI=0 -DSPLIM_SYSCALL_CLOCK -DNH_JCI $(NH_INC) -c $$f -o $(NH_OBJ)/$$(echo $$f | tr / _).o || exit 1; done
+	$(CXX) --sysroot=$(SYSROOT) $(NH_OBJ)/*.o -lpthread -ldl -lm -Wl,-s -o $(BUILD)/navigation_hud_svc
+
+navhud_host: $(BUILD)/navhud_host
+$(BUILD)/navhud_host: $(NH_CPP) $(NH_C) $(wildcard $(NH_DIR)/*.h core/*.h)
+	@mkdir -p $(BUILD)
+	cc -std=gnu99 -O2 -Wall -Wextra -Icore -I$(NH_DIR) -c $(NH_DIR)/nh_http.c -o $(BUILD)/nh_http_h.o
+	cc -std=gnu99 -O2 -Wall -Wextra -Icore -c core/lane_index.c -o $(BUILD)/nh_li_h.o
+	cc -std=gnu99 -O2 -Wall -Wextra -Icore -c core/splim_util.c -o $(BUILD)/nh_su_h.o
+	c++ -std=c++11 -O2 -Wall -Wextra -DNH_HOST_STUB $(NH_INC) -o $@ $(NH_CPP) $(BUILD)/nh_http_h.o $(BUILD)/nh_li_h.o $(BUILD)/nh_su_h.o -lpthread -lm
+
+navhud_test: $(BUILD)/navhud_test
+	$(BUILD)/navhud_test
+$(BUILD)/navhud_test: $(NH_DIR)/test/navhud_logic_test.cpp $(NH_DIR)/nh_merge.cpp $(NH_DIR)/nh_sender.cpp $(NH_DIR)/hud_logic.cpp $(NH_DIR)/nh_http.c $(wildcard $(NH_DIR)/*.h core/*.h)
+	@mkdir -p $(BUILD)
+	cc -std=gnu99 -O2 -Wall -Wextra -Icore -c core/lane_index.c -o $(BUILD)/nht_li.o
+	cc -std=gnu99 -O2 -Wall -Wextra -Icore -c core/splim_util.c -o $(BUILD)/nht_su.o
+	cc -std=gnu99 -O2 -Wall -Wextra -Icore -I$(NH_DIR) -c $(NH_DIR)/nh_http.c -o $(BUILD)/nht_http.o
+	c++ -std=c++11 -O2 -Wall -Wextra $(NH_INC) -o $@ $(NH_DIR)/test/navhud_logic_test.cpp $(NH_DIR)/nh_merge.cpp $(NH_DIR)/nh_sender.cpp $(NH_DIR)/hud_logic.cpp $(BUILD)/nht_http.o $(BUILD)/nht_li.o $(BUILD)/nht_su.o -lm
+
+navhud_smoke: $(BUILD)/navhud_host
+	sh $(NH_DIR)/test/smoke.sh $(BUILD)/navhud_host
+
+# ---------------------------------------------------------------- drive_assist_svc (dich vu rieng: engine toc do + lan; glibc 2.11 m3 toolchain, can dlopen)
+DA_DIR     := drive_assist_svc
+DA_OBJ     := $(BUILD)/da_obj
+DA_CPP     := $(addprefix $(DA_DIR)/,main.cpp da_client.cpp da_engine.cpp hudnav_logic.cpp hudnav_switch.cpp lane_logic.cpp splim_engine_logic.cpp) \
+              usercfg/uc_client.cpp $(NH_DIR)/hud_logic.cpp
+DA_C       := $(wildcard core/*.c) usercfg/usercfg_logic.c usercfg/usercfg_net.c $(NH_DIR)/nh_http.c
+DA_INC     := -Icore -Iusercfg -I$(NH_DIR) -I$(DA_DIR)
+DA_HOSTDEF := -DDA_HOST_STUB -DNH_PORT=47694 -DUC_PORT=47695 -DDA_CB_PORT=47696 -DSPLIM_DIR='"/tmp/da_smoke"' -DSPLIM_LDS_SOCK='"/tmp/da_smoke/lds.sock"'
+
+drive_assist:
+	$(DRUN) $(TC_IMAGE) make -f Makefile _drive_assist symcheck
+	@echo "built -> $(BUILD)/drive_assist_svc"
+
+_drive_assist:
+	@rm -rf $(DA_OBJ); mkdir -p $(DA_OBJ)
+	for f in $(DA_C); do $(CC_ARM) -std=gnu99 -Wall -Wextra --sysroot=$(SYSROOT) $(ARCH) -O2 -DNDEBUG -DSPLIM_SYSCALL_CLOCK $(DA_INC) -c $$f -o $(DA_OBJ)/$$(echo $$f | tr / _).o || exit 1; done
+	for f in $(DA_CPP); do $(CXX) -std=c++11 -Wall -Wextra --sysroot=$(SYSROOT) $(ARCH) -O2 -DNDEBUG -D_GLIBCXX_USE_CXX11_ABI=0 -DSPLIM_SYSCALL_CLOCK $(DA_INC) -c $$f -o $(DA_OBJ)/$$(echo $$f | tr / _).o || exit 1; done
+	$(CXX) --sysroot=$(SYSROOT) $(DA_OBJ)/*.o -lpthread -ldl -lm -Wl,-s -o $(BUILD)/drive_assist_svc
+
+# Kiem symbol version (chay trong container): khong co GLIBC > 2.4 / GLIBCXX > 3.4.11
+symcheck:
+	@for f in $(SODIR)/libpatch-blmjcicarplay.so $(BUILD)/navigation_hud_svc $(BUILD)/drive_assist_svc $(BUILD)/btle_svc; do \
+	  [ -f $$f ] || continue; \
+	  bad=$$($(TC_DIR)/bin/$(TRIPLE)-objdump -T $$f | grep -oE 'GLIBC(XX)?_[0-9.]+' | sort -u | \
+	    awk -F_ '{ n=split($$2,a,"."); v=a[1]*10000+a[2]*100+a[3]; if (($$1=="GLIBC" && v>20400) || ($$1=="GLIBCXX" && v>30411)) print }'); \
+	  if [ -n "$$bad" ]; then echo "symcheck FAIL $$f: $$bad"; exit 1; else echo "symcheck ok $$f"; fi; \
+	done
+
+# host: engine that doc toa do tu SPLIM_DIR/stub_fix.txt thay LDS D-Bus; cong NH/usercfg/cb khac ban that
+drive_assist_host: $(BUILD)/drive_assist_host
+$(BUILD)/drive_assist_host: $(DA_CPP) $(DA_C) $(wildcard $(DA_DIR)/*.h $(NH_DIR)/*.h usercfg/*.h core/*.h)
+	@mkdir -p $(BUILD)/da_host_obj
+	for f in $(DA_C); do cc -std=gnu99 -O2 -Wall -Wextra $(DA_HOSTDEF) $(DA_INC) -c $$f -o $(BUILD)/da_host_obj/$$(echo $$f | tr / _).o || exit 1; done
+	c++ -std=c++11 -O2 -Wall -Wextra $(DA_HOSTDEF) $(DA_INC) -o $@ $(DA_CPP) $(BUILD)/da_host_obj/*.o -lpthread -lm
+
+da_smoke: $(BUILD)/drive_assist_host $(BUILD)/navhud_host $(BUILD)/usercfg_host
+	sh $(DA_DIR)/test/smoke.sh $(BUILD)/drive_assist_host $(BUILD)/navhud_host $(BUILD)/usercfg_host
+
+# ---------------------------------------------------------------- btle_svc (dich vu rieng: Vietmap BLE -> source `vietmap` cua navigation_hud_svc; glibc 2.11 m3 toolchain)
+# Tai dung usercfg/uc_client + usercfg_net + nh_http (khong nhan ban). Nhan UDP 47654 tu libbtle_shim.so (trong bds).
+BT_DIR     := btle_svc
+BT_OBJ     := $(BUILD)/bt_obj
+BT_CPP     := $(addprefix $(BT_DIR)/,main.cpp bt_client.cpp bt_settings.cpp vmhud_rx.cpp vmhud_logic.cpp vm_logic.cpp) usercfg/uc_client.cpp $(NH_DIR)/hud_logic.cpp
+BT_C       := core/splim_util.c core/splim_config.c core/lane_index.c usercfg/usercfg_logic.c usercfg/usercfg_net.c $(NH_DIR)/nh_http.c
+BT_INC     := -Icore -Iusercfg -I$(NH_DIR) -I$(BT_DIR)
+BT_HOSTDEF := -DNH_PORT=47697 -DUC_PORT=47698 -DBT_CB_PORT=47701 -DBT_UDP_PORT=47702
+
+btle_svc:
+	$(DRUN) $(TC_IMAGE) make -f Makefile _btle_svc symcheck
+	@echo "built -> $(BUILD)/btle_svc"
+
+_btle_svc:
+	@rm -rf $(BT_OBJ); mkdir -p $(BT_OBJ)
+	for f in $(BT_C); do $(CC_ARM) -std=gnu99 -Wall -Wextra --sysroot=$(SYSROOT) $(ARCH) -O2 -DNDEBUG -DSPLIM_SYSCALL_CLOCK $(BT_INC) -c $$f -o $(BT_OBJ)/$$(echo $$f | tr / _).o || exit 1; done
+	for f in $(BT_CPP); do $(CXX) -std=c++11 -Wall -Wextra --sysroot=$(SYSROOT) $(ARCH) -O2 -DNDEBUG -D_GLIBCXX_USE_CXX11_ABI=0 -DSPLIM_SYSCALL_CLOCK $(BT_INC) -c $$f -o $(BT_OBJ)/$$(echo $$f | tr / _).o || exit 1; done
+	$(CXX) --sysroot=$(SYSROOT) $(BT_OBJ)/*.o -lpthread -lm -Wl,-s -o $(BUILD)/btle_svc
+
+# host: cong NH/usercfg/cb/UDP khac ban that (smoke)
+btle_svc_host: $(BUILD)/btle_svc_host
+$(BUILD)/btle_svc_host: $(BT_CPP) $(BT_C) $(wildcard $(BT_DIR)/*.h $(NH_DIR)/*.h usercfg/*.h core/*.h)
+	@mkdir -p $(BUILD)/bt_host_obj
+	for f in $(BT_C); do cc -std=gnu99 -O2 -Wall -Wextra $(BT_HOSTDEF) $(BT_INC) -c $$f -o $(BUILD)/bt_host_obj/$$(echo $$f | tr / _).o || exit 1; done
+	c++ -std=c++11 -O2 -Wall -Wextra $(BT_HOSTDEF) $(BT_INC) -o $@ $(BT_CPP) $(BUILD)/bt_host_obj/*.o -lpthread -lm
+
+btle_smoke: $(BUILD)/btle_svc_host $(BUILD)/navhud_host $(BUILD)/usercfg_host
+	sh $(BT_DIR)/test/smoke.sh $(BUILD)/btle_svc_host $(BUILD)/navhud_host $(BUILD)/usercfg_host
 
 # ---------------------------------------------------------------- lanetest (musl tĩnh ARMv7)
 lanetest: $(BUILD)/lanetest
@@ -176,23 +284,58 @@ $(HOSTOBJ)/%.o: core/%.c $(wildcard core/*.h)
 	@mkdir -p $(HOSTOBJ)
 	cc -std=gnu99 -O2 -Wall -Wextra -Icore -c $< -o $@
 
+# hud_logic_test: logic day HUD cua navigation_hud_svc
 hud_logic_test: $(BUILD)/hud_logic_test
 	$(BUILD)/hud_logic_test
 
-$(BUILD)/hud_logic_test: tools/hud_logic_test.cpp cphud/hud/hud_logic.cpp cphud/hud/hud_logic.h \
-    $(HOSTOBJ)/lane_index.o $(HOSTOBJ)/splim_util.o $(wildcard cphud/*.h core/*.h)
+$(BUILD)/hud_logic_test: $(NH_DIR)/test/hud_logic_test.cpp $(NH_DIR)/hud_logic.cpp $(NH_DIR)/hud_logic.h \
+    $(HOSTOBJ)/lane_index.o $(HOSTOBJ)/splim_util.o $(wildcard core/*.h)
 	@mkdir -p $(BUILD)
-	$(CXX_HOST) -Icore -Icphud -o $@ tools/hud_logic_test.cpp cphud/hud/hud_logic.cpp $(HOSTOBJ)/lane_index.o $(HOSTOBJ)/splim_util.o -lm
+	$(CXX_HOST) -Icore -I$(NH_DIR) -o $@ $(NH_DIR)/test/hud_logic_test.cpp $(NH_DIR)/hud_logic.cpp $(HOSTOBJ)/lane_index.o $(HOSTOBJ)/splim_util.o -lm
+
+# vm_logic_test: Vietmap BLE -> NaviSnapshot (btle_svc/vm_logic)
+vm_logic_test: $(BUILD)/vm_logic_test
+	$(BUILD)/vm_logic_test
+
+$(BUILD)/vm_logic_test: btle_svc/test/vm_logic_test.cpp btle_svc/vm_logic.cpp btle_svc/vm_logic.h $(NH_DIR)/hud_logic.cpp \
+    $(HOSTOBJ)/lane_index.o $(HOSTOBJ)/splim_util.o $(wildcard btle_svc/*.h core/*.h)
+	@mkdir -p $(BUILD)
+	$(CXX_HOST) -Icore -Ibtle_svc -I$(NH_DIR) -o $@ btle_svc/test/vm_logic_test.cpp btle_svc/vm_logic.cpp $(NH_DIR)/hud_logic.cpp $(HOSTOBJ)/lane_index.o $(HOSTOBJ)/splim_util.o -lm
+
+# vmhud_logic_test: parser datagram VMHUD1 (btle_svc/vmhud_logic)
+vmhud_logic_test: $(BUILD)/vmhud_logic_test
+	$(BUILD)/vmhud_logic_test
+
+$(BUILD)/vmhud_logic_test: btle_svc/test/vmhud_logic_test.cpp btle_svc/vmhud_logic.cpp $(wildcard btle_svc/*.h)
+	@mkdir -p $(BUILD)
+	$(CXX_HOST) -Ibtle_svc -o $@ btle_svc/test/vmhud_logic_test.cpp btle_svc/vmhud_logic.cpp
+
+# cp_logic_test: map don vi khoang cach CarPlay (cphud/hud/cp_logic, o lai trong .so)
+cp_logic_test: $(BUILD)/cp_logic_test
+	$(BUILD)/cp_logic_test
+
+$(BUILD)/cp_logic_test: tools/cp_logic_test.cpp cphud/hud/cp_logic.cpp cphud/hud/cp_logic.h
+	@mkdir -p $(BUILD)
+	$(CXX_HOST) -Icphud -o $@ tools/cp_logic_test.cpp cphud/hud/cp_logic.cpp
+
+# lane_logic_test: lane vs mui ten (drive_assist_svc/lane_logic)
+lane_logic_test: $(BUILD)/lane_logic_test
+	$(BUILD)/lane_logic_test
+
+$(BUILD)/lane_logic_test: $(DA_DIR)/test/lane_logic_test.cpp $(DA_DIR)/lane_logic.cpp $(DA_DIR)/lane_logic.h $(NH_DIR)/hud_logic.cpp \
+    $(HOSTOBJ)/lane_index.o $(HOSTOBJ)/splim_util.o $(wildcard core/*.h)
+	@mkdir -p $(BUILD)
+	$(CXX_HOST) -Icore -I$(NH_DIR) -I$(DA_DIR) -o $@ $(DA_DIR)/test/lane_logic_test.cpp $(DA_DIR)/lane_logic.cpp $(NH_DIR)/hud_logic.cpp $(HOSTOBJ)/lane_index.o $(HOSTOBJ)/splim_util.o -lm
 
 splim_logic_test: $(BUILD)/splim_logic_test
 	$(BUILD)/splim_logic_test
 
-$(BUILD)/splim_logic_test: tools/splim_logic_test.cpp $(wildcard cphud/splim/*.h) \
-    cphud/splim/vmhud_logic.cpp cphud/splim/splim_engine_logic.cpp cphud/splim/hudnav_logic.cpp \
+$(BUILD)/splim_logic_test: tools/splim_logic_test.cpp $(wildcard $(DA_DIR)/*.h) \
+    $(DA_DIR)/splim_engine_logic.cpp $(DA_DIR)/hudnav_logic.cpp \
     $(HOSTOBJ)/autostreet.o $(HOSTOBJ)/splim_config.o $(wildcard cphud/*.h core/*.h)
 	@mkdir -p $(BUILD)
-	$(CXX_HOST) -Icore -Icphud -Icphud/splim -o $@ tools/splim_logic_test.cpp \
-	  cphud/splim/vmhud_logic.cpp cphud/splim/splim_engine_logic.cpp cphud/splim/hudnav_logic.cpp \
+	$(CXX_HOST) -Icore -I$(DA_DIR) -o $@ tools/splim_logic_test.cpp \
+	  $(DA_DIR)/splim_engine_logic.cpp $(DA_DIR)/hudnav_logic.cpp \
 	  $(HOSTOBJ)/autostreet.o $(HOSTOBJ)/splim_config.o -lm
 
 # ---------------------------------------------------------------- script_test (build_index, settings-row, installer sandbox)
@@ -200,7 +343,7 @@ script_test:
 	sh tests/run_all.sh
 
 # ---------------------------------------------------------------- test: gom toan bo test host
-test: core_test lane_test match_test hud_logic_test splim_logic_test usercfg_test usercfg_smoke script_test host
+test: core_test lane_test match_test hud_logic_test vm_logic_test vmhud_logic_test cp_logic_test lane_logic_test splim_logic_test btle_smoke usercfg_test usercfg_smoke navhud_test navhud_smoke da_smoke script_test host
 	$(BUILD)/splimd_host --marks-selftest
 	sh tools/lane_regression.sh
 	@$(MAKE) --no-print-directory btle_test
@@ -208,14 +351,20 @@ test: core_test lane_test match_test hud_logic_test splim_logic_test usercfg_tes
 # ---------------------------------------------------------------- payload cho bộ cài USB
 # Chép sản phẩm build vào installer/app/ rồi tạo lại checksums.txt (md5 size tên) cho các
 # file CÓ MẶT. Index (vn_speed_waze.idx) do scripts/build_index.py sinh (cả tốc độ + làn), đặt thủ công vào installer/app/.
-CKSUM_FILES := libpatch-blmjcicarplay.so libbtle_shim.so usercfg settings-row.sh vn_speed_waze.idx vn_lanes_waze.idx vn_speed_hkt.idx vn_lanes_hkt.idx
+CKSUM_FILES := libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc settings-row.sh vn_speed_waze.idx vn_lanes_waze.idx vn_speed_hkt.idx vn_lanes_hkt.idx
 
-payload: so btle_shim usercfg
+payload: so btle_shim usercfg navhud drive_assist btle_svc
 	@mkdir -p $(APP)
 	cp $(SODIR)/libpatch-blmjcicarplay.so $(APP)/libpatch-blmjcicarplay.so
 	cp $(BTLE_OBJ)/libbtle_shim.so $(APP)/libbtle_shim.so
 	cp $(BUILD)/usercfg $(APP)/usercfg
 	chmod 755 $(APP)/usercfg
+	cp $(BUILD)/navigation_hud_svc $(APP)/navigation_hud_svc
+	chmod 755 $(APP)/navigation_hud_svc
+	cp $(BUILD)/drive_assist_svc $(APP)/drive_assist_svc
+	chmod 755 $(APP)/drive_assist_svc
+	cp $(BUILD)/btle_svc $(APP)/btle_svc
+	chmod 755 $(APP)/btle_svc
 	cp scripts/settings-row.sh $(APP)/settings-row.sh
 	chmod 755 $(APP)/settings-row.sh
 	@md5() { if command -v md5sum >/dev/null 2>&1; then md5sum "$$1" | cut -d' ' -f1; else md5 -q "$$1"; fi; }; \

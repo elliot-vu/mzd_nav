@@ -17,7 +17,6 @@
 // impls, so any other process that happens to inherit LD_PRELOAD is unaffected).
 
 #include "patch.h"
-#include "splim/splim_engine.h"
 
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -183,16 +182,6 @@ bool in_carplay_launcher(void)
            (strstr(cmdline, "blmjcicarplay.so") != nullptr);
 }
 
-// [BOOT-HUD 2026-12-12] Start the HUD sender without waiting for a CarPlay session, so the
-// speed-limit sign shows from boot. Delay ~15s: lets blmjcicarplay.so and the service bus finish
-// coming up (CarPlay normally arms ~25s after load; hud_send_start_boot is a no-op if it already did).
-static void *boot_hud_thread(void *)
-{
-    sleep(15);
-    hud_send_start_boot();
-    return nullptr;
-}
-
 __attribute__((constructor))
 static void on_load(void)
 {
@@ -214,11 +203,4 @@ static void on_load(void)
     install_fatal_handler();
     LOGI("=== loaded into jciCARPLAY launcher pid=%d ppid=%d (CarPlay->HUD bridge, FW 74.00.324) ===",
          (int)getpid(), (int)getppid());
-    // [SPLIM-ENGINE] Speed-limit engine (GPS -> map-match) + localhost control listener, merged
-    // into this process as threads (replaces the old splimd/splimctl daemons). Non-blocking.
-    splim_engine_start();
-    pthread_t bth;
-    if (pthread_create(&bth, nullptr, boot_hud_thread, nullptr) == 0) {
-        pthread_detach(bth);
-    }
 }

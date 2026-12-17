@@ -2,7 +2,7 @@
  *
  * Chạy sớm do service manager của Mazda (entry <service type="process" name="usercfg"> trong sm.conf).
  * Lắng nghe 127.0.0.1:47650 (HTTP, xem usercfg/usercfg_logic.h), ghi /data_persist/usercfg/config nguyên tử,
- * đẩy thay đổi (HTTP POST) tới các subscriber (vd .so trong jciCARPLAY ở 127.0.0.1:47653), và áp
+ * đẩy thay đổi (HTTP POST) tới các subscriber (vd drive_assist_svc ở 127.0.0.1:47661, btle_svc ở 127.0.0.1:47662), và áp
  * Speed Limit Alert xuống hệ thống Mazda qua D-Bus (logic chuyển từ .so cũ).
  *
  * Luồng: main = accept (nhanh, không bao giờ chờ D-Bus); `push` = worker đẩy callback;

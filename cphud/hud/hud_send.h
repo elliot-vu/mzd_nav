@@ -62,7 +62,4 @@ void hud_on_distance(int32_t  distance_meters,
                      int32_t  display_distance,
                      uint32_t display_distance_unit);
 
-// True when the sender wanted >=1 lane painted within the last 1.5 s (Auto Street/Lane trigger).
-bool hud_lanes_wanted(long now_ms);
-
 #endif // LIBPATCH_BLMJCICARPLAY_HUD_SEND_H

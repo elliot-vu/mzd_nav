@@ -13,8 +13,8 @@ const char *splim_source_name(int idx){
     return SOURCES[idx];
 }
 
-/* lanes: 0 off, 1 on, 2 demo; giá trị lạ -> 1 */
-static int lanes_val(int v){ return (v >= 0 && v <= 2) ? v : 1; }
+/* lanes: 0 off, 1 on; giá trị lạ (kể cả 2 = demo cũ đã bỏ) -> 1 */
+static int lanes_val(int v){ return (v == 0) ? 0 : 1; }
 /* autostreet: 0 off, 1 Settings (registry), 2 HUD direct (VBS); file cũ giữ 1 = Settings; giá trị lạ dương -> 1, âm -> 0 */
 static int autostreet_val(int v){ return (v >= 0 && v <= 2) ? v : (v > 0 ? 1 : 0); }
 
@@ -77,7 +77,7 @@ int splim_config_apply_query(const char *reqline, SplimConfig *cfg){
     if (get_param(q, "enabled", v, sizeof v))  cfg->enabled = atoi(v) ? 1 : 0;
     if (get_param(q, "toggle", v, sizeof v))   cfg->enabled = !cfg->enabled;
     if (get_param(q, "lanes", v, sizeof v))    cfg->lanes = lanes_val(atoi(v));
-    if (get_param(q, "lanes_toggle", v, sizeof v)) cfg->lanes = (cfg->lanes + 1) % 3;
+    if (get_param(q, "lanes_toggle", v, sizeof v)) cfg->lanes = (cfg->lanes + 1) % 2;
     if (get_param(q, "autostreet", v, sizeof v)) cfg->autostreet = autostreet_val(atoi(v));
     if (get_param(q, "autostreet_toggle", v, sizeof v)) cfg->autostreet = (autostreet_val(cfg->autostreet) + 1) % 3;
     if (get_param(q, "source", v, sizeof v)) {

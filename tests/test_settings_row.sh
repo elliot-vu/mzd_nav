@@ -109,7 +109,7 @@ tn "current truoc va" SR current "$T/p.js"
 t "install" SR install "$T/p.js"
 [ -f "$T/p.js.splimd.org" ] && ok || bad "khong co backup"
 # cu phap JS cua helper (fixture khong phai JS hop le toan file -> chi trich khoi helper)
-[ -z "$(command -v node)" ] || { awk '/^\/\/splimd-v14/ {f=1} f {print} f && /^vehsettingsApp.prototype._splimdApply/ {g=1} g && /^};/ {exit}' "$T/p.js" > "$T/helpers.js"; node --check "$T/helpers.js" >/dev/null 2>&1 && ok || bad "node --check helpers"; }
+[ -z "$(command -v node)" ] || { awk '/^\/\/splimd-v15/ {f=1} f {print} f && /^vehsettingsApp.prototype._splimdApply/ {g=1} g && /^};/ {exit}' "$T/p.js" > "$T/helpers.js"; node --check "$T/helpers.js" >/dev/null 2>&1 && ok || bad "node --check helpers"; }
 cmp -s "$T/orig.js" "$T/p.js.splimd.org" && ok || bad "backup khac goc"
 eq "3 row Source" "$(grep -c "SplimdSource', text1" "$T/p.js")" 3
 eq "3 row Lanes" "$(grep -c "SplimdLanes', text1" "$T/p.js")" 3
@@ -123,7 +123,7 @@ eq "navunlock x2" "$(grep -c 'splimd-navunlock' "$T/p.js")" 2
 grep -q 'items\[0\]\.disabled = false; /\*splimd-navunlock\*/' "$T/p.js" && ok || bad "navunlock disabled"
 grep -q 'hasCaret = true; /\*splimd-navunlock\*/' "$T/p.js" && ok || bad "navunlock caret"
 eq "1 URL listener" "$(grep -c '127.0.0.1:47650/' "$T/p.js")" 1
-eq "chu ky v14" "$(grep -cF 'splimd-v14-usercfg' "$T/p.js")" 1
+eq "chu ky v15" "$(grep -cF 'splimd-v15-lanes01' "$T/p.js")" 1
 eq "retry sync" "$(grep -cF "_splimdRetryTimer = setTimeout" "$T/p.js")" 1
 eq "cycle chi sau khi biet trang thai" "$(grep -cF "if (t._splimdKnown) { go(); return; }" "$T/p.js")" 1
 eq "nhan Demo" "$(grep -cF "4: 'Demo (10 km/h)'" "$T/p.js")" 1
@@ -155,7 +155,7 @@ cmp -s "$T/orig.js" "$T/p.js" && ok || bad "uninstall lan 2 doi file"
 
 # nang cap tu ban cu (chu ky cu) -> khoi phuc tu backup + va lai
 t "install (chuan bi nang cap)" SR install "$T/p.js"
-sed 's/splimd-v14-usercfg/splimd-v13-sync-retry/' "$T/p.js" > "$T/p_old.js" && cp "$T/p_old.js" "$T/p.js"
+sed 's/splimd-v15-lanes01/splimd-v14-usercfg/' "$T/p.js" > "$T/p_old.js" && cp "$T/p_old.js" "$T/p.js"
 tn "current ban cu" SR current "$T/p.js"
 t "nang cap" SR install "$T/p.js"
 t "current sau nang cap" SR current "$T/p.js"
@@ -164,7 +164,7 @@ eq "nang cap: itemCount khong cong don" "$(grep -c 'itemCount : 6' "$T/p.js")" 3
 
 # da va nhung mat backup -> install + uninstall tu choi, khong doi file
 cp "$T/p.js" "$T/keep.js"; rm -f "$T/p.js.splimd.org"
-sed 's/splimd-v14-usercfg/splimd-v13-sync-retry/' "$T/keep.js" > "$T/p.js"; cp "$T/p.js" "$T/keep.js"
+sed 's/splimd-v15-lanes01/splimd-v14-usercfg/' "$T/keep.js" > "$T/p.js"; cp "$T/p.js" "$T/keep.js"
 tn "install ban cu mat backup" SR install "$T/p.js"
 cmp -s "$T/keep.js" "$T/p.js" && ok || bad "mat backup: file bi doi"
 tn "uninstall mat backup" SR uninstall "$T/p.js"

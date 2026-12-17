@@ -30,8 +30,9 @@ sleep 1.5
 
 ck "migrated settings" "$(curl -s $u/settings)" "enabled=0;source=hkt;lanes=1;autostreet=0;alertdemo=0"
 ck "legacy untouched" "$(cat "$T/legacy/config" | head -1)" "enabled=0"
-ck "put" "$(curl -s -X PUT -d 'enabled=1&lanes=2' $u/settings)" "enabled=1;source=hkt;lanes=2;autostreet=0;alertdemo=0"
-ck "config file" "$(tr '\n' ' ' < "$T/d/config")" "enabled=1 source=hkt lanes=2 autostreet=0 "
+ck "put" "$(curl -s -X PUT -d 'enabled=1&lanes=0' $u/settings)" "enabled=1;source=hkt;lanes=0;autostreet=0;alertdemo=0"
+ck "config file" "$(tr '\n' ' ' < "$T/d/config")" "enabled=1 source=hkt lanes=0 autostreet=0 "
+ck "put lanes=2 -> 400" "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -d 'lanes=2' $u/settings)" "400"
 ck "put alert in settings -> 400" "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -d 'alert=2' $u/settings)" "400"
 ck "post settings -> 405" "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d x=1 $u/settings)" "405"
 ck "unknown -> 404" "$(curl -s -o /dev/null -w '%{http_code}' $u/nope)" "404"
@@ -39,10 +40,10 @@ ck "preflight" "$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS $u/speedaler
 ck "bad url" "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'url=http://evil.com/x' $u/settings/listen)" "400"
 curl -s -o /dev/null -X POST -d "url=http://127.0.0.1:$CBPORT/cb" $u/settings/listen
 sleep 0.5
-ck "immediate push on listen" "$(tail -1 "$T/cb.log")" "/cb enabled=1;source=hkt;lanes=2;autostreet=0;alertdemo=0"
+ck "immediate push on listen" "$(tail -1 "$T/cb.log")" "/cb enabled=1;source=hkt;lanes=0;autostreet=0;alertdemo=0"
 curl -s -o /dev/null -X PUT -d 'source=waze' $u/settings
 sleep 0.5
-ck "broadcast on change" "$(tail -1 "$T/cb.log")" "/cb enabled=1;source=waze;lanes=2;autostreet=0;alertdemo=0"
+ck "broadcast on change" "$(tail -1 "$T/cb.log")" "/cb enabled=1;source=waze;lanes=0;autostreet=0;alertdemo=0"
 L=$(wc -l < "$T/cb.log")
 curl -s -o /dev/null -X PUT -d 'source=waze' $u/settings; sleep 0.4
 ck "no broadcast without change" "$(wc -l < "$T/cb.log")" "$L"
@@ -55,7 +56,7 @@ sleep 0.25
 t0=$(python3 -I -c 'import time;print(int(time.time()*1000))')
 S=$(curl -s $u/settings)
 t1=$(python3 -I -c 'import time;print(int(time.time()*1000))')
-ck "settings answers during alert op" "$S" "enabled=1;source=waze;lanes=2;autostreet=0;alertdemo=0"
+ck "settings answers during alert op" "$S" "enabled=1;source=waze;lanes=0;autostreet=0;alertdemo=0"
 [ $((t1 - t0)) -lt 300 ] && ck "settings fast" ok ok || ck "settings fast ($((t1 - t0)) ms)" slow ok
 ck "put settings during alert op" "$(curl -s -X PUT -d lanes=1 $u/settings)" "enabled=1;source=waze;lanes=1;autostreet=0;alertdemo=0"
 ck "second alert op busy" "$(curl -s -o /dev/null -w '%{http_code}' $u/speedalert)" "409"

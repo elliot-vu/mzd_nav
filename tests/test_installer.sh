@@ -72,11 +72,14 @@ mkpayload() {
     echo "fake-hud-so-v1" > "$USB/app/libpatch-blmjcicarplay.so"
     echo "fake-btle-so-v1" > "$USB/app/libbtle_shim.so"
     printf '#!/bin/sh\necho fake-usercfg-v1\n' > "$USB/app/usercfg"
+    printf '#!/bin/sh\necho fake-navhud-v1\n' > "$USB/app/navigation_hud_svc"
+    printf '#!/bin/sh\necho fake-da-v1\n' > "$USB/app/drive_assist_svc"
+    printf '#!/bin/sh\necho fake-bs-v1\n' > "$USB/app/btle_svc"
     cp "$SETROW" "$USB/app/settings-row.sh"
     head -c 4096 /dev/zero > "$USB/app/vn_speed_waze.idx"
     echo lanes > "$USB/app/vn_lanes_waze.idx"
     : > "$USB/app/checksums.txt"
-    for f in libpatch-blmjcicarplay.so libbtle_shim.so usercfg settings-row.sh vn_speed_waze.idx vn_lanes_waze.idx; do
+    for f in libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc settings-row.sh vn_speed_waze.idx vn_lanes_waze.idx; do
         printf '%s %s %s\n' "$(md5sum "$USB/app/$f" | awk '{print $1}')" "$(wc -c < "$USB/app/$f" | tr -d ' ')" "$f" >> "$USB/app/checksums.txt"
     done
 }
@@ -103,6 +106,21 @@ for c in sm.conf sm_WCP.conf; do
     has "$c: usercfg process autorun" 'type="process" name="usercfg" path="'"$DP"'/usercfg/usercfg" autorun="yes"' "$f"
     has "$c: usercfg reset_board no" 'name="usercfg" path="'"$DP"'/usercfg/usercfg" autorun="yes" retry_count="5" reset_board="no"' "$f"
     eq "$c: so luong <service = </service>" "$(grep -c '<service[[:space:]]' "$f")" "$(grep -c '</service[[:space:]]*>' "$f")"
+    eq "$c: navhud marker x2" "$(cnt '<!--navigation_hud_svc-->' "$f")" 2
+    eq "$c: navhud service x1" "$(cnt 'name="navigation_hud_svc"' "$f")" 1
+    has "$c: navhud process autorun" 'name="navigation_hud_svc" path="'"$DP"'/navigation_hud_svc/navigation_hud_svc" autorun="yes" retry_count="5" reset_board="no"' "$f"
+    [ -s "$DP/navigation_hud_svc/backup/$c.orig" ] && ok || bad "$c: thieu navhud backup"
+    hasnt "$c: navhud backup sach" 'name="navigation_hud_svc"' "$DP/navigation_hud_svc/backup/$c.orig"
+    eq "$c: da marker x2" "$(cnt '<!--drive_assist_svc-->' "$f")" 2
+    eq "$c: da service x1" "$(cnt 'name="drive_assist_svc"' "$f")" 1
+    has "$c: da process autorun" 'name="drive_assist_svc" path="'"$DP"'/drive_assist_svc/drive_assist_svc" autorun="yes" retry_count="5" reset_board="no"' "$f"
+    [ -s "$DP/drive_assist_svc/backup/$c.orig" ] && ok || bad "$c: thieu da backup"
+    hasnt "$c: da backup sach" 'name="drive_assist_svc"' "$DP/drive_assist_svc/backup/$c.orig"
+    eq "$c: bs marker x2" "$(cnt '<!--btle_svc-->' "$f")" 2
+    eq "$c: bs service x1" "$(cnt 'name="btle_svc"' "$f")" 1
+    has "$c: bs process autorun" 'name="btle_svc" path="'"$DP"'/btle_svc/btle_svc" autorun="yes" retry_count="5" reset_board="no"' "$f"
+    [ -s "$DP/btle_svc/backup/$c.orig" ] && ok || bad "$c: thieu bs backup"
+    hasnt "$c: bs backup sach" 'name="btle_svc"' "$DP/btle_svc/backup/$c.orig"
     [ -s "$DP/usercfg/backup/$c.orig" ] && ok || bad "$c: thieu usercfg backup"
     hasnt "$c: usercfg backup sach" 'name="usercfg"' "$DP/usercfg/backup/$c.orig"
     has "$c: reset_board no" 'reset_board="no"' "$f"
@@ -123,6 +141,15 @@ done
 [ ! -e "$DP/splimd/vn_speed_hkt.idx" ] && ok || bad "optional vang thi khong duoc tao"
 cmp -s "$USB/app/usercfg" "$DP/usercfg/usercfg" && ok || bad "usercfg binary khong duoc cai"
 [ -x "$DP/usercfg/usercfg" ] && ok || bad "usercfg khong executable"
+cmp -s "$USB/app/navigation_hud_svc" "$DP/navigation_hud_svc/navigation_hud_svc" && ok || bad "navhud binary khong duoc cai"
+[ -x "$DP/navigation_hud_svc/navigation_hud_svc" ] && ok || bad "navhud khong executable"
+cmp -s "$USB/app/drive_assist_svc" "$DP/drive_assist_svc/drive_assist_svc" && ok || bad "da binary khong duoc cai"
+[ -x "$DP/drive_assist_svc/drive_assist_svc" ] && ok || bad "da khong executable"
+cmp -s "$USB/app/btle_svc" "$DP/btle_svc/btle_svc" && ok || bad "bs binary khong duoc cai"
+[ -x "$DP/btle_svc/btle_svc" ] && ok || bad "bs khong executable"
+[ ! -e "$DP/splimd/btle_svc" ] && ok || bad "bs khong duoc nam trong splimd"
+[ ! -e "$DP/splimd/drive_assist_svc" ] && ok || bad "da khong duoc nam trong splimd"
+[ ! -e "$DP/splimd/navigation_hud_svc" ] && ok || bad "navhud khong duoc nam trong splimd"
 [ ! -e "$DP/splimd/usercfg" ] && ok || bad "usercfg khong duoc nam trong splimd"
 [ ! -e "$DP/splimd/config" ] && ok || bad "khong con ghi config o splimd"
 eq "config mac dinh" "$(cat "$DP/usercfg/config")" "enabled=1
@@ -145,6 +172,9 @@ eq "reinstall: sm.conf giu nguyen" "$(cat "$JCI/sm/sm.conf")" "$sm_inst"
 eq "reinstall: hook x1" "$(cnt "$HOOK" "$JCI/sm/sm.conf")" 1
 eq "reinstall: bds x1" "$(cnt '<!--btle_shim-->' "$JCI/sm/sm_WCP.conf")" 1
 eq "reinstall: usercfg marker x2" "$(cnt '<!--usercfg-->' "$JCI/sm/sm.conf")" 2
+eq "reinstall: navhud marker x2" "$(cnt '<!--navigation_hud_svc-->' "$JCI/sm/sm.conf")" 2
+eq "reinstall: da marker x2" "$(cnt '<!--drive_assist_svc-->' "$JCI/sm/sm.conf")" 2
+eq "reinstall: bs marker x2" "$(cnt '<!--btle_svc-->' "$JCI/sm/sm.conf")" 2
 eq "reinstall: usercfg service x1" "$(cnt 'name="usercfg"' "$JCI/sm/sm_WCP.conf")" 1
 eq "reinstall: config giu" "$(cat "$DP/usercfg/config")" "enabled=0
 source=hkt
@@ -219,6 +249,12 @@ f_badmd5() { printf 'fake-hud-so-v9' > "$USB/app/libpatch-blmjcicarplay.so"
              head -c "$(grep libpatch "$USB/app/checksums.txt" | awk '{print $2}')" /dev/zero > "$USB/app/libpatch-blmjcicarplay.so"; }
 f_miss_idx() { rm -f "$USB/app/vn_speed_waze.idx"; }
 f_miss_uc()  { rm -f "$USB/app/usercfg"; }
+f_miss_nh()  { rm -f "$USB/app/navigation_hud_svc"; }
+f_miss_da()  { rm -f "$USB/app/drive_assist_svc"; }
+f_miss_bs()  { rm -f "$USB/app/btle_svc"; }
+f_foreign_bs() { sed 's#<service name="bds"#<service type="process" name="btle_svc" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
+f_foreign_da() { sed 's#<service name="bds"#<service type="process" name="drive_assist_svc" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
+f_foreign_nh() { sed 's#<service name="bds"#<service type="process" name="navigation_hud_svc" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
 f_foreign_uc() { sed 's#<service name="bds"#<service type="process" name="usercfg" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
 f_miss_so()  { rm -f "$USB/app/libbtle_shim.so"; }
 f_empty()    { : > "$USB/app/vn_speed_waze.idx"; }
@@ -236,6 +272,12 @@ failcase "thieu REQUIRED idx" f_miss_idx
 failcase "thieu REQUIRED shim" f_miss_so
 failcase "thieu REQUIRED usercfg" f_miss_uc
 failcase "usercfg la trong sm.conf" f_foreign_uc
+failcase "thieu REQUIRED navigation_hud_svc" f_miss_nh
+failcase "navigation_hud_svc la trong sm.conf" f_foreign_nh
+failcase "thieu REQUIRED drive_assist_svc" f_miss_da
+failcase "drive_assist_svc la trong sm.conf" f_foreign_da
+failcase "thieu REQUIRED btle_svc" f_miss_bs
+failcase "btle_svc la trong sm.conf" f_foreign_bs
 failcase "REQUIRED rong" f_empty
 failcase "bds LD_PRELOAD la" f_foreign
 failcase "thieu master xml" f_nomaster
@@ -256,11 +298,14 @@ for c in sm.conf sm_WCP.conf; do
     eq "$c: bds hook go" "$(cnt libbtle_shim "$JCI/sm/$c")" 0
     eq "$c: marker go" "$(cnt btle_shim "$JCI/sm/$c")" 0
     eq "$c: usercfg go" "$(cnt usercfg "$JCI/sm/$c")" 0
+    eq "$c: da go" "$(cnt drive_assist_svc "$JCI/sm/$c")" 0
+    eq "$c: bs go" "$(cnt btle_svc "$JCI/sm/$c")" 0
+    eq "$c: navhud go" "$(cnt navigation_hud_svc "$JCI/sm/$c")" 0
     has "$c: reset_board khoi phuc" 'reset_board="yes"' "$JCI/sm/$c"
     cmp -s "$SB/orig.conf" "$JCI/sm/$c" && ok || bad "$c: khong giong goc sau uninstall"
 done
 has "NaviSupported khoi phuc" '<value>FALSE</value>' "$ETC/devmgr_config_master.xml"
-for d in "$DP/splimd" "$DP/cp-hud-mod" "$DP/btle_shim" "$DP/usercfg"; do
+for d in "$DP/splimd" "$DP/cp-hud-mod" "$DP/btle_shim" "$DP/usercfg" "$DP/navigation_hud_svc" "$DP/drive_assist_svc" "$DP/btle_svc"; do
     [ ! -e "$d" ] && ok || bad "con sot $d"
 done
 [ ! -e "$HOOK" ] && ok || bad "con sot .so"
@@ -276,6 +321,9 @@ mksys; mkpayload; runit 1
 runit 2; eq "vong doi go rc" "$?" 0
 runit 1; eq "vong doi cai lai rc" "$?" 0
 eq "vong doi hook x1" "$(cnt '<!--btle_shim-->' "$JCI/sm/sm.conf")" 1
+eq "vong doi navhud x2" "$(cnt '<!--navigation_hud_svc-->' "$JCI/sm/sm.conf")" 2
+eq "vong doi da x2" "$(cnt '<!--drive_assist_svc-->' "$JCI/sm/sm.conf")" 2
+eq "vong doi bs x2" "$(cnt '<!--btle_svc-->' "$JCI/sm/sm.conf")" 2
 eq "vong doi usercfg x2" "$(cnt '<!--usercfg-->' "$JCI/sm/sm.conf")" 2
 
 # =================== 6. Save Logs ===================
@@ -287,6 +335,12 @@ runit 3; eq "save logs rc" "$?" 0
 [ -f "$USB/logs/usercfg_dir.txt" ] && ok || bad "thieu usercfg_dir.txt"
 [ -f "$USB/logs/usercfg_sm_entry.txt" ] && ok || bad "thieu usercfg_sm_entry.txt"
 has "diag co usercfg entry" 'name="usercfg"' "$USB/logs/usercfg_sm_entry.txt"
+[ -f "$USB/logs/navigation_hud_svc_dir.txt" ] && ok || bad "thieu navigation_hud_svc_dir.txt"
+has "diag co navhud entry" 'name="navigation_hud_svc"' "$USB/logs/navigation_hud_svc_sm_entry.txt"
+[ -f "$USB/logs/drive_assist_svc_dir.txt" ] && ok || bad "thieu drive_assist_svc_dir.txt"
+has "diag co da entry" 'name="drive_assist_svc"' "$USB/logs/drive_assist_svc_sm_entry.txt"
+[ -f "$USB/logs/btle_svc_dir.txt" ] && ok || bad "thieu btle_svc_dir.txt"
+has "diag co bs entry" 'name="btle_svc"' "$USB/logs/btle_svc_sm_entry.txt"
 [ -f "$USB/logs/splimd_dir.txt" ] && ok || bad "thieu splimd_dir.txt"
 eq "save logs khong doi he thong" "$(snap)" "$before"
 [ ! -f "$SB/reboots" ] && ok || bad "save logs khong duoc reboot"

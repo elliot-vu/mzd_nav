@@ -50,7 +50,7 @@ int uc_parse(const char *body, UcSettings *out)
             if (!ok) return 0;
             have |= 2;
         }
-        else if (!strcmp(tok, "lanes")) { if (!parse_int(eq, 0, 2, &t.cfg.lanes)) return 0; have |= 4; }
+        else if (!strcmp(tok, "lanes")) { if (!parse_int(eq, 0, 2, &t.cfg.lanes)) return 0; if (t.cfg.lanes == 2) t.cfg.lanes = 1; have |= 4; }
         else if (!strcmp(tok, "autostreet")) { if (!parse_int(eq, 0, 2, &t.cfg.autostreet)) return 0; have |= 8; }
         else if (!strcmp(tok, "alertdemo")) { if (!parse_int(eq, 0, 1, &t.alertdemo)) return 0; }
     }
@@ -69,6 +69,8 @@ int uc_apply_update(const char *form, const UcSettings *cur, UcSettings *out)
         const char *p = form;
         while (p && *p) {
             if (!strncmp(p, "alert", 5)) return -1;   /* alert / alertdemo: không thuộc /settings */
+            if (!strncmp(p, "lanes=", 6) && !((p[6] == '0' || p[6] == '1') && (p[7] == 0 || p[7] == '&')))
+                return -1;                            /* lanes chỉ 0|1 (demo đã bỏ) */
             p = strchr(p, '&');
             if (p) p++;
         }

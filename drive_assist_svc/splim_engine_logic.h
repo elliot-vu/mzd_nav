@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Pure decisions of the speed-limit engine / usercfg client (no threads, sockets, globals, clock reads:
+// time and values are parameters). Unit-tested by tools/splim_logic_test.cpp.
+
+#ifndef CPHUD_SPLIM_ENGINE_LOGIC_H
+#define CPHUD_SPLIM_ENGINE_LOGIC_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "splim_config.h"
+#include "splim_pack.h"   // splim_ts10 / pack_value / unpack_limit / clamp_external (shared with the .so Vietmap source)
+
+#define SPLIM_LANE_STALE_TENTHS 30      // reader: lane hint older than this = none
+#define SPLIM_FIX_TIMEOUT_MS    5000    // fix lost this long -> hide the sign
+#define SPLIM_BLINK_ON_MS       5000
+#define SPLIM_BLINK_OFF_MS      1000
+#define SPLIM_CHAIN_GRACE_MS    6000    // chain-miss grace of a lane hold (slow/stopped hold: no limit)
+
+// splim_engine_present(): idx opened, or enabled && source==vietmap.
+bool splim_present(bool idx_opened, bool enabled, int source);
+// Engine fully disabled (sign + lanes both off).
+bool splim_fully_disabled(bool enabled, int lanes);
+
+// Matcher result -> shown value: NONE -> 0, STEADY -> val, BLINK -> val for 5 s then 0 for 1 s.
+int  splim_blink_out(int mode, int val, long now_ms);
+// Last fix older than 5 s (strictly greater).
+bool splim_fix_lost(bool have_fix, long now_ms, long last_fix_ms);
+
+// Source -> idx selection. vietmap matches on the HKT pair for lane gating only.
+int         splim_gate_src(int src);
+const char *splim_speed_idx_path(int src);   // after gate: hkt -> hkt idx, anything else -> waze idx
+const char *splim_lane_idx_path(int src);    // hkt/vietmap -> lanes_hkt, else lanes_waze
+// Does the matcher's speed get published? waze/hkt: yes when idx present (value = enabled ? out : 0).
+// vietmap: matcher never publishes; only a 0 when disabled. Returns 1 if publish *val.
+int  splim_publish_decision(int source, bool enabled, bool have_ix, int out, int *val);
+
+// Lane hint reader freshness (<= 3 s, wrap-safe) and publish condition.
+bool splim_lane_hint_fresh(bool have, uint32_t ts10, long now_ms);
+bool splim_lane_publish_ok(bool lanes_on, bool have_fix, long now_ms, long last_fix_ms);
+
+// Lane hold: may a held node still be served? trusted heading -> only within 3 s of the last good
+// chain lookup; no trusted heading (slow/stopped) -> unlimited.
+bool        splim_hold_allowed(bool trust, long now_ms, long hold_ok_ms);
+const char *splim_hold_reason(bool trust);   // "chain" | "slow"
+
+#endif

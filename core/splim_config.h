@@ -1,4 +1,4 @@
-/* splim_config.h — file config `enabled=0|1\nsource=waze|vietmap|hkt\nlanes=0|1|2\nautostreet=0|1|2\n` + phân tích query HTTP.
+/* splim_config.h — file config `enabled=0|1\nsource=waze|vietmap|hkt\nlanes=0|1\nautostreet=0|1|2\n` + phân tích query HTTP.
  *
  * Giống hệt hành vi splimctl cũ: mặc định bật + nguồn waze; ghi nguyên tử
  * (tmp + fsync + rename). Hàm thuần/không trạng thái ẩn -> thread-safe miễn là
@@ -17,7 +17,7 @@ extern "C" {
 typedef struct {
     int enabled;   /* 0/1 */
     int source;    /* 0..SPLIM_NSOURCES-1 */
-    int lanes;     /* 0 tắt / 1 bật / 2 demo: hướng dẫn làn (mặc định 1; file cũ không có khoá -> 1) */
+    int lanes;     /* 0 tắt / 1 bật: hướng dẫn làn (mặc định 1; file cũ không có khoá -> 1) */
     int autostreet; /* 0 off, 1 Settings (ghi registry), 2 HUD direct (VBS): tự chuyển HUD Navigation Street(4)<->Lane(3) khi có hint làn (mặc định 0; file cũ -> 0) */
 } SplimConfig;
 
@@ -30,7 +30,7 @@ int  splim_config_read(const char *path, SplimConfig *cfg);
 int  splim_config_write(const char *path, const SplimConfig *cfg);
 
 /* Áp 1 dòng request HTTP ("GET /splimd?enabled=1&source=cycle HTTP/1.1") vào cfg:
- * enabled=0|1, toggle=<bất kỳ>, source=waze|vietmap|hkt|cycle (cycle xoay 0->1->0), lanes=0|1|2, lanes_toggle=<bất kỳ> (xoay 0->1->2->0), autostreet=0..2, autostreet_toggle=<bất kỳ> (xoay 0->1->2->0). Trả 1 nếu request có query
+ * enabled=0|1, toggle=<bất kỳ>, source=waze|vietmap|hkt|cycle (cycle xoay 0->1->0), lanes=0|1, lanes_toggle=<bất kỳ> (xoay 0->1->0), autostreet=0..2, autostreet_toggle=<bất kỳ> (xoay 0->1->2->0). Trả 1 nếu request có query
  * (caller nên ghi config), 0 nếu không có '?'. */
 int  splim_config_apply_query(const char *reqline, SplimConfig *cfg);
 

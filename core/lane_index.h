@@ -133,33 +133,7 @@ int lane_lookup_chain(const LaneIndex *ix,
                       const double *cum_m, int n, int have_heading, double lookahead_m,
                       LaneState *st, LaneHint *out, uint32_t *out_way);
 
-/* ---- DEMO: lớp hint giả (không cần GPS) để thử trên xe ----
- * Chu kỳ 20 s: 10 s đầu hint giả, khoảng cách 300 m -> 0 tuyến tính; 10 s sau không hint.
- * Mỗi chu kỳ một bố cục làn ngẫu nhiên (2..7 làn, >= 1 làn đi thẳng). */
-#define LANE_DEMO_CYCLE_MS  20000L
-#define LANE_DEMO_ACTIVE_MS 10000L
-typedef struct {
-    uint32_t rng;
-    long     cycle;        /* chu kỳ hiện tại, -1 = chưa có */
-    int      new_layout;   /* 1 ngay sau khi vừa sinh bố cục mới (caller đọc rồi tự xoá) */
-    LaneHint hint;         /* bố cục của chu kỳ hiện tại */
-} LaneDemo;
-void lane_demo_init(LaneDemo *d, uint32_t seed);
-/* t_ms = ms từ lúc bật demo. 1 = có hint (*out), 0 = không. */
-int  lane_demo_step(LaneDemo *d, long t_ms, LaneHint *out);
-
-/* ---- DEMO theo manoeuvre CarPlay (có tuyến): nút giả = chính manoeuvre kế tiếp ----
- * Bố cục ngẫu nhiên LUÔN có >= 1 làn khớp `man`; giữ nguyên cho cùng manoeuvre (key),
- * sinh lại khi key đổi hoặc khoảng cách nhảy lên > 60 m. mdist > 300 / man < 0 -> 0 hint; mdist < 0 (chưa biết) = 0 m (sắp tới), không sinh lại bố cục khi biết<->chưa biết. */
-#define LANE_DEMO_MAN_MAX_M 300
-typedef struct {
-    LaneDemo d;            /* rng + hint */
-    int      key;          /* định danh manoeuvre (icon), -1 = chưa có */
-    int      last_dist;
-    int      have_layout;
-} LaneManDemo;
-void lane_mandemo_init(LaneManDemo *m, uint32_t seed);
-int  lane_mandemo_step(LaneManDemo *m, int man, int key, int mdist_m, LaneHint *out);
+#define LANE_MARKS_MAX_M 300   /* nút xa hơn mức này (mdist chưa biết) -> 0 làn */
 
 /* Bitmask làn (bit i = làn i từ trái) cần đánh dấu cho hướng `man` (LANE_MAN_*).
  * slight_* không có làn khớp -> dùng left/right. 0 = không có làn khớp. */
@@ -170,10 +144,9 @@ unsigned lane_select(const uint8_t dirs[LANE_MAX_LANES], int count, int man);
  *  guid=1, !has_man  -> (chưa có manoeuvre) làn đi thẳng.
  *  guid=1, mdist_m<0 (chưa biết): nút<=300 m và có làn khớp man -> làn man (man<0 -> làn thẳng), nút>300 m -> 0.
  *  guid=1, mdist < node-40 -> 0 (rẽ xảy ra trước nút: không liên quan).
- *  demo=1 (hint giả; mdist<0 coi như 0): không bao giờ trả 0 khi có guidance: |mdist-node|<=40 và có làn khớp -> làn manoeuvre, còn lại làn đi thẳng.
  *  |mdist - node| <= 40 -> manoeuvre CarPlay nằm TẠI nút: man (LANE_MAN_*; <0 = không ánh xạ được, vd bùng binh -> làn thẳng, KHÔNG ẩn).
  *  mdist > node+40 -> nút nằm trước manoeuvre, tuyến đi qua: làn đi thẳng. */
-unsigned lane_marks_for(const LaneHint *h, int guid, int has_man, int man, int mdist_m, int demo);
+unsigned lane_marks_for(const LaneHint *h, int guid, int has_man, int man, int mdist_m);
 
 /* Hướng mũi tên khi KHÔNG có dẫn đường (LANE_MAN_* hoặc -1 = không hiện).
  * lane_count<2 -> -1; có làn LANE_D_STRAIGHT -> THẲNG; không thì lớp đầu tiên mà MỌI làn đều có bit:

@@ -23,8 +23,11 @@
 extern "C" {
 #endif
 
-#define UC_PORT          47650   /* usercfg lắng nghe */
-#define UC_CB_PORT       47653   /* .so nhận callback */
+#ifndef UC_PORT
+#define UC_PORT          47650   /* usercfg lắng nghe (test host ghi đè bằng -DUC_PORT) */
+#endif
+#define UC_DA_CB_PORT    47661   /* drive_assist_svc nhận callback */
+#define UC_BT_CB_PORT    47662   /* btle_svc nhận callback */
 #define UC_CB_PATH       "/usercfg-cb"
 #define UC_MAX_SUBS      8
 #define UC_SUB_FAIL_MAX  3       /* thất bại liên tiếp -> bỏ subscriber */

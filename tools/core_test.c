@@ -411,8 +411,8 @@ static void test_config(const char *dir) {
     CHECK(!strcmp(splim_source_name(-1), "waze") && !strcmp(splim_source_name(99), "waze"), "cfg source name out of range -> waze");
     CHECK(SPLIM_SRC_VIETMAP == 1 && SPLIM_SRC_HKT == 2 && SPLIM_NSOURCES == 3, "cfg source constants");
 
-    put(path, "enabled=0\nsource=hkt\nlanes=2\nautostreet=2\n");
-    CHECK(splim_config_read(path, &c) == 1 && c.enabled == 0 && c.source == 2 && c.lanes == 2 && c.autostreet == 2, "cfg read all keys");
+    put(path, "enabled=0\nsource=hkt\nlanes=0\nautostreet=2\n");
+    CHECK(splim_config_read(path, &c) == 1 && c.enabled == 0 && c.source == 2 && c.lanes == 0 && c.autostreet == 2, "cfg read all keys");
     put(path, "source=vietmap\r\nenabled=1\r\n");
     splim_config_read(path, &c);
     CHECK(c.source == 1 && c.enabled == 1 && c.lanes == 1 && c.autostreet == 0, "cfg CRLF + missing keys -> defaults");
@@ -428,9 +428,9 @@ static void test_config(const char *dir) {
     put(path, "  enabled=0\n#comment\nfoo=bar\n\nsource = hkt\n");
     splim_config_read(path, &c);
     CHECK(c.enabled == 1 && c.source == 0, "cfg leading space/unknown keys/spaced '=' ignored");
-    put(path, "source=hkt \nlanes=2 \n");
+    put(path, "source=hkt \nlanes=0 \n");
     splim_config_read(path, &c);
-    CHECK(c.source == 0 && c.lanes == 2, "cfg trailing space breaks source name (documented), atoi tolerates");
+    CHECK(c.source == 0 && c.lanes == 0, "cfg trailing space breaks source name (documented), atoi tolerates");
     put(path, "source=hkt\nsource=waze\n");
     splim_config_read(path, &c);
     CHECK(c.source == 0, "cfg last line wins");
@@ -446,17 +446,17 @@ static void test_config(const char *dir) {
     CHECK(c.enabled == 1 || c.enabled == 0, "cfg overlong line does not crash");
 
     /* write roundtrip + atomic (no leftover tmp) */
-    SplimConfig w = {0, 2, 2, 2};
+    SplimConfig w = {0, 2, 0, 2};
     CHECK(splim_config_write(path, &w) == 0, "cfg write ok");
     slurp(path, txt, sizeof txt);
-    CHECK(!strcmp(txt, "enabled=0\nsource=hkt\nlanes=2\nautostreet=2\n"), "cfg write exact format");
+    CHECK(!strcmp(txt, "enabled=0\nsource=hkt\nlanes=0\nautostreet=2\n"), "cfg write exact format");
     char tmp[220]; snprintf(tmp, sizeof tmp, "%s.tmp", path);
     CHECK(access(tmp, F_OK) != 0, "cfg write leaves no .tmp");
     SplimConfig r2; splim_config_read(path, &r2);
-    CHECK(r2.enabled == 0 && r2.source == 2 && r2.lanes == 2 && r2.autostreet == 2, "cfg roundtrip");
-    SplimConfig w2 = {5, 77, 2, 99};
+    CHECK(r2.enabled == 0 && r2.source == 2 && r2.lanes == 0 && r2.autostreet == 2, "cfg roundtrip");
+    SplimConfig w2 = {5, 77, 1, 99};
     splim_config_write(path, &w2); slurp(path, txt, sizeof txt);
-    CHECK(!strcmp(txt, "enabled=1\nsource=waze\nlanes=2\nautostreet=1\n"), "cfg write normalizes enabled/source/autostreet");
+    CHECK(!strcmp(txt, "enabled=1\nsource=waze\nlanes=1\nautostreet=1\n"), "cfg write normalizes enabled/source/autostreet");
     char bad[260]; snprintf(bad, sizeof bad, "%s/nodir/config", dir);
     CHECK(splim_config_write(bad, &w) == -1, "cfg write to missing dir -> -1");
     char longp[1200]; memset(longp, 'x', 1199); longp[1199] = 0;
@@ -477,11 +477,10 @@ static void test_config(const char *dir) {
     Q0(); splim_config_apply_query("GET /s?source=nope HTTP/1.1", &q); CHECK(q.source == 0, "query unknown source ignored");
     Q0(); q.source = 1; splim_config_apply_query("GET /s?source=cycle HTTP/1.1", &q); CHECK(q.source == 2, "query source=cycle 1->2");
     Q0(); q.source = 2; splim_config_apply_query("GET /s?source=cycle HTTP/1.1", &q); CHECK(q.source == 0, "query source=cycle wraps 2->0");
-    Q0(); splim_config_apply_query("GET /s?lanes=2 HTTP/1.1", &q); CHECK(q.lanes == 2, "query lanes=2");
+    Q0(); splim_config_apply_query("GET /s?lanes=2 HTTP/1.1", &q); CHECK(q.lanes == 1, "query lanes=2 -> 1 (demo removed)");
     Q0(); splim_config_apply_query("GET /s?lanes=9 HTTP/1.1", &q); CHECK(q.lanes == 1, "query lanes=9 -> 1");
-    Q0(); splim_config_apply_query("GET /s?lanes_toggle=1 HTTP/1.1", &q); CHECK(q.lanes == 2, "query lanes_toggle 1->2");
-    Q0(); q.lanes = 2; splim_config_apply_query("GET /s?lanes_toggle=1 HTTP/1.1", &q); CHECK(q.lanes == 0, "query lanes_toggle 2->0");
-    Q0(); q.lanes = 0; splim_config_apply_query("GET /s?lanes_toggle=1 HTTP/1.1", &q); CHECK(q.lanes == 1, "query lanes_toggle 0->1");
+    Q0(); splim_config_apply_query("GET /s?lanes_toggle=1 HTTP/1.1", &q); CHECK(q.lanes == 0, "query lanes_toggle 1->0");
+        Q0(); q.lanes = 0; splim_config_apply_query("GET /s?lanes_toggle=1 HTTP/1.1", &q); CHECK(q.lanes == 1, "query lanes_toggle 0->1");
     Q0(); splim_config_apply_query("GET /s?autostreet=2 HTTP/1.1", &q); CHECK(q.autostreet == 2, "query autostreet=2");
     Q0(); splim_config_apply_query("GET /s?autostreet=-1 HTTP/1.1", &q); CHECK(q.autostreet == 0, "query autostreet=-1 -> 0");
     Q0(); splim_config_apply_query("GET /s?autostreet=8 HTTP/1.1", &q); CHECK(q.autostreet == 1, "query autostreet=8 -> 1");

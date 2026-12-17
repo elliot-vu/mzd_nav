@@ -98,20 +98,20 @@ int main(void){
         for (i = 0; i < LANE_MAX_LANES; i++) q.dirs[i] = LANE_D_RIGHT;
         CHECK(lane_idle_man(&q) == LANE_MAN_RIGHT, "idle_man: lane_count>16 clamp an toan");
         q.distance_m = 50;
-        CHECK(lane_marks_for(&q, 0, 0, -1, -1, 0) == 0xFFFFu, "marks_for: lane_count>16 clamp 16 lan");
+        CHECK(lane_marks_for(&q, 0, 0, -1, -1) == 0xFFFFu, "marks_for: lane_count>16 clamp 16 lan");
 
         MK2(LANE_D_RIGHT, LANE_D_RIGHT, 100);
-        CHECK(lane_marks_for(&q, 0, 0, -1, -1, 0) == 0x3u, "marks_for guid=0: both-right -> 0x3");
+        CHECK(lane_marks_for(&q, 0, 0, -1, -1) == 0x3u, "marks_for guid=0: both-right -> 0x3");
         MK2(LANE_D_STRAIGHT | LANE_D_LEFT, LANE_D_RIGHT, 100);
-        CHECK(lane_marks_for(&q, 0, 0, -1, -1, 0) == 0x1u, "marks_for guid=0: {S|L,R} -> 0x1");
+        CHECK(lane_marks_for(&q, 0, 0, -1, -1) == 0x1u, "marks_for guid=0: {S|L,R} -> 0x1");
         MK2(LANE_D_LEFT, LANE_D_RIGHT, 100);
-        CHECK(lane_marks_for(&q, 0, 0, -1, -1, 0) == 0u, "marks_for guid=0: {L,R} -> 0");
+        CHECK(lane_marks_for(&q, 0, 0, -1, -1) == 0u, "marks_for guid=0: {L,R} -> 0");
 
         MK2(LANE_D_STRAIGHT, LANE_D_RIGHT, 100);
-        CHECK(lane_marks_for(&q, 1, 1, LANE_MAN_RIGHT, 100, 0) == 0x2u, "marks_for guid=1: man tai nut -> lan re");
-        CHECK(lane_marks_for(&q, 1, 1, LANE_MAN_RIGHT, 30, 0) == 0u, "marks_for guid=1: man truoc nut -> 0");
-        CHECK(lane_marks_for(&q, 1, 1, LANE_MAN_RIGHT, 300, 0) == 0x1u, "marks_for guid=1: man sau nut -> lan thang");
-        CHECK(lane_marks_for(&q, 1, 0, -1, -1, 0) == 0x1u, "marks_for guid=1 !has_man -> lan thang");
+        CHECK(lane_marks_for(&q, 1, 1, LANE_MAN_RIGHT, 100) == 0x2u, "marks_for guid=1: man tai nut -> lan re");
+        CHECK(lane_marks_for(&q, 1, 1, LANE_MAN_RIGHT, 30) == 0u, "marks_for guid=1: man truoc nut -> 0");
+        CHECK(lane_marks_for(&q, 1, 1, LANE_MAN_RIGHT, 300) == 0x1u, "marks_for guid=1: man sau nut -> lan thang");
+        CHECK(lane_marks_for(&q, 1, 0, -1, -1) == 0x1u, "marks_for guid=1 !has_man -> lan thang");
 
         /* lane_idle_frame */
         MK2(LANE_D_RIGHT, LANE_D_RIGHT, 0);
@@ -151,7 +151,7 @@ int main(void){
           CHECK(n == 2 && !memcmp(b, e1, 8), "hud_bytes: 2 lan both-right -> {1,1,0..}");
           memset(&q, 0, sizeof q); q.lane_count = 3; q.distance_m = 100;
           q.dirs[0] = LANE_D_STRAIGHT; q.dirs[1] = LANE_D_STRAIGHT; q.dirs[2] = LANE_D_RIGHT;
-          n = lane_hud_bytes(3, lane_marks_for(&q, 0, 0, -1, -1, 0), b);
+          n = lane_hud_bytes(3, lane_marks_for(&q, 0, 0, -1, -1), b);
           CHECK(n == 3 && !memcmp(b, e2, 8), "hud_bytes: 3 lan {S,S,R} -> {1,1,22,0..}"); }
     }
 
