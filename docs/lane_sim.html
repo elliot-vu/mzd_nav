@@ -1,0 +1,788 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Mô phỏng khớp làn HUD</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+:root{
+  --bg:#f4f5f3; --panel:#ffffff; --panel2:#eceeeb; --ink:#1c2220; --muted:#5f6a65; --line:#d6dbd7;
+  --road:#9aa39e; --road-hi:#1d5f7a; --accent:#0e7490; --on-accent:#fff;
+  --ok:#1f8a4c; --warn:#b7791f; --bad:#c0392b;
+  --chain:#0e7490; --chain-fill:rgba(14,116,144,.22); --car:#111827; --fix:#c2410c; --node:#1f8a4c; --grid:#e3e6e2; --focus:#0e7490;
+  --ff:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+  --fm:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#101412; --panel:#171c19; --panel2:#1f2522; --ink:#e6ebe7; --muted:#97a29c; --line:#2d3631;
+    --road:#6b756f; --road-hi:#5cc4e0; --accent:#38bdf8; --on-accent:#06202b;
+    --ok:#4cc77f; --warn:#e8b04a; --bad:#ff6b5b;
+    --chain:#38bdf8; --chain-fill:rgba(56,189,248,.22); --car:#f3f4f6; --fix:#ff8a4c; --node:#4cc77f; --grid:#212a26; --focus:#5cc4e0;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#101412; --panel:#171c19; --panel2:#1f2522; --ink:#e6ebe7; --muted:#97a29c; --line:#2d3631;
+  --road:#6b756f; --road-hi:#5cc4e0; --accent:#38bdf8; --on-accent:#06202b;
+  --ok:#4cc77f; --warn:#e8b04a; --bad:#ff6b5b;
+  --chain:#38bdf8; --chain-fill:rgba(56,189,248,.22); --car:#f3f4f6; --fix:#ff8a4c; --node:#4cc77f; --grid:#212a26; --focus:#5cc4e0;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 var(--ff);overflow-x:hidden}
+.wrap{max-width:1100px;margin:0 auto;padding-block:32px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font-size:1.75rem;line-height:1.2;margin:0 0 8px;font-weight:600}
+.sub{margin:0 0 24px;color:var(--muted);max-width:68ch}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.seg{display:flex;flex-wrap:wrap;gap:8px}
+.seg button{background:var(--panel);border:1px solid transparent;border-radius:999px;padding:8px 16px;min-height:40px;font-size:.95rem;box-shadow:0 0 0 1px var(--line) inset}
+.seg button:hover{background:var(--panel2)}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--on-accent);box-shadow:none;font-weight:600}
+.note{margin:16px 0 32px;color:var(--muted);max-width:76ch;min-height:3.1em}
+.grid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:24px;align-items:start}
+@media (max-width:820px){.grid{grid-template-columns:minmax(0,1fr)}}
+.panel{background:var(--panel);border-radius:16px;padding:16px;min-width:0}
+canvas{display:block;width:100%;background:var(--panel2);border-radius:12px}
+.legend{display:flex;flex-wrap:wrap;gap:8px 24px;margin:16px 0 0;padding:0;list-style:none;font-size:.875rem;color:var(--muted)}
+.legend li{display:flex;align-items:center;gap:8px}
+.legend .k{display:inline-block;width:20px;height:0;border-top:4px solid var(--road);border-radius:2px;flex:none}
+.legend .k.hi{border-color:var(--road-hi);border-top-width:6px}
+.legend .k.ch{border-color:var(--chain);opacity:.5;border-top-width:10px}
+.legend .k.dash{border-top:3px dashed var(--warn)}
+.legend .d{display:inline-block;width:12px;height:12px;border-radius:50%;flex:none}
+.legend .d.fx{border:2px solid var(--fix)}
+.legend .d.cr{background:var(--car);border-radius:2px;clip-path:polygon(100% 50%,0 0,0 100%)}
+.legend .d.nd{background:var(--node)}
+.side{display:flex;flex-direction:column;gap:24px}
+.hud{background:#05090b;border-radius:16px;padding:16px;display:flex;gap:16px;align-items:center;min-height:132px}
+.sign{width:84px;height:84px;border-radius:50%;background:#f6f6f2;border:9px solid #d3202a;display:flex;align-items:center;justify-content:center;font:600 31px var(--fm);color:#111;flex:none}
+.sign.off{background:transparent;border-color:#1f2b30;color:#2b3b41}
+.lanebox{flex:1;min-width:0}
+.lanedist{font:500 22px var(--fm);color:#7be3ff;margin-bottom:8px;min-height:28px}
+.lanes{display:flex;gap:4px;flex-wrap:wrap}
+.lane{width:40px;height:52px;border:2px solid #24414a;border-radius:6px;display:flex;align-items:center;justify-content:center;background:#0a1418}
+.lane.on{border-color:#6df0a8;background:#0d2a1c}
+.lane svg{width:28px;height:36px}
+.hudmsg{color:#6f8c96;font:13px var(--fm);margin-top:8px}
+.story h2{font-size:.8125rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 12px;font-weight:600}
+.story .tell{margin:0;padding:0;list-style:none;font-size:1.1875rem;line-height:1.5;min-height:6.5em}
+.story .tell li{margin:0 0 8px}
+.story .tell li:last-child{margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.chip{background:var(--panel2);border-radius:12px;padding:8px 12px;min-width:0;flex:1 1 120px}
+.chip b{display:block;font-size:.75rem;font-weight:500;color:var(--muted);letter-spacing:.02em}
+.chip span{display:block;font:500 1rem var(--fm);word-break:break-word}
+.chip.g span{color:var(--ok)}.chip.a span{color:var(--warn)}.chip.r span{color:var(--bad)}
+.transport{margin-top:32px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.bar .btns{display:flex;gap:8px}
+.bar button{min-width:48px;min-height:48px;border-radius:12px;border:0;background:var(--panel);box-shadow:0 0 0 1px var(--line) inset;padding:0 16px}
+.bar button:hover{background:var(--panel2)}
+.bar button.primary{background:var(--accent);color:var(--on-accent);box-shadow:none;font-weight:600;min-width:112px}
+.cnt{font:500 1rem var(--fm);color:var(--muted)}
+.switches{display:flex;flex-wrap:wrap;gap:8px 24px;margin-left:auto}
+@media (max-width:820px){.switches{margin-left:0;width:100%}}
+.sw{display:flex;align-items:center;gap:12px;cursor:pointer;min-height:44px}
+.sw input{position:absolute;opacity:0;width:1px;height:1px}
+.sw .track{width:48px;height:28px;border-radius:14px;background:var(--line);position:relative;flex:none;transition:background .15s}
+.sw .track::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--panel);box-shadow:0 1px 2px rgba(0,0,0,.35);transition:transform .15s}
+.sw input:checked + .track{background:var(--accent)}
+.sw input:checked + .track::after{transform:translateX(20px)}
+.sw input:focus-visible + .track{outline:3px solid var(--focus);outline-offset:2px}
+.sw .t{font-weight:500}
+.tl{margin-top:24px}
+.tlrow{display:flex;align-items:center;gap:16px;margin-bottom:8px}
+.tlrow[hidden]{display:none}
+.tlrow .lb{width:104px;flex:none;font-size:.8125rem;color:var(--muted);line-height:1.25}
+.tlrow.main .lb{color:var(--ink);font-weight:500;font-size:.875rem}
+.cells{display:flex;flex-wrap:wrap;gap:3px;flex:1;min-width:0}
+.cell{flex:1 0 11px;max-width:24px;height:32px;padding:0;min-height:0;border:0;border-radius:4px;background:var(--line)}
+.thin .cell{height:10px;border-radius:3px;cursor:pointer}
+.cell.g{background:var(--ok)}.cell.a{background:var(--warn)}.cell.r{background:var(--bad)}.cell.n{background:var(--line)}
+.cell.cur{outline:3px solid var(--ink);outline-offset:2px;position:relative;z-index:1}
+.tl .legend{margin-top:16px;margin-left:120px}
+@media (max-width:560px){.tlrow{flex-direction:column;align-items:stretch;gap:4px}.tlrow .lb{width:auto}.tl .legend{margin-left:0}}
+.legend .sq{display:inline-block;width:14px;height:14px;border-radius:4px;flex:none}
+.more{margin-top:32px;display:flex;flex-direction:column;gap:8px}
+details{background:var(--panel);border-radius:16px;padding:0 16px}
+summary{cursor:pointer;font-weight:600;padding:16px 0;min-height:48px;list-style:revert}
+details[open] > summary{padding-bottom:8px}
+details .in{padding:0 0 16px}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px 24px}
+.opts label{display:flex;flex-direction:column;gap:4px;font-size:.9375rem;color:var(--muted)}
+.opts label[hidden]{display:none}
+.opts .row{display:flex;align-items:center;gap:12px}
+.opts input[type=range]{flex:1;min-width:0;accent-color:var(--accent)}
+.opts .v{font-family:var(--fm);color:var(--ink);min-width:4.5em;text-align:right}
+.opts select{background:var(--panel2);border:0;border-radius:8px;padding:8px 12px;min-height:40px}
+table.st{width:100%;border-collapse:collapse;font-size:.9375rem}
+table.st td{padding:8px 0;vertical-align:top;border-bottom:1px solid var(--panel2)}
+table.st td:first-child{color:var(--muted);width:40%;padding-right:16px}
+table.st td:last-child{font-family:var(--fm);font-size:.875rem;word-break:break-word}
+.tag{display:inline-block;padding:0 8px;border-radius:4px;font-family:var(--fm);font-size:.8125rem;color:#fff}
+.tag.g{background:var(--ok)}.tag.a{background:var(--warn)}.tag.r{background:var(--bad)}.tag.n{background:var(--muted)}
+.log{max-height:280px;overflow:auto;font:.8125rem/1.6 var(--fm);border-radius:8px;background:var(--panel2);padding:8px 0}
+.log div{padding:0 12px;white-space:pre-wrap;word-break:break-word}
+.log div.now{background:var(--ink);color:var(--bg)}
+.log div.future{opacity:.35}
+.log .t{color:var(--muted)}.log div.now .t{color:var(--bg)}
+.how ol{margin:0;padding-left:24px;max-width:72ch}
+.how li{margin:0 0 12px}
+.how code{font-family:var(--fm);font-size:.875rem;background:var(--panel2);padding:0 6px;border-radius:4px}
+.how p{max-width:72ch;color:var(--muted)}
+.explain{margin:0 0 56px}
+.explain h2,.simhead h2{font-size:1.375rem;margin:0 0 16px;font-weight:600}
+.explain .pipe{display:flex;flex-wrap:wrap;gap:8px 22px;list-style:none;margin:0 0 32px;padding:0}
+.pipe li{position:relative;background:var(--panel);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;min-width:0}
+.pipe li b{font-size:.875rem;font-weight:600}
+.pipe li small{font:.75rem var(--fm);color:var(--muted)}
+.pipe li:not(:last-child)::after{content:"";position:absolute;right:-17px;top:50%;width:12px;height:12px;margin-top:-6px;border-top:3px solid var(--accent);border-right:3px solid var(--accent);transform:rotate(45deg) scale(.8)}
+.pipe li:nth-child(1){background:var(--panel2)}
+.pipe li:last-child{background:var(--accent);color:var(--on-accent)}
+.pipe li:last-child small{color:inherit;opacity:.8}
+.steps{margin:0 0 32px;padding-left:24px;max-width:70ch}
+.steps li{margin:0 0 16px}
+.boxes{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:24px}
+.box{background:var(--panel);border-radius:16px;padding:16px 24px}
+.box h3{margin:0 0 8px;font-size:1rem}
+.box p{margin:0 0 12px;max-width:70ch}
+.box svg{display:block;width:100%;max-width:300px;height:auto;margin:0 0 8px}
+.simhead{margin-bottom:0}
+.simhead .sub{margin-bottom:16px}
+@media (max-width:560px){.pipe li:not(:last-child)::after{display:none}.explain .pipe{gap:8px}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Mô phỏng khớp làn HUD</h1>
+    <p class="sub">Xem từng giây GPS: thuật toán chọn way nào, và khi nào làn đường hiện, được giữ hay biến mất.</p>
+  </header>
+
+  <section class="explain" aria-labelledby="hExp">
+    <h2 id="hExp">Thuật toán chạy thế nào</h2>
+    <ol class="pipe" aria-label="Các bước xử lý">
+      <li><b>GPS fix</b><small>mỗi giây 1 lần</small></li>
+      <li><b>Khớp way</b><small>splim_match</small></li>
+      <li><b>Đi tới trước theo way</b><small>way_forward</small></li>
+      <li><b>Nối chuỗi way phía trước</b><small>way_chain</small></li>
+      <li><b>Tìm nút làn</b><small>lane_lookup_chain</small></li>
+      <li><b>Giữ nút</b><small>lane_hold</small></li>
+      <li><b>HUD</b><small>biển và làn</small></li>
+    </ol>
+    <ol class="steps">
+      <li><b>Khớp way.</b> Mỗi fix được so với các đoạn đường trong 40 m, lệch hướng dưới 60°. Điểm số = khoảng cách + 0,5 × lệch hướng, điểm thấp nhất thắng.</li>
+      <li><b>Giữ way cũ cho ổn định.</b> Chỉ đổi way khi way mới tốt hơn hơn 15 m trong 3 lần liên tiếp, nên nhiễu GPS không làm nhảy sang đường gom.</li>
+      <li><b>Đi tới trước theo way.</b> Chiếu xe lên đường của way đang khớp và lấy phần còn lại phía trước.</li>
+      <li><b>Nối chuỗi way.</b> Tới mút way, nối sang way bắt đầu đúng mút đó nếu rẽ không quá 55°, cho tới tầm nhìn 300 đến 550 m.</li>
+      <li><b>Tìm nút làn.</b> Nếu mút cuối của một way trong chain nằm trong 8 m quanh nút làn, HUD hiện làn và khoảng cách tới nút.</li>
+      <li><b>Giữ nút khi tra cứu hỏng.</b> Xe đang chạy: giữ 6 s. Xe chậm hoặc dừng: giữ không giới hạn, chỉ bỏ khi đã qua nút (còn <5 m), xa hơn 350 m hoặc lệch đường.</li>
+    </ol>
+    <div class="boxes">
+      <div class="box">
+        <h3>Lỗi gặp trên xe</h3>
+        <svg viewBox="0 0 260 70" role="img" aria-label="Xe đã qua mút way A, cạnh cuối suy biến hướng 0 độ, chain bị cắt">
+          <line x1="10" y1="52" x2="110" y2="52" stroke="var(--road-hi)" stroke-width="6" stroke-linecap="round"/>
+          <line x1="110" y1="52" x2="240" y2="52" stroke="var(--road)" stroke-width="6" stroke-linecap="round" stroke-dasharray="2 10"/>
+          <circle cx="110" cy="52" r="5" fill="var(--bg)" stroke="var(--ink)" stroke-width="2"/>
+          <path d="M110 46V14M104 20l6-6 6 6" fill="none" stroke="var(--bad)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M150 52l-12-7v14z" fill="var(--car)"/>
+          <text x="10" y="40" font-size="12" fill="var(--muted)">A</text>
+          <text x="120" y="22" font-size="12" fill="var(--bad)">hướng 0°</text>
+          <text x="170" y="44" font-size="12" fill="var(--muted)">B: không nối</text>
+        </svg>
+        <p>Xe đã qua mút way A nhưng matcher còn giữ A thêm vài fix. Cạnh cuối của A suy biến nên hướng bằng 0° (bắc), lệch quá 55° so với đường thật. Chain đứt, hết 6 s ân hạn thì làn tắt.</p>
+      </div>
+      <div class="box">
+        <h3>Hai bản sửa</h3>
+        <p><b>Sửa 1:</b> khi cạnh cuối suy biến, lấy hướng của đoạn thật cuối của way, nên chain vẫn nối sang way kế.</p>
+        <p><b>Sửa 2:</b> khi xe tới mút và way tốt nhất nối đúng mút đó, chuyển way ngay, không chờ 15 m và 3 fix.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="simhead" aria-labelledby="hSim">
+    <h2 id="hSim">Mô phỏng</h2>
+    <p class="sub">Chọn kịch bản, bật hoặc tắt hai bản sửa rồi xem từng giây.</p>
+    <div class="seg" id="scen" role="group" aria-label="Kịch bản"></div>
+    <p class="note" id="note" aria-live="polite"></p>
+  </section>
+
+  <main>
+    <div class="grid">
+      <section class="panel" aria-label="Bản đồ">
+        <canvas id="cv" role="img" aria-label="Bản đồ mô phỏng: các way, xe, nút làn"></canvas>
+        <ul class="legend" aria-label="Chú thích bản đồ">
+          <li><span class="k hi"></span>way đang khớp</li>
+          <li><span class="k ch"></span>chain phía trước</li>
+          <li><span class="k dash"></span>way tốt nhất (chưa đổi)</li>
+          <li><span class="d cr"></span>xe thật</li>
+          <li><span class="d fx"></span>fix GPS</li>
+          <li><span class="d nd"></span>nút làn</li>
+        </ul>
+      </section>
+
+      <div class="side">
+        <div class="hud" id="hud" aria-label="Xem trước HUD">
+          <div class="sign off" id="sign">--</div>
+          <div class="lanebox"><div class="lanedist" id="lDist"></div><div class="lanes" id="lanes"></div><div class="hudmsg" id="hMsg"></div></div>
+        </div>
+        <section class="panel story" aria-live="polite">
+          <h2>Chuyện gì xảy ra ở giây này</h2>
+          <ul class="tell" id="tell"></ul>
+          <div class="chips" id="chips"></div>
+        </section>
+      </div>
+    </div>
+
+    <section class="panel transport" aria-label="Điều khiển phát">
+      <div class="bar">
+        <div class="btns">
+          <button id="bPlay" class="primary" aria-pressed="false">Chạy</button>
+          <button id="bBack" aria-label="Lùi 1 fix">&#9664;</button>
+          <button id="bStep" aria-label="Tiến 1 fix">&#9654;</button>
+        </div>
+        <span class="cnt" id="fixLbl">fix 0/0</span>
+        <div class="switches">
+          <label class="sw"><input type="checkbox" id="fx1" role="switch"><span class="track"></span><span class="t">Sửa 1: chain qua mút way</span></label>
+          <label class="sw"><input type="checkbox" id="fx2" role="switch"><span class="track"></span><span class="t">Sửa 2: chuyển ngay sang way nối</span></label>
+        </div>
+      </div>
+      <div class="tl">
+        <div class="tlrow main"><div class="lb">Bản đang chọn</div><div class="cells" id="tl1"></div></div>
+        <div class="tlrow thin"><div class="lb">bản gốc</div><div class="cells" id="tl0"></div></div>
+        <div class="tlrow thin" id="rowSign" hidden><div class="lb">biển đúng?</div><div class="cells" id="tl2"></div></div>
+        <ul class="legend">
+          <li><span class="sq" style="background:var(--ok)"></span>hiện làn</li>
+          <li><span class="sq" style="background:var(--warn)"></span>giữ nút</li>
+          <li><span class="sq" style="background:var(--bad)"></span>mất làn</li>
+          <li><span class="sq" style="background:var(--line)"></span>chưa có</li>
+        </ul>
+      </div>
+    </section>
+
+    <div class="more">
+      <details>
+        <summary>Tuỳ chỉnh</summary>
+        <div class="in opts">
+          <label>Tốc độ phát <span class="row"><input type="range" id="sPlay" min="1" max="10" step="1" value="3"><span class="v" id="vPlay"></span></span></label>
+          <label>Tốc độ xe <span class="row"><input type="range" id="sSpd" min="3" max="20" step="0.5" value="7"><span class="v" id="vSpd"></span></span></label>
+          <label>Nhiễu GPS <span class="row"><input type="range" id="sNoise" min="0" max="10" step="0.5" value="2"><span class="v" id="vNoise"></span></span></label>
+          <label>Nhiễu hướng <span class="row"><input type="range" id="sHn" min="0" max="20" step="1" value="3"><span class="v" id="vHn"></span></span></label>
+          <label id="routeLbl" hidden>Lộ trình ở ngã ba <select id="selRoute"><option value="0">Đi thẳng (B)</option><option value="1">Rẽ phải (R)</option></select></label>
+        </div>
+      </details>
+      <details>
+        <summary>Chi tiết kỹ thuật</summary>
+        <div class="in"><table class="st" id="st"></table></div>
+      </details>
+      <details>
+        <summary>Nhật ký engine</summary>
+        <div class="in"><div class="log" id="log" tabindex="0" aria-label="Nhật ký"></div></div>
+      </details>
+    </div>
+  </main>
+</div>
+
+<script>
+/* ===== Mô hình thuần (không dùng DOM) ===== */
+var SIM = (function(){
+  var PI=Math.PI, MAX_DIST=40, MAX_ANG=60, ANGLE_W=0.5, MARGIN=15, STREAK=3, TURN_TOL=55;
+  var LA_SEC=22, LA_MIN=300, LA_MAX=550, NODE_TOL=8, LANE_PASS=5, GRACE=6, MIN_SPD=2.5;
+  function norm360(a){a%=360; if(a<0)a+=360; return a;}
+  function angdiff(a,b){var d=Math.abs(norm360(a)-norm360(b)); return d>180?360-d:d;}
+  function brg(dx,dy){return norm360(Math.atan2(dx,dy)*180/PI);}
+  function mul32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  function gauss(i,k){var r=mul32(i*7919+k*104729+12345);var u=r()||1e-9,v=r();return Math.sqrt(-2*Math.log(u))*Math.cos(2*PI*v);}
+  function segProj(px,py,a,b){
+    var dx=b[0]-a[0],dy=b[1]-a[1],L2=dx*dx+dy*dy,t=L2>0?((px-a[0])*dx+(py-a[1])*dy)/L2:0;
+    t=Math.max(0,Math.min(1,t)); var x=a[0]+dx*t,y=a[1]+dy*t;
+    return {t:t,x:x,y:y,d:Math.hypot(px-x,py-y)};
+  }
+  /* dựng chuỗi way từ [bearing,length] */
+  function build(start,spec){
+    var cur=start.slice(), out=[];
+    spec.forEach(function(w){
+      var pts=[cur.slice()], len=0;
+      (w.pieces||[[w.b,w.l]]).forEach(function(p){
+        var r=p[0]*PI/180; cur=[cur[0]+Math.sin(r)*p[1],cur[1]+Math.cos(r)*p[1]]; pts.push(cur.slice());
+      });
+      out.push({id:w.id,pts:pts,limit:w.lim});
+    });
+    return out;
+  }
+  function wlen(w){var s=0;for(var i=1;i<w.pts.length;i++)s+=Math.hypot(w.pts[i][0]-w.pts[i-1][0],w.pts[i][1]-w.pts[i-1][1]);return s;}
+  function eq(a,b){return a[0]===b[0]&&a[1]===b[1];}
+  function lastBrg(w){ /* hướng đoạn thật cuối */
+    for(var i=w.pts.length-1;i>=1;i--){var dx=w.pts[i][0]-w.pts[i-1][0],dy=w.pts[i][1]-w.pts[i-1][1];if(Math.hypot(dx,dy)>=0.5)return brg(dx,dy);}
+    return 0;
+  }
+  function firstBrg(w){return brg(w.pts[1][0]-w.pts[0][0],w.pts[1][1]-w.pts[0][1]);}
+
+  /* ---- scenarios ---- */
+  var SC=[];
+  (function(){
+    var s;
+    s={name:'1. Log thật: chuỗi A→B→C→D tới nút 3 làn',
+      text:'Hình học như dữ liệu thật: A 70 m, B 23 m, C 113 m, D 146 m, hướng ~127–131°, nút 3 làn cuối D. Khi cả hai bản sửa TẮT, làn mất hai lần: sau mút A và sau mút C (chain về hướng 0° nên không nhảy sang way kế). Bật bản sửa 1 để thấy làn liên tục.',
+      ways:build([0,0],[{id:'A',b:127,l:70,lim:60},{id:'B',b:129,l:23,lim:60},{id:'C',b:131,l:113,lim:60},{id:'D',pieces:[[128,70],[128,76]],lim:60}]),
+      route:['A','B','C','D'],startS:40,spd:7,noise:2,hn:3,tail:30};
+    s.node={way:'D',lanes:[2,1,5]};
+    SC.push(s);
+    s={name:'2. Đường song song (đường gom) + GPS nhiễu',
+      text:'Đường gom không nối, cách ~10 m, giới hạn khác (40). Nhiễu GPS 4 m làm điểm gần đường gom liên tục, nhưng hysteresis (hơn 15 m trong 3 fix) giữ xe đúng đường chính. Hướng bắc nên lỗi chain không lộ ra.',
+      ways:build([0,0],[{id:'A',b:0,l:150,lim:60},{id:'B',b:0,l:150,lim:60}]).concat([{id:'P',pts:[[10,-20],[10,330]],limit:40}]),
+      route:['A','B'],startS:20,spd:8,noise:4,hn:4,tail:30};
+    s.node={way:'B',lanes:[2,1,5]};
+    SC.push(s);
+    s={name:'3. Ngã ba: đi thẳng vs nhánh rẽ',
+      text:'Tại mút A có B (thẳng) và R (rẽ phải 90°). Chọn lộ trình ở ô bên cạnh bản đồ. Chain chọn nhánh có góc rẽ nhỏ nhất (tối đa 55°); nhánh R chỉ hiện khi xe thực sự rẽ vào. Nút làn có ở cuối B (3 làn) và cuối R (2 làn).',
+      ways:build([0,0],[{id:'A',b:90,l:120,lim:60}]),
+      route:['A','B'],startS:10,spd:8,noise:2,hn:3,tail:30,routeSel:true};
+    var e=[120,0];
+    s.ways.push({id:'B',pts:[e.slice(),[270,0]],limit:60});
+    s.ways.push({id:'R',pts:[e.slice(),[120,-150]],limit:50});
+    s.node={way:'B',lanes:[2,1,5]}; s.node2={way:'R',lanes:[1,5]};
+    SC.push(s);
+    s={name:'4. Dừng đèn đỏ trước nút',
+      text:'Xe giảm tốc, dừng 10 s cách nút 80 m rồi chạy tiếp. Dưới 2,5 m/s hướng không còn tin cậy, hold reason=slow giữ làn không giới hạn thời gian, chỉ bỏ theo hình học.',
+      ways:build([0,0],[{id:'A',b:90,l:120,lim:50},{id:'B',b:90,l:200,lim:50}]),
+      route:['A','B'],startS:20,spd:8,noise:2,hn:3,tail:30,stop:{before:80,wait:10}};
+    s.node={way:'B',lanes:[2,1,5]};
+    SC.push(s);
+    s={name:'5. Đổi giới hạn tốc độ ở chỗ nối',
+      text:'A 60 km/h nối B 40 km/h tại điểm cách đầu 150 m. Không có bản sửa 2: biển chỉ đổi sau khi xe vượt mút ~30 m. Có bản sửa 2: đổi ngay khi xe tới mút (hàng "Biển tốc độ đúng?" cho thấy độ trễ).',
+      ways:build([0,0],[{id:'A',b:60,l:150,lim:60},{id:'B',b:60,l:150,lim:40}]),
+      route:['A','B'],startS:20,spd:10,noise:2,hn:3,tail:30};
+    s.node={way:'B',lanes:[2,1,5]};
+    SC.push(s);
+    s={name:'6. Mất GPS / lệch xa',
+      text:'Từ fix 14 đến 21 GPS lệch ngang 60 m và nhiễu lớn: không khớp được way nào, chain hỏng. Hold reason=chain chỉ giữ 6 s rồi làn tắt (none); khi GPS trở lại matcher bám lại. Bản sửa không cứu được trường hợp này.',
+      ways:build([0,0],[{id:'A',b:200,l:150,lim:60},{id:'B',b:200,l:200,lim:60}]),
+      route:['A','B'],startS:20,spd:8,noise:2,hn:3,tail:30,burst:{from:14,to:21,bias:60,sigma:8}};
+    s.node={way:'B',lanes:[2,1,5]};
+    SC.push(s);
+  })();
+
+  function wayById(sc,id){for(var i=0;i<sc.ways.length;i++)if(sc.ways[i].id===id)return sc.ways[i];return null;}
+  function nodesOf(sc){
+    var out=[];
+    [sc.node,sc.node2].forEach(function(n,k){ if(!n)return; var w=wayById(sc,n.way); var p=w.pts[w.pts.length-1];
+      out.push({x:p[0],y:p[1],way:n.way,lanes:n.lanes,id:k+1,count:n.lanes.length}); });
+    return out;
+  }
+  function routeOf(sc,sel){
+    var ids=sc.route.slice(); if(sc.routeSel&&sel==1) ids=['A','R'];
+    var pts=[],segs=[],tot=0;
+    ids.forEach(function(id,k){var w=wayById(sc,id);
+      for(var i=0;i<w.pts.length;i++){ if(k>0&&i===0)continue; pts.push(w.pts[i]); }
+    });
+    for(var i=1;i<pts.length;i++){var l=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);segs.push({a:pts[i-1],b:pts[i],s0:tot,l:l});tot+=l;}
+    var ends=[],acc=0; ids.forEach(function(id){acc+=wlen(wayById(sc,id));ends.push(acc);});
+    return {ids:ids,segs:segs,len:tot,ends:ends};
+  }
+  function atS(rt,s){
+    s=Math.max(0,Math.min(rt.len,s)); var sg=rt.segs[rt.segs.length-1];
+    for(var i=0;i<rt.segs.length;i++){ if(s<=rt.segs[i].s0+rt.segs[i].l){sg=rt.segs[i];break;} }
+    var t=sg.l>0?(s-sg.s0)/sg.l:0,dx=sg.b[0]-sg.a[0],dy=sg.b[1]-sg.a[1];
+    return {x:sg.a[0]+dx*t,y:sg.a[1]+dy*t,hd:brg(dx,dy)};
+  }
+  function truthWay(rt,s){for(var i=0;i<rt.ends.length;i++) if(s<=rt.ends[i]+1e-9) return rt.ids[i]; return rt.ids[rt.ids.length-1];}
+
+  /* ---- matcher ---- */
+  function newMs(){return {cur:null,pend:null,pcnt:0};}
+  function match(sc,ms,fix,fx2){
+    var best=null,bestScore=1e18,per={};
+    sc.ways.forEach(function(w){
+      for(var i=1;i<w.pts.length;i++){
+        var a=w.pts[i-1],b=w.pts[i],pr=segProj(fix.x,fix.y,a,b);
+        if(pr.d>MAX_DIST)continue; var ang=0;
+        if(fix.trust){ang=angdiff(fix.crs,brg(b[0]-a[0],b[1]-a[1])); if(ang>MAX_ANG)continue;}
+        var sco=pr.d+(fix.trust?ANGLE_W*ang:0);
+        if(sco<bestScore){bestScore=sco;best=w.id;}
+        if(!per[w.id]||sco<per[w.id].s)per[w.id]={s:sco,seg:i-1};
+      }
+    });
+    var info={best:best,bestScore:bestScore,curScore:null,topo:false,switched:null};
+    var curS=ms.cur&&per[ms.cur]?per[ms.cur].s:1e18; info.curScore=curS<1e17?curS:null;
+    if(ms.cur&&curS<1e17){
+      var topo=false;
+      if(fx2&&best&&best!==ms.cur&&fix.trust){
+        var cw=wayById(sc,ms.cur), lastSeg=cw.pts.length-2;
+        if(per[ms.cur].seg===lastSeg){
+          var E=cw.pts[cw.pts.length-1],lb=lastBrg(cw),lr=lb*PI/180;
+          var along=(fix.x-E[0])*Math.sin(lr)+(fix.y-E[1])*Math.cos(lr);
+          if(along>=-3){
+            var bw=wayById(sc,best);
+            if(eq(bw.pts[0],E)&&angdiff(lb,firstBrg(bw))<=TURN_TOL)topo=true;
+          }
+        }
+      }
+      if(topo){ms.cur=best;ms.pend=null;ms.pcnt=0;info.topo=true;info.switched=best;}
+      else if(best!==ms.cur&&bestScore+MARGIN<curS){
+        if(ms.pend===best)ms.pcnt++; else{ms.pend=best;ms.pcnt=1;}
+        if(ms.pcnt>=STREAK){ms.cur=best;ms.pend=null;ms.pcnt=0;info.switched=best;}
+      } else {ms.pend=null;ms.pcnt=0;}
+    } else if(best){ if(ms.cur!==best)info.switched=best; ms.cur=best;ms.pend=null;ms.pcnt=0; }
+    else {ms.cur=null;ms.pend=null;ms.pcnt=0;}
+    info.cur=ms.cur; info.pend=ms.pend; info.pcnt=ms.pcnt; return info;
+  }
+
+  /* ---- forward + chain ---- */
+  function chain(sc,wayId,fix,la,fx1){
+    var w=wayById(sc,wayId),n=w.pts.length,best={d:1e18};
+    for(var i=1;i<n;i++){var pr=segProj(fix.x,fix.y,w.pts[i-1],w.pts[i]);if(pr.d<best.d){best=pr;best.i=i-1;}}
+    var P=[[best.x,best.y]]; for(var j=best.i+1;j<n;j++)P.push(w.pts[j].slice());
+    if(P.length<2)P.push(w.pts[n-1].slice());
+    var rem=0;for(var k=1;k<P.length;k++)rem+=Math.hypot(P[k][0]-P[k-1][0],P[k][1]-P[k-1][1]);
+    var lx=P[P.length-1][0]-P[P.length-2][0],ly=P[P.length-1][1]-P[P.length-2][1];
+    var cum=rem,cb=brg(lx,ly),degen=false;
+    if(fx1&&P.length===2&&Math.hypot(lx,ly)<0.5){
+      degen=true; cb=lastBrg(w); var r=cb*PI/180;
+      var E=w.pts[n-1],ov=(fix.x-E[0])*Math.sin(r)+(fix.y-E[1])*Math.cos(r);
+      ov=ov>0?Math.min(ov,40):0; cum=-ov;
+    } else if(P.length===2&&lx===0&&ly===0){degen=true;cb=0;}
+    var out=[{way:wayId,cum:cum}],seen={},cnt=1; seen[wayId]=1;
+    var E2=w.pts[n-1];
+    while(cum<la&&cnt<48){
+      var pick=null,pt=1e9;
+      sc.ways.forEach(function(c){ if(seen[c.id]||!eq(c.pts[0],E2))return; var t=angdiff(cb,firstBrg(c)); if(t<=TURN_TOL&&t<pt){pt=t;pick=c;} });
+      if(!pick)break; seen[pick.id]=1; cnt++; cum+=wlen(pick); cb=lastBrg(pick); E2=pick.pts[pick.pts.length-1];
+      out.push({way:pick.id,cum:cum});
+    }
+    return {list:out,degen:degen};
+  }
+  function lookup(sc,ch,la){
+    var nodes=nodesOf(sc);
+    for(var i=0;i<ch.list.length;i++){
+      var e=ch.list[i]; if(!(e.cum>=LANE_PASS)||e.cum>la)continue;
+      var w=wayById(sc,e.way),E=w.pts[w.pts.length-1];
+      for(var k=0;k<nodes.length;k++) if(Math.hypot(nodes[k].x-E[0],nodes[k].y-E[1])<=NODE_TOL)
+        return {node:nodes[k],dist:e.cum,idx:i};
+    }
+    return null;
+  }
+
+  /* ---- chạy cả kịch bản ---- */
+  function run(si,cfg){
+    var sc=SC[si],rt=routeOf(sc,cfg.route||0),nodes=nodesOf(sc),res=[];
+    var ms=newMs(),s=sc.startS,v=cfg.spd,stopped=0,stopDone=false,waitT=0;
+    var tgtNode=null; var rEnd=rt.len;
+    // nút đích của lộ trình
+    nodes.forEach(function(n){ if(n.way===rt.ids[rt.ids.length-1])tgtNode=n; });
+    var eng={held:null,holdOk:-99,holdStart:null,off:0,had:false,prev:'none',prevNode:-1,prevHoldReason:''};
+    var maxN=140;
+    for(var i=0;i<maxN;i++){
+      var tp=atS(rt,s);
+      // fix
+      var sig=cfg.noise,bx=0,by=0;
+      if(sc.burst&&i>=sc.burst.from&&i<=sc.burst.to){sig=sc.burst.sigma;var r=(tp.hd+90)*PI/180;bx=Math.sin(r)*sc.burst.bias;by=Math.cos(r)*sc.burst.bias;}
+      var fix={x:tp.x+bx+gauss(i,1)*sig,y:tp.y+by+gauss(i,2)*sig,crs:norm360(tp.hd+gauss(i,3)*cfg.hn),spd:Math.max(0,v+gauss(i,4)*0.2)};
+      fix.have=v>0.5; fix.trust=fix.have&&fix.spd>=MIN_SPD;
+      var evs=[];
+      var mi=match(sc,ms,fix,cfg.fx2);
+      if(mi.switched)evs.push('match: way '+(res.length&&res[res.length-1].match.cur||'-')+' -> '+mi.switched+(mi.topo?' (chuyển ngay tại mút)':(res.length&&res[res.length-1].match.cur?' (streak '+STREAK+')':' (khớp ban đầu)')));
+      var la=Math.max(LA_MIN,Math.min(LA_MAX,LA_SEC*fix.spd));
+      var ch=null,found=null;
+      if(fix.trust&&ms.cur){ch=chain(sc,ms.cur,fix,la,cfg.fx1);found=lookup(sc,ch,la);}
+      var lane={state:'none',reason:'',dist:null,node:null,drop:''};
+      var graceLeft=null;
+      if(found){
+        eng.held={node:found.node,crs:fix.crs,set:{}};
+        for(var q=0;q<=found.idx;q++)eng.held.set[ch.list[q].way]=1;
+        eng.holdOk=i;eng.holdStart=null;eng.off=0;
+        lane={state:'found',dist:found.dist,node:found.node.id,count:found.node.count,lanes:found.node.lanes};
+        if(eng.prev!=='found'||eng.prevNode!==found.node.id)evs.push('splim: lanes way='+ms.cur+' node='+found.node.id+' dist='+Math.round(found.dist/10)*10);
+      } else if(eng.held){
+        var h=eng.held,nd=h.node,ux=Math.sin(h.crs*PI/180),uy=Math.cos(h.crs*PI/180);
+        var ahead=(nd.x-fix.x)*ux+(nd.y-fix.y)*uy,lat=Math.abs(-(nd.x-fix.x)*uy+(nd.y-fix.y)*ux),dd=Math.hypot(nd.x-fix.x,nd.y-fix.y);
+        var drop='';
+        if(ahead<LANE_PASS)drop='passed'; else if(dd>350)drop='far'; else if(lat>40)drop='lateral';
+        else if(fix.trust&&angdiff(fix.crs,h.crs)>60)drop='heading';
+        if(!drop){
+          if(!eng.holdStart)eng.holdStart={x:fix.x,y:fix.y};
+          if(ms.cur){ if(h.set[ms.cur])eng.off=0; else eng.off++; }
+          if(eng.off>=3&&Math.hypot(fix.x-eng.holdStart.x,fix.y-eng.holdStart.y)>=10)drop='offchain';
+        }
+        var reason=fix.trust?'chain':'slow';
+        if(!drop&&reason==='chain'){ graceLeft=GRACE-(i-eng.holdOk); if(i-eng.holdOk>GRACE)drop='grace'; }
+        if(drop){
+          evs.push('splim: lanes hold drop reason='+drop); evs.push('splim: lanes none');
+          eng.held=null; lane={state:'none',drop:drop};
+        } else {
+          lane={state:'hold',reason:reason,dist:Math.max(0,ahead),node:nd.id,count:nd.count,lanes:nd.lanes};
+          if(eng.prev!=='hold'||eng.prevHoldReason!==reason)evs.push('splim: lanes hold node='+nd.id+' reason='+reason);
+        }
+      } else if(eng.prev!=='none'){evs.push('splim: lanes none');}
+      eng.prev=lane.state;eng.prevNode=lane.node!=null?lane.node:-1;eng.prevHoldReason=lane.reason||'';
+      if(lane.state==='found')eng.had=true;
+      var sign=ms.cur?wayById(sc,ms.cur).limit:0;
+      var tw=truthWay(rt,s);
+      res.push({i:i,t:i,s:s,v:v,fix:fix,truth:{x:tp.x,y:tp.y,hd:tp.hd,way:tw,lim:wayById(sc,tw).limit},match:mi,
+        chain:ch?ch.list:null,degen:ch?ch.degen:false,la:la,lane:lane,grace:graceLeft,sign:sign,had:eng.had,ev:evs,off:eng.off});
+      // kết thúc
+      var remEnd=rt.len-s; if(tgtNode&&s>=rt.len+sc.tail) break; if(!tgtNode&&s>=rt.len)break;
+      // động lực xe
+      var tv=cfg.spd;
+      if(sc.stop&&!stopDone&&tgtNode){
+        var sStop=rt.len-sc.stop.before;
+        var brakeDist=v*v/(2*2.5);
+        if(waitT>0){tv=0;} else if(s+brakeDist>=sStop-1)tv=0;
+        var ns=s+v;
+        if(tv===0&&(ns>=sStop||v<0.3)&&s+0.0>=sStop-12){ s=Math.min(sStop,ns); if(s>=sStop-0.5||v<0.3){ if(waitT===0&&!stopDone){waitT=0.0001;} } }
+      }
+      var nv=v+Math.max(-2.5,Math.min(2.5,tv-v));
+      var ds=(v+nv)/2;
+      if(sc.stop&&!stopDone&&tgtNode){
+        var sStop2=rt.len-sc.stop.before;
+        if(waitT>0){ ds=0; nv=0; waitT+=1; if(waitT>sc.stop.wait){stopDone=true;waitT=0;} }
+        else if(s+ds>=sStop2){ ds=sStop2-s; nv=0; waitT=1; }
+      }
+      s+=ds;v=nv;
+      if(stopDone&&v<cfg.spd){}
+    }
+    return res;
+  }
+  return {SC:SC,run:run,wayById:wayById,nodesOf:nodesOf,routeOf:routeOf,wlen:wlen,STREAK:STREAK};
+})();
+</script><script>
+(function(){
+var $=function(id){return document.getElementById(id);};
+var SC=SIM.SC, si=0, idx=0, timer=null, R=[], R0=[];
+var cfg={spd:7,noise:2,hn:3,fx1:false,fx2:false,route:0};
+var SHORT=['Log thật','Đường gom','Ngã ba','Dừng đèn đỏ','Đổi biển','Mất GPS'];
+var cv=$('cv'),ctx=cv.getContext('2d'),C={};
+function readColors(){var cs=getComputedStyle(document.documentElement);
+  ['bg','panel2','ink','muted','line','road','road-hi','accent','ok','warn','bad','chain','chain-fill','car','fix','node','grid'].forEach(function(k){C[k]=cs.getPropertyValue('--'+k).trim();});
+  C.fm=cs.getPropertyValue('--fm').trim()||'monospace';}
+var mq=window.matchMedia('(prefers-color-scheme: dark)');
+(mq.addEventListener?mq.addEventListener.bind(mq,'change'):mq.addListener.bind(mq))(function(){readColors();draw();});
+new MutationObserver(function(){readColors();draw();}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+readColors();
+
+function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e;}
+
+/*NARR-START*/
+function narrate(r,prev,cfg){
+  var out=[],m=r.match,ln=r.lane,STREAK=SIM.STREAK;
+  var truth=r.truth.way;
+  if(!m.cur){
+    out.push('Không khớp được way nào (GPS lệch xa hoặc sai hướng).');
+  } else if(m.topo){
+    out.push('Chuyển ngay sang '+m.cur+' vì nối đúng mút (bản sửa 2).');
+  } else if(m.switched&&!(prev&&prev.match&&prev.match.cur)){
+    out.push('Bắt đầu khớp vào way '+m.cur+'.');
+  } else if(m.switched){
+    out.push('Matcher đổi sang way '+m.cur+' sau '+STREAK+' fix liên tiếp tốt hơn.');
+  } else if(m.cur!==truth){
+    if(m.pend&&m.pcnt>0) out.push('Matcher vẫn giữ way '+m.cur+' dù xe đã qua mút (chờ '+m.pcnt+'/'+STREAK+' lần).');
+    else out.push('Matcher vẫn giữ way '+m.cur+' dù xe đã sang '+truth+' (way mới chưa hơn đủ 15 m).');
+  } else {
+    out.push('Matcher đang khớp đúng way '+m.cur+'.');
+  }
+  if(m.cur&&r.degen){
+    var nxt=(truth!==m.cur)?truth:'way kế';
+    out.push(cfg.fx1?'Cạnh cuối '+m.cur+' suy biến, nhưng bản sửa 1 dùng hướng đoạn thật nên chain vẫn nối tiếp.'
+                    :'Chain bị đứt: hướng cuối way = 0°, không nối sang '+nxt+'.');
+  } else if(m.cur&&!r.chain){
+    out.push('Xe chậm nên chưa tin hướng, không dò chain.');
+  }
+  if(ln.state==='found'){
+    out.push('Thấy nút làn cách '+(Math.round(ln.dist/10)*10)+' m, HUD hiện '+ln.count+' làn.');
+  } else if(ln.state==='hold'){
+    if(ln.reason==='slow') out.push('Xe chậm hoặc dừng nên giữ nút làn, không giới hạn thời gian.');
+    else out.push('Đang giữ nút làn, còn '+Math.max(0,r.grace)+' s ân hạn.');
+  } else if(ln.drop){
+    var why={passed:'đã qua nút',far:'quá xa nút',lateral:'lệch ngang',heading:'lệch hướng',offchain:'way khớp ngoài chuỗi',grace:'hết ân hạn 6 s'}[ln.drop]||ln.drop;
+    out.push('Làn tắt ('+why+').');
+  } else if(r.had){
+    out.push('Làn tắt.');
+  } else {
+    out.push('Chưa có nút làn trong tầm nhìn.');
+  }
+  var lim=r.sign?('Biển '+r.sign+' km/h'+(r.sign!==r.truth.lim?' (đường thật '+r.truth.lim+')':'')+'.'):'';
+  if(lim&&r.sign!==r.truth.lim&&out.length<3)out.push(lim);
+  return out.slice(0,3);
+}
+/*NARR-END*/
+
+SC.forEach(function(s,k){var b=el('button','',SHORT[k]||s.name);b.type='button';b.title=s.name;b.onclick=function(){load(k);};$('scen').appendChild(b);});
+
+function sync(){
+  $('vSpd').textContent=cfg.spd+' m/s';$('vNoise').textContent=cfg.noise+' m';$('vHn').textContent=cfg.hn+'°';$('vPlay').textContent=$('sPlay').value+' fix/s';
+}
+function recompute(){
+  R=SIM.run(si,cfg); R0=SIM.run(si,{spd:cfg.spd,noise:cfg.noise,hn:cfg.hn,fx1:false,fx2:false,route:cfg.route});
+  if(idx>R.length-1)idx=R.length-1; buildTimeline(); buildLog(); update();
+}
+function load(k){
+  stop(); si=k; var s=SC[k]; cfg.spd=s.spd;cfg.noise=s.noise;cfg.hn=s.hn;cfg.route=0;
+  $('sSpd').value=s.spd;$('sNoise').value=s.noise;$('sHn').value=s.hn;$('selRoute').value='0';
+  $('routeLbl').hidden=!s.routeSel; $('rowSign').hidden=(k!==4); $('note').textContent=s.text;
+  var bs=$('scen').children;for(var i=0;i<bs.length;i++)bs[i].setAttribute('aria-pressed',i===k?'true':'false');
+  idx=0; sync(); recompute(); resize();
+}
+function bind(id,key,num){$(id).addEventListener('input',function(){cfg[key]=num?parseFloat(this.value):this.value;sync();recompute();});}
+bind('sSpd','spd',1);bind('sNoise','noise',1);bind('sHn','hn',1);
+$('selRoute').addEventListener('change',function(){cfg.route=parseInt(this.value,10);recompute();});
+$('sPlay').addEventListener('input',function(){sync();if(timer){stop();play();}});
+$('fx1').addEventListener('change',function(){cfg.fx1=this.checked;recompute();});
+$('fx2').addEventListener('change',function(){cfg.fx2=this.checked;recompute();});
+function play(){ if(idx>=R.length-1)idx=0; $('bPlay').setAttribute('aria-pressed','true');$('bPlay').textContent='Tạm dừng';
+  var ms=1000/parseInt($('sPlay').value,10);
+  timer=setInterval(function(){ if(idx>=R.length-1){stop();return;} idx++;update(); },ms); update(); }
+function stop(){ if(timer){clearInterval(timer);timer=null;} $('bPlay').setAttribute('aria-pressed','false');$('bPlay').textContent='Chạy'; }
+$('bPlay').onclick=function(){timer?stop():play();};
+$('bStep').onclick=function(){stop();if(idx<R.length-1)idx++;update();};
+$('bBack').onclick=function(){stop();if(idx>0)idx--;update();};
+document.addEventListener('keydown',function(e){ var t=e.target.tagName; if(t==='INPUT'||t==='SELECT'||t==='SUMMARY')return;
+  if(e.key==='ArrowRight'){$('bStep').click();}else if(e.key==='ArrowLeft'){$('bBack').click();}});
+
+/* timeline */
+function laneCls(r){return r.lane.state==='found'?'g':r.lane.state==='hold'?'a':(r.had?'r':'n');}
+function buildTimeline(){
+  var rows=[['tl1',R,laneCls],['tl0',R0,laneCls],['tl2',R,function(r){return r.sign?(r.sign===r.truth.lim?'g':'r'):'n';}]];
+  rows.forEach(function(o){var c=$(o[0]);c.textContent='';
+    o[1].forEach(function(r,k){var b=el('button','cell '+o[2](r));b.type='button';b.dataset.i=k;
+      var t='fix '+k+': ';
+      if(o[0]==='tl2')t+='biển '+(r.sign||'-')+' / thực '+r.truth.lim; else t+=r.lane.state+(r.lane.reason?' ('+r.lane.reason+')':'');
+      b.title=t;b.setAttribute('aria-label',t);
+      b.onclick=function(){stop();idx=k;update();};c.appendChild(b);});
+  });
+}
+function markTl(){['tl1','tl0','tl2'].forEach(function(id){var cs=$(id).children;for(var i=0;i<cs.length;i++){cs[i].classList.toggle('cur',i===idx);}});}
+
+/* log */
+function buildLog(){
+  var L=$('log');L.textContent='';
+  R.forEach(function(r,k){r.ev.forEach(function(e){var d=el('div','');d.dataset.i=k;var t=el('span','t','['+('  '+k).slice(-3)+'s] ');d.appendChild(t);d.appendChild(document.createTextNode(e));L.appendChild(d);});});
+  if(!L.children.length){L.appendChild(el('div','','(chưa có sự kiện)'));}
+}
+function markLog(){var L=$('log'),last=null;
+  for(var i=0;i<L.children.length;i++){var d=L.children[i],k=parseInt(d.dataset.i,10);
+    if(isNaN(k))continue; d.classList.remove('now','future'); if(k>idx)d.classList.add('future'); else last=d; }
+  if(last){last.classList.add('now'); if(L.offsetParent){var o=last.offsetTop-L.offsetTop-L.clientHeight/2; L.scrollTop=Math.max(0,o);}}
+}
+
+/* HUD preview */
+function laneSvg(m){
+  var s='<svg viewBox="0 0 28 36" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+  if(m&1)s+='<path d="M14 32V6M7 13l7-7 7 7"/>';
+  if(m&2)s+='<path d="M14 32V22Q14 16 8 16H5M10 11l-5 5 5 5"/>';
+  if(m&4)s+='<path d="M14 32V22Q14 16 20 16H23M18 11l5 5-5 5"/>';
+  return s+'</svg>';
+}
+function hud(r){
+  var sg=$('sign'); if(r.sign){sg.textContent=r.sign;sg.className='sign';}else{sg.textContent='--';sg.className='sign off';}
+  var L=$('lanes');L.textContent='';var d=$('lDist'),m=$('hMsg');
+  if(r.lane.state==='none'){d.textContent='';m.textContent='HUD không có làn';return;}
+  d.textContent=(Math.round(r.lane.dist/10)*10)+' m';
+  m.textContent=r.lane.state==='hold'?'đang giữ nút':'làn từ chain';
+  r.lane.lanes.forEach(function(mask){var b=el('div','lane'+((mask&1)?' on':''));b.style.color=(mask&1)?'#6df0a8':'#3f6773';b.innerHTML=laneSvg(mask);L.appendChild(b);});
+}
+
+/* narrative + chips */
+function story(r){
+  var T=$('tell');T.textContent='';
+  narrate(r,R[idx-1]||null,cfg).forEach(function(t){T.appendChild(el('li','',t));});
+  var ch=$('chips');ch.textContent='';
+  function chip(k,v,cls){var c=el('div','chip'+(cls?' '+cls:''));c.appendChild(el('b','',k));c.appendChild(el('span','',v));ch.appendChild(c);}
+  var ln=r.lane;
+  chip('Way đang khớp',(r.match.cur||'-')+(r.match.cur&&r.match.cur!==r.truth.way?' (thật: '+r.truth.way+')':''),r.match.cur&&r.match.cur!==r.truth.way?'a':'');
+  chip('Làn',ln.state==='found'?'hiện':ln.state==='hold'?'giữ':(r.had?'mất':'chưa có'),ln.state==='found'?'g':ln.state==='hold'?'a':(r.had?'r':''));
+  chip('Tới nút',ln.dist!=null?Math.round(ln.dist)+' m':'-');
+  chip('Biển',r.sign?r.sign+' km/h':'ẩn',r.sign&&r.sign!==r.truth.lim?'r':'');
+}
+
+/* state table */
+function stateTbl(r){
+  var T=$('st');T.textContent='';
+  function row(k,v,html){var tr=el('tr');tr.appendChild(el('td','',k));var td=el('td');if(html)td.innerHTML=v;else td.textContent=v;tr.appendChild(td);T.appendChild(tr);}
+  var ln=r.lane,tg=ln.state==='found'?'<span class="tag g">tìm thấy</span>':ln.state==='hold'?'<span class="tag a">hold: '+ln.reason+'</span>':'<span class="tag '+(r.had?'r':'n')+'">'+(r.had?'mất':'chưa có')+'</span>';
+  var m=r.match;
+  row('Fix / tốc độ','#'+r.i+'  v='+r.fix.spd.toFixed(1)+' m/s  hướng='+Math.round(r.fix.crs)+'° '+(r.fix.trust?'(tin cậy)':'(KHÔNG tin cậy)'));
+  row('Way thật / giới hạn',r.truth.way+' / '+r.truth.lim);
+  row('Way khớp (cur_way)',(m.cur||'-')+(m.switched?'  (vừa đổi'+(m.topo?', topo':'')+')':''));
+  row('Điểm cur / best',(m.curScore!=null?m.curScore.toFixed(1):'-')+' / '+(m.best?m.best+' '+m.bestScore.toFixed(1):'-')+'  (cần hơn '+15+')');
+  row('pending / streak',(m.pend||'-')+' / '+m.pcnt+' trên '+SIM.STREAK);
+  var cs='-';if(r.chain)cs=r.chain.map(function(e){return e.way+'('+(e.cum>=0?'+':'')+Math.round(e.cum)+')';}).join(' → ')+(r.degen?'  [cạnh cuối suy biến]':'');
+  row('Chain phía trước (cum m)',cs);
+  row('Tầm nhìn',Math.round(r.la)+' m');
+  row('Nút làn',tg+(ln.node?'  nút '+ln.node+', '+Math.round(ln.dist)+' m':'')+(ln.drop?'  bỏ: '+ln.drop:''),true);
+  row('Ân hạn chain 6 s',r.grace!=null?Math.max(0,r.grace).toFixed(0)+' s còn lại':'-');
+  row('offchain đếm',r.off+' / 3');
+  row('Biển HUD',r.sign?r.sign+' (thực '+r.truth.lim+')':'ẩn');
+}
+
+/* canvas */
+var view=null;
+function computeView(){
+  var s=SC[si],mnx=1e9,mny=1e9,mxx=-1e9,mxy=-1e9;
+  s.ways.forEach(function(w){w.pts.forEach(function(p){mnx=Math.min(mnx,p[0]);mxx=Math.max(mxx,p[0]);mny=Math.min(mny,p[1]);mxy=Math.max(mxy,p[1]);});});
+  R.forEach(function(r){mnx=Math.min(mnx,r.fix.x);mxx=Math.max(mxx,r.fix.x);mny=Math.min(mny,r.fix.y);mxy=Math.max(mxy,r.fix.y);});
+  var pad=30;mnx-=pad;mny-=pad;mxx+=pad;mxy+=pad;
+  var W=cv.clientWidth,H=cv.clientHeight,sc=Math.min(W/(mxx-mnx),H/(mxy-mny));
+  view={sc:sc,ox:(W-(mxx-mnx)*sc)/2-mnx*sc,oy:(H+(mxy-mny)*sc)/2+mny*sc};
+}
+function P(x,y){return [view.ox+x*view.sc,view.oy-y*view.sc];}
+function resize(){
+  var w=cv.parentElement.clientWidth-32;if(w<100)w=100;var h=Math.round(Math.max(280,Math.min(520,w*0.7)));
+  var dpr=window.devicePixelRatio||1;cv.style.height=h+'px';cv.width=Math.round(cv.clientWidth*dpr);cv.height=Math.round(h*dpr);
+  ctx.setTransform(dpr,0,0,dpr,0,0);draw();
+}
+window.addEventListener('resize',resize);
+function arrow(x,y,ang,sz){ctx.save();ctx.translate(x,y);ctx.rotate(ang);ctx.beginPath();ctx.moveTo(sz,0);ctx.lineTo(-sz*.7,-sz*.6);ctx.lineTo(-sz*.7,sz*.6);ctx.closePath();ctx.fill();ctx.restore();}
+function strokeWay(w,color,lw,dash){ctx.beginPath();w.pts.forEach(function(p,i){var q=P(p[0],p[1]);i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]);});ctx.strokeStyle=color;ctx.lineWidth=lw;ctx.setLineDash(dash||[]);ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke();ctx.setLineDash([]);}
+function label(t,x,y,col){ctx.font='500 11px '+C.fm;var w=ctx.measureText(t).width;
+  ctx.fillStyle=C.panel2;ctx.globalAlpha=.85;ctx.fillRect(x-3,y-10,w+6,15);ctx.globalAlpha=1;ctx.fillStyle=col;ctx.fillText(t,x,y);}
+function draw(){
+  if(!R.length||!cv.clientWidth)return;
+  var W=cv.clientWidth,H=cv.clientHeight,s=SC[si],r=R[idx];
+  ctx.clearRect(0,0,W,H);computeView();
+  ctx.strokeStyle=C.grid;ctx.lineWidth=1;
+  var inv=function(px,py){return [(px-view.ox)/view.sc,(view.oy-py)/view.sc];};
+  var a=inv(0,H),b=inv(W,0),g=50;
+  for(var x=Math.ceil(a[0]/g)*g;x<=b[0];x+=g){var p=P(x,0);ctx.beginPath();ctx.moveTo(p[0],0);ctx.lineTo(p[0],H);ctx.stroke();}
+  for(var y=Math.ceil(a[1]/g)*g;y<=b[1];y+=g){var p2=P(0,y);ctx.beginPath();ctx.moveTo(0,p2[1]);ctx.lineTo(W,p2[1]);ctx.stroke();}
+  var inChain={};if(r.chain)r.chain.forEach(function(e){inChain[e.way]=e;});
+  ctx.globalAlpha=.3;s.ways.forEach(function(w){ if(inChain[w.id])strokeWay(w,C.chain,14,null); });ctx.globalAlpha=1;
+  s.ways.forEach(function(w){var c=C.road,lw=4;
+    if(r.match.cur===w.id){c=C['road-hi'];lw=6;}
+    strokeWay(w,c,lw);});
+  if(r.match.best&&r.match.best!==r.match.cur){var bw=SIM.wayById(s,r.match.best);strokeWay(bw,C.warn,3,[6,5]);}
+  s.ways.forEach(function(w){
+    var L=SIM.wlen(w),acc=0,mid=null;
+    for(var i=1;i<w.pts.length;i++){var l=Math.hypot(w.pts[i][0]-w.pts[i-1][0],w.pts[i][1]-w.pts[i-1][1]);
+      if(acc+l>=L/2){var t=(L/2-acc)/l;mid=[w.pts[i-1][0]+(w.pts[i][0]-w.pts[i-1][0])*t,w.pts[i-1][1]+(w.pts[i][1]-w.pts[i-1][1])*t];break;}acc+=l;}
+    var q=P(mid[0],mid[1]);
+    label(w.id+' '+w.limit,q[0]+8,q[1]-10,C.ink);
+    var e=inChain[w.id];if(e){var E=w.pts[w.pts.length-1],pe=P(E[0],E[1]);label((e.cum>=0?'+':'')+Math.round(e.cum)+' m',pe[0]+6,pe[1]+16,C.chain);}
+  });
+  SIM.nodesOf(s).forEach(function(n){var q=P(n.x,n.y);ctx.fillStyle=C.node;ctx.beginPath();ctx.arc(q[0],q[1],7,0,7);ctx.fill();ctx.strokeStyle=C.panel2;ctx.lineWidth=2;ctx.stroke();});
+  for(var k=0;k<=idx;k++){var f=P(R[k].fix.x,R[k].fix.y);ctx.fillStyle=C.fix;ctx.globalAlpha=k===idx?1:.25;ctx.beginPath();ctx.arc(f[0],f[1],k===idx?4.5:2.5,0,7);ctx.fill();}
+  ctx.globalAlpha=1;
+  var tp=P(r.truth.x,r.truth.y),fp=P(r.fix.x,r.fix.y);
+  ctx.strokeStyle=C.fix;ctx.lineWidth=1;ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(tp[0],tp[1]);ctx.lineTo(fp[0],fp[1]);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle=C.car;arrow(tp[0],tp[1],(r.truth.hd-90)*Math.PI/180,9);
+  ctx.strokeStyle=C.fix;ctx.lineWidth=2;ctx.beginPath();ctx.arc(fp[0],fp[1],6,0,7);ctx.stroke();
+}
+
+function update(){
+  var r=R[idx];if(!r)return;
+  $('fixLbl').textContent='fix '+idx+' / '+(R.length-1);
+  markTl();markLog();hud(r);story(r);stateTbl(r);draw();
+}
+sync();load(0);
+})();
+</script>
+</body>
+</html>
