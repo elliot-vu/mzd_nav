@@ -165,9 +165,39 @@ static void test_painter()
     nh_painter_shutdown(&p);
 }
 
+static void test_hud_status()
+{
+    CK(nh_hud_status_update(NH_HUD_UNKNOWN, 0, 8) == NH_HUD_UNKNOWN);      // reply 0 som: chua chot
+    CK(nh_hud_status_update(NH_HUD_UNKNOWN, 0, 59) == NH_HUD_UNKNOWN);
+    CK(nh_hud_status_update(NH_HUD_UNKNOWN, 0, 60) == NH_HUD_ABSENT);
+    CK(nh_hud_status_update(NH_HUD_UNKNOWN, 1, 8) == NH_HUD_PRESENT);
+    CK(nh_hud_status_update(NH_HUD_ABSENT, 1, 90) == NH_HUD_PRESENT);
+    CK(nh_hud_status_update(NH_HUD_PRESENT, 0, 200) == NH_HUD_PRESENT);    // da chot co mat
+    CK(nh_hud_should_poll(NH_HUD_UNKNOWN, 5000, 0, 5000));
+    CK(!nh_hud_should_poll(NH_HUD_UNKNOWN, 4999, 0, 5000));
+    CK(nh_hud_should_poll(NH_HUD_ABSENT, 10000, 0, 5000));
+    CK(!nh_hud_should_poll(NH_HUD_PRESENT, 99999, 0, 5000));
+
+    // absent -> present: ve lai frame hien tai ngay (du prev da cap nhat luc vang)
+    Rec r; r.absent = true; r.nng = false; r.now = 100000;
+    NhSink sk = { &r, s_m1, s_m2, s_ln, s_ns, s_ab, s_ng, s_now };
+    NhPainter p; nh_painter_init(&p, sk);
+    nh::State s; nh::init(&s, 10000); nh::Frame f;
+    call(&s, "POST", "/hud/active", "source=lane", 0);
+    call(&s, "PUT", "/hud/data", "source=lane&turn_event=2&turn_side=1&dist=2000&unit=1&lanes=0400000000000000", 0);
+    nh::resolve(s, &f);
+    nh_painter_step(&p, f, 2, false);
+    nh_painter_step(&p, f, 2, false);
+    CK(r.ev.empty());
+    r.absent = false;
+    nh_painter_step(&p, f, 2, false);
+    CK(count(r, "m1") >= 1 && count(r, "m2") >= 1);
+    CK(count(r, "ns") == 1 && count(r, "ln 4") >= 1);
+}
+
 int main()
 {
-    test_http(); test_merge(); test_painter();
+    test_http(); test_merge(); test_painter(); test_hud_status();
     printf("navhud_logic_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -25,6 +25,8 @@ typedef struct {
   int rx_active;
   uint16_t cccd[0x18];          /* indexed by handle */
   int h50_done;                  /* H50 AES handshake completed */
+  char h50_spd_street[96];       /* street from CMD 0x02 */
+  int h50_nav_street;            /* last CMD 0x06 carried a street */
   vmhud_proto vm;
 } le_gatt;
 

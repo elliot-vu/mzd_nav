@@ -6,6 +6,7 @@
 // alertdemo) come from usercfg (127.0.0.1:47650; callback on 127.0.0.1:47662). Log: /tmp/btle_svc.log.
 
 #include "single_inst.h"
+#include "ld_reexec.h"
 #include "bt_client.h"
 #include "bt_log.h"
 #include "bt_settings.h"
@@ -55,6 +56,9 @@ void bt_log(const char *lvl, const char *fmt, ...)
 
 int main(int argc, char **argv)
 {
+#if !defined(DA_HOST_STUB) && !defined(NH_HOST_STUB) && !defined(BT_HOST_STUB)
+    ld_reexec_oem(argv);   // truoc khoa single_inst: can LD_LIBRARY_PATH=/jci/lib cho dlopen OEM
+#endif
     for (int i = 1; i + 1 < argc; i += 2)   // host tests only
         if (!strcmp(argv[i], "--log")) g_logpath = argv[i + 1];
     {   /* one instance only: a second copy (restart race, manual start) exits quietly */

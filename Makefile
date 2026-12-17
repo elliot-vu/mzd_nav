@@ -194,7 +194,7 @@ BT_OBJ     := $(BUILD)/bt_obj
 BT_CPP     := $(addprefix $(BT_DIR)/,main.cpp bt_client.cpp bt_settings.cpp vmhud_rx.cpp vmhud_logic.cpp vm_logic.cpp) usercfg/uc_client.cpp $(NH_DIR)/hud_logic.cpp $(NH_DIR)/client/nh_source.cpp
 BT_C       := core/splim_util.c core/splim_config.c core/lane_index.c usercfg/usercfg_logic.c usercfg/usercfg_net.c $(NH_DIR)/nh_http.c
 BT_INC     := -Icore -Iusercfg -I$(NH_DIR) -I$(BT_DIR)
-BT_HOSTDEF := -DNH_PORT=47697 -DUC_PORT=47698 -DBT_CB_PORT=47701 -DBT_UDP_PORT=47702
+BT_HOSTDEF := -DBT_HOST_STUB -DNH_PORT=47697 -DUC_PORT=47698 -DBT_CB_PORT=47701 -DBT_UDP_PORT=47702
 
 btle_svc:
 	$(DRUN) $(TC_IMAGE) make -f Makefile _btle_svc symcheck

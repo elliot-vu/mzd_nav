@@ -50,6 +50,8 @@ void le_gatt_reset(le_gatt *g, const le_gatt_io *io) {
   g->rx_n = g->rx_need = 0;
   g->rx_active = 0;
   g->h50_done = 0;
+  g->h50_spd_street[0] = 0;
+  g->h50_nav_street = 0;
   vmhud_reset(&g->vm);
 }
 
@@ -262,19 +264,6 @@ static void h50_respond(le_gatt *g, const uint8_t *req, uint8_t cmd, const char 
   le_gatt_notify(g, enc, padded);
 }
 
-static void h50_on_speed(le_gatt *g, const uint8_t *payload, size_t plen) {
-  char l[64];
-  int lim;
-  if (plen < 1) return;
-  lim = payload[0];
-  if (lim != g->vm.st.limit) {
-    snprintf(l, sizeof l, "h50: speed limit=%d", lim);
-    glog(g, l);
-  }
-  g->vm.st.limit = lim;
-  if (g->io.vm_state) g->io.vm_state(g->io.u, &g->vm.st);
-}
-
 static void h50_copy_utf8(char *dst, size_t cap, const uint8_t *src, size_t len) {
   size_t k = len;
   if (k > cap - 1) {
@@ -283,6 +272,30 @@ static void h50_copy_utf8(char *dst, size_t cap, const uint8_t *src, size_t len)
   }
   if (k) memcpy(dst, src, k);
   dst[k] = 0;
+}
+
+static void h50_on_speed(le_gatt *g, const uint8_t *payload, size_t plen) {
+  char l[160];
+  int lim;
+  char ns[sizeof g->h50_spd_street];
+  if (plen < 1) return;
+  lim = payload[0];
+  if (lim != g->vm.st.limit) {
+    snprintf(l, sizeof l, "h50: speed limit=%d", lim);
+    glog(g, l);
+  }
+  g->vm.st.limit = lim;
+  ns[0] = 0;
+  if (plen >= 5 && 5 + (size_t)payload[4] <= plen)
+    h50_copy_utf8(ns, sizeof ns, payload + 5, payload[4]);
+  if (strcmp(ns, g->h50_spd_street) != 0) {
+    memcpy(g->h50_spd_street, ns, sizeof ns);
+    snprintf(l, sizeof l, "h50: speed street=%s", ns);
+    glog(g, l);
+    if (!g->h50_nav_street)
+      h50_copy_utf8(g->vm.st.street, sizeof g->vm.st.street, (const uint8_t *)ns, strlen(ns));
+  }
+  if (g->io.vm_state) g->io.vm_state(g->io.u, &g->vm.st);
 }
 
 static void h50_on_nav(le_gatt *g, const uint8_t *p, size_t plen) {
@@ -294,8 +307,13 @@ static void h50_on_nav(le_gatt *g, const uint8_t *p, size_t plen) {
   nlen = p[5];
   g->vm.st.turn[0] = 0;
   g->vm.st.street[0] = 0;
-  if (6 + nlen <= plen)
+  g->h50_nav_street = 0;
+  if (nlen > 0 && 6 + nlen <= plen) {
     h50_copy_utf8(g->vm.st.street, sizeof g->vm.st.street, p + 6, nlen);
+    g->h50_nav_street = g->vm.st.street[0] != 0;
+  }
+  if (!g->h50_nav_street)
+    h50_copy_utf8(g->vm.st.street, sizeof g->vm.st.street, (const uint8_t *)g->h50_spd_street, strlen(g->h50_spd_street));
   snprintf(l, sizeof l, "h50: nav icon=%d dist=%u street=%s", g->vm.st.icon, g->vm.st.nav_dist, g->vm.st.street);
   glog(g, l);
   if (g->io.vm_state) g->io.vm_state(g->io.u, &g->vm.st);

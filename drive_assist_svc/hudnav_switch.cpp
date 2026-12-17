@@ -125,8 +125,15 @@ bool api_open(Api *a)
 {
     if (!a->conn_fn) {
         LOGI("autostreet: opening settings client...");
-        void *h = dlopen("libjcisettings_client.so", RTLD_NOW | RTLD_GLOBAL);
-        LOGI("autostreet: dlopen %s", h ? "ok" : "failed (using RTLD_DEFAULT)");
+        static const char *const kLibs[] = { "libjcisettings_client.so", "/jci/lib/libjcisettings_client.so",
+                                             "/usr/lib/libjcisettings_client.so" };
+        void *h = nullptr;
+        for (size_t i = 0; i < sizeof kLibs / sizeof kLibs[0] && !h; i++) {
+            h = dlopen(kLibs[i], RTLD_NOW | RTLD_GLOBAL);
+            if (!h) { const char *e = dlerror(); LOGW("autostreet: dlopen %s failed: %s", kLibs[i], e ? e : "?"); }
+            else LOGI("autostreet: dlopen %s ok", kLibs[i]);
+        }
+        if (!h) LOGI("autostreet: dlopen failed (using RTLD_DEFAULT)");
         void *scope = h ? h : RTLD_DEFAULT;
         a->conn_fn = reinterpret_cast<ConnectFn>(dlsym(scope, "BLM_SETTINGS_Client_ExtConnect"));
         a->get_fn  = reinterpret_cast<GetFn>(dlsym(scope, "SETTINGS_Client_ExtGet_CHudNavigation"));

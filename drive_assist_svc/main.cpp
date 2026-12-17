@@ -5,6 +5,7 @@
 // to navigation_hud_svc (127.0.0.1:47660) as sources `splim` and `lane`. Log: /tmp/drive_assist_svc.log.
 
 #include "single_inst.h"
+#include "ld_reexec.h"
 #include "da_client.h"
 #include "da_engine.h"
 #include "da_log.h"
@@ -54,6 +55,9 @@ void da_log(const char *lvl, const char *fmt, ...)
 
 int main(int argc, char **argv)
 {
+#if !defined(DA_HOST_STUB) && !defined(NH_HOST_STUB) && !defined(BT_HOST_STUB)
+    ld_reexec_oem(argv);   // truoc khoa single_inst: can LD_LIBRARY_PATH=/jci/lib cho dlopen OEM
+#endif
     for (int i = 1; i + 1 < argc; i += 2)   // host tests only
         if (!strcmp(argv[i], "--log")) g_logpath = argv[i + 1];
     {   /* one instance only: a second copy (restart race, manual start) exits quietly */

@@ -137,6 +137,22 @@ void nh_painter_startup_clear(NhPainter *p, bool carplay_armed)
 
 void nh_painter_step(NhPainter *p, const Frame &f, uint32_t seq, bool carplay_armed)
 {
+    {
+        const bool ab = absent(p);
+        if (p->was_absent && !ab) {
+            // HUD vua xuat hien: quen moi thu da "gui" luc vang mat de ve lai frame hien tai ngay.
+            nh_logf("hud: HUD present -> repainting");
+            memset(&p->prev, 0, sizeof p->prev);
+            p->prev_splim = 0;
+            p->navisig_done = false;
+            p->settle.pend = false;
+            p->msg2_sent = false;
+            p->last_processed = seq - 1;
+            p->was_lane_mode = false;
+            p->was_vm_nav_mode = false;
+        }
+        p->was_absent = ab;
+    }
     if (nh_painter_yield(p, carplay_armed)) {
         if (!p->yielded) nh_logf("hud: native nav (NNG) running -> yielding HUD");
         p->yielded = true;

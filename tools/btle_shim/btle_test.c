@@ -315,6 +315,27 @@ static void test_flow(void) {
     write_h50(0x40, 0x02, (uint8_t[]){0}, 1);
     CHECK(g_vm_calls == c0 + 3 && g_vm_limit == 0);
   }
+  /* H50 CMD 0x02 street name */
+  { uint8_t pl[64]; int c0 = g_vm_calls;
+    static const uint8_t S1[] = {0x3C,0,0,1,0x0A,'X',0xC3,0xB4,'n',' ','T',0xE1,0xBA,0xA3,'o'};
+    static const uint8_t S2[] = {0x32,0,0,1,0x04,'P','h','o','!'};
+    write_h50(0x40, 0x02, S1, sizeof S1);
+    CHECK(g_vm_calls == c0 + 1 && g_vm_limit == 60);
+    CHECK(strcmp(C.gatt.vm.st.street, "X\xC3\xB4n T\xE1\xBA\xA3o") == 0);
+    memset(pl, 0, 6);
+    write_h50(0x40, 0x06, pl, 6);
+    CHECK(strcmp(C.gatt.vm.st.street, "X\xC3\xB4n T\xE1\xBA\xA3o") == 0);
+    pl[5] = 3; memcpy(pl + 6, "Nav", 3);
+    write_h50(0x40, 0x06, pl, 9);
+    CHECK(strcmp(C.gatt.vm.st.street, "Nav") == 0);
+    write_h50(0x40, 0x02, S2, sizeof S2);
+    CHECK(strcmp(C.gatt.vm.st.street, "Nav") == 0 && g_vm_limit == 50);
+    { static const uint8_t B[] = {0x3C,0,0,1,0x14,'a','b','c','d'};
+      write_h50(0x40, 0x02, B, sizeof B);
+      CHECK(g_vm_limit == 60);
+      memset(pl, 0, 6); write_h50(0x40, 0x06, pl, 6);
+      CHECK(C.gatt.vm.st.street[0] == 0); }
+  }
   /* H50 CMD 0x06 NAV: direction + distance + unit + road name */
   {
     static const char STREET[] = "\xc4\x90\xc6\xb0\xe1\xbb\x9dng kh\xc3\xb4ng t\xc3\xaan"; /* "Đường không tên" */

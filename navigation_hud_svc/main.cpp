@@ -4,6 +4,7 @@
 // Ban glibc 2.11 (m3 toolchain): KHONG std::chrono / condition_variable::wait_for; chi pthread.
 // Build host (-DNH_HOST_STUB): D-Bus gia, ghi dong "STUB ..." vao log de smoke test.
 #include "single_inst.h"
+#include "ld_reexec.h"
 #include "nh_http.h"
 #include "nh_merge.h"
 #include "nh_sender.h"
@@ -89,15 +90,27 @@ static void wake_all()
 // OEM libjcidbus + libjcivbsnaviclient: self-resolving thunks (jcidbus/, navigation_hud_svc/jci_vbs_navi_client.*),
 // dlopen khi goi lan dau (process doc lap, khong nam trong jciCARPLAY).
 static void *g_conn = NULL;
-static volatile int g_hud_absent = 0;
+static volatile int g_hud_state = NH_HUD_UNKNOWN;   // NhHudState; ghi tu callback, doc tu sender
+static long long uptime_s()
+{
+    FILE *f = fopen("/proc/uptime", "r");
+    double u = 0;
+    if (f) { if (fscanf(f, "%lf", &u) != 1) u = 0; fclose(f); }
+    return (long long)u;
+}
 static DbusConn g_lane_bus = { -1, 0, { NULL, NULL } };
 static long long g_lane_bus_retry = 0;
 
 extern "C" void nh_dbus_error_cb(void *, void *) { nh_logf("jci: service-bus connection error (non-fatal)"); }
 extern "C" void nh_status_cb(void *, unsigned char status, void *)
 {
-    g_hud_absent = (status == 0);
-    nh_logf("GetHUDStatus reply = %u (%s)", (unsigned)status, status == 0 ? "no HUD" : "HUD present");
+    int old = g_hud_state;
+    long long up = uptime_s();
+    int now = (int)nh_hud_status_update((NhHudState)old, (int)status, up);
+    g_hud_state = now;
+    if (now != old || old == NH_HUD_UNKNOWN)
+        nh_logf("GetHUDStatus reply = %u uptime=%llds -> %s", (unsigned)status, up,
+                now == NH_HUD_PRESENT ? "HUD present" : now == NH_HUD_ABSENT ? "no HUD" : "unknown (too early, still sending)");
 }
 
 static bool jci_setup()
@@ -180,7 +193,14 @@ static int sink_navisig(void *)
     uint8_t v = 1;
     return lane_bus_call("com.jci.vbs.navi.tmc", "NaviSignal", "y", &v, 1);
 }
-static bool sink_absent(void *) { return g_hud_absent != 0; }
+static bool sink_absent(void *) { return g_hud_state == NH_HUD_ABSENT; }
+static void hud_status_poll(long long *last)
+{
+    long long now = splim_now_ms();
+    if (!g_conn || !nh_hud_should_poll((NhHudState)g_hud_state, now, *last, 5000)) return;
+    *last = now;
+    VBS_NAVI_GetHUDStatus(g_conn, (void *)&nh_status_cb, NULL);
+}
 
 static void dest_close()
 {
@@ -204,6 +224,7 @@ static int sink_lanes(void *, const uint8_t b[8])
 }
 static int sink_navisig(void *) { nh_logf("STUB navisig"); return 0; }
 static bool sink_absent(void *) { return false; }
+static void hud_status_poll(long long *) {}
 #endif
 
 // NNG (navi nguyen ban, chi chay khi co the SD ban do): quet /proc, cache 3 s.
@@ -274,6 +295,7 @@ static void *sender_main(void *)
     pthread_mutex_unlock(&g_mu);
     nh_painter_startup_clear(p, armed);
     uint32_t seen_seq = 0, seen_tick = 0;
+    long long hud_poll_ms = splim_now_ms();   // jci_setup() vua hoi 1 lan
     while (!g_stop) {
         nh::Frame f;
         uint32_t seq;
@@ -286,6 +308,7 @@ static void *sender_main(void *)
         armed = g_state.carplay_armed;
         pthread_mutex_unlock(&g_mu);
         if (g_stop) break;
+        hud_status_poll(&hud_poll_ms);
         nh_painter_step(p, f, seq, armed);
     }
     nh_painter_shutdown(p);
@@ -367,6 +390,9 @@ static int listen_loopback()
 
 int main(int argc, char **argv)
 {
+#if !defined(DA_HOST_STUB) && !defined(NH_HOST_STUB) && !defined(BT_HOST_STUB)
+    ld_reexec_oem(argv);   // truoc khoa single_inst: can LD_LIBRARY_PATH=/jci/lib cho dlopen OEM
+#endif
     pthread_t tt, ts;
     int fails = 0;
     for (int i = 1; i + 1 < argc; i += 2) {   // chi de test host
