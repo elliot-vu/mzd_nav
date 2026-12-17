@@ -66,6 +66,8 @@ sh $S current "$F"; [ $? -ne 0 ]; ck $? "file bi tra ve goc: current fail"
 sh $S install "$F" >/dev/null; ck $? "cai lai sau khi file bi tra ve goc"; sh $S uninstall "$F" >/dev/null
 [ "$M0" = "$(md5sum "$F" | awk '{print $1}')" ]; ck $? "cuoi: ve goc"
 rm -f "$F.syshealth.org"
+# --- GUI render/scroll test ---
+if command -v node >/dev/null 2>&1; then node tests/syshealth_ui_test.js || fail=$((fail+1)); else echo "SKIP syshealth_ui: khong co node"; fi
 # --- JS coexistence (node, sandbox vm) ---
 if command -v node >/dev/null 2>&1; then node tests/apps_coexist_test.js || fail=$((fail+1)); else echo "SKIP apps_coexist: khong co node"; fi
 [ $fail = 0 ] && echo "apps_menu test: OK" || { echo "apps_menu test: $fail FAIL"; exit 1; }

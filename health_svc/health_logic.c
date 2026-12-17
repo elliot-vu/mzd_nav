@@ -449,6 +449,12 @@ int hl_restart_gate(long now_ms, int busy, long last_ms)
     return 0;
 }
 
+long hl_collect_interval(long now_ms, long last_req_ms)
+{
+    if (last_req_ms > 0 && now_ms - last_req_ms <= HL_ACTIVE_WINDOW_MS) return HL_ACTIVE_MS;
+    return HL_IDLE_MS;
+}
+
 /* ------------------------------------------------------------------ HTTP */
 HlHttpState hl_http_parse(const char *buf, size_t len, HlReq *r)
 {

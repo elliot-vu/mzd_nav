@@ -80,10 +80,11 @@ mkpayload() {
     cp "$SETROW" "$USB/app/settings-row.sh"
     cp "$(dirname "$SETROW")/apps-menu.sh" "$USB/app/apps-menu.sh"
     for g in js css html; do echo "fake-syshealth-$g" > "$USB/app/syshealth.$g"; done
+    echo fake-png > "$USB/app/sign_44.png"; echo fake-png2 > "$USB/app/sign_none_44.png"
     head -c 4096 /dev/zero > "$USB/app/vn_speed_waze.idx"
     echo lanes > "$USB/app/vn_lanes_waze.idx"
     : > "$USB/app/checksums.txt"
-    for f in libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc health_svc settings-row.sh apps-menu.sh syshealth.js syshealth.css syshealth.html vn_speed_waze.idx vn_lanes_waze.idx; do
+    for f in libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc health_svc settings-row.sh apps-menu.sh syshealth.js syshealth.css syshealth.html sign_44.png sign_none_44.png vn_speed_waze.idx vn_lanes_waze.idx; do
         printf '%s %s %s\n' "$(md5sum "$USB/app/$f" | awk '{print $1}')" "$(wc -c < "$USB/app/$f" | tr -d ' ')" "$f" >> "$USB/app/checksums.txt"
     done
 }
@@ -513,6 +514,7 @@ if [ -f "$ORG7" ] && [ "$(md5sum "$ORG7" | awk '{print $1}')" = 383d7e688256e09b
         runit 1; eq "mzd/$variant: install rc" "$?" 0
         eq "mzd/$variant: marker 1 khoi" "$(cnt syshealth-begin "$JCI/gui/apps/system/js/systemApp.js")" 1
         [ -f "$JCI/gui/apps/syshealth/syshealth.js" ] && ok || bad "mzd/$variant: GUI khong duoc cai"
+        [ -f "$JCI/gui/apps/syshealth/img/sign_44.png" ] && ok || bad "mzd/$variant: PNG bien khong duoc cai"
         eq "mzd/$variant: footprint MZD Tweaks khong doi sau install" "$(mzfoot)" "$MZ0"
         runit 1; eq "mzd/$variant: update rc" "$?" 0
         eq "mzd/$variant: update van 1 khoi" "$(cnt syshealth-begin "$JCI/gui/apps/system/js/systemApp.js")" 1

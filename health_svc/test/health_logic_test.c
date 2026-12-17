@@ -151,6 +151,12 @@ int main(void)
     CK(hl_restart_gate(5000, 0, 1000) == 429);
     CK(hl_restart_gate(1000 + HL_RESTART_GAP_MS, 0, 1000) == 0);
 
+    /* collector pacing */
+    CK(hl_collect_interval(100000, 0) == HL_IDLE_MS);
+    CK(hl_collect_interval(100000, 90000) == HL_ACTIVE_MS);
+    CK(hl_collect_interval(100000, 100000 - HL_ACTIVE_WINDOW_MS) == HL_ACTIVE_MS);
+    CK(hl_collect_interval(100000, 100000 - HL_ACTIVE_WINDOW_MS - 1) == HL_IDLE_MS);
+
     /* HTTP */
     {
         const char *g = "GET /logs?svc=usercfg&lines=5 HTTP/1.1\r\nHost: x\r\n\r\n";

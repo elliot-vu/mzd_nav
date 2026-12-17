@@ -32,7 +32,6 @@
 #endif
 
 #define LOG_MAX (256 * 1024)
-#define COLLECT_MS 1500
 #define MAX_BINS 8
 #define ALERT_POLL_MS 120000
 
@@ -242,10 +241,24 @@ static void collect(void)
     if (b.overflow) ulog("collect: JSON buffer overflow");
 }
 
+/* Paced by API activity: 1.5 s while a request came in the last 30 s, else 20 s (idle, saves CPU).
+ * pid/start-tick restart tracking lives in collect(), so it keeps working (coarser) when idle. */
+static volatile long g_last_req_ms;
+static volatile int g_wake;
+
 static void *collector_main(void *a)
 {
+    long last = splim_now_ms();
     (void)a;
-    while (!g_stop) { collect(); splim_sleep_ms(COLLECT_MS); }
+    while (!g_stop) {
+        long now = splim_now_ms();
+        if (g_wake || now - last >= hl_collect_interval(now, g_last_req_ms)) {
+            g_wake = 0;
+            collect();
+            last = splim_now_ms();
+        }
+        splim_sleep_ms(100);
+    }
     return NULL;
 }
 
@@ -354,6 +367,18 @@ static void h_services(int c)
     long age, t;
     const char *names[] = { "idle", "running", "ok", "failed" };
     HlBuf b;
+    {   /* idle data may be stale: wake the collector and wait (<= 2.5 s) for a fresh snapshot */
+        long t0 = splim_now_ms(), seen;
+        pthread_mutex_lock(&g_cmu); seen = g_cache_ms; pthread_mutex_unlock(&g_cmu);
+        if (seen && t0 - seen > 3000) {
+            long cur = seen;
+            g_wake = 1;
+            while (cur == seen && splim_now_ms() - t0 < 2500) {
+                splim_sleep_ms(50);
+                pthread_mutex_lock(&g_cmu); cur = g_cache_ms; pthread_mutex_unlock(&g_cmu);
+            }
+        }
+    }
     pthread_mutex_lock(&g_cmu);
     memcpy(svc, g_cache, sizeof svc);
     age = g_cache_ms ? splim_now_ms() - g_cache_ms : -1;
@@ -470,6 +495,7 @@ static void handle(int c)
     if (n == 0) return;
     if (st != HL_HTTP_OK) { reply(c, 400, "{\"error\":\"bad request\"}"); return; }
     if (!strcmp(rq.method, "OPTIONS")) { reply(c, 204, ""); return; }
+    if (strcmp(rq.path, "/ack")) g_last_req_ms = splim_now_ms();
     if (!strcmp(rq.path, "/services")) { if (strcmp(rq.method, "GET")) reply(c, 405, "{}"); else h_services(c); }
     else if (!strcmp(rq.path, "/logs")) { if (strcmp(rq.method, "GET")) reply(c, 405, "{}"); else h_logs(c, &rq); }
     else if (!strcmp(rq.path, "/restart")) { if (strcmp(rq.method, "POST")) reply(c, 405, "{}"); else h_restart(c, &rq); }

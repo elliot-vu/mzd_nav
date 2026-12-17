@@ -1472,6 +1472,11 @@ apps_menu_install() { # System Health entry in Applications menu (fail-soft: ski
     for f in syshealth.js syshealth.css syshealth.html; do
         install_file "$f" "$GUIDIR/$f" "" || { log "install $f failed -> skip System Health menu"; return 0; }
     done
+    mkdir -p "$GUIDIR/img" 2>/dev/null || :
+    for f in "$APP"/sign_*.png; do  # bien toc do (fail-soft: thieu anh chi mat nen bien)
+        [ -f "$f" ] || continue
+        install_file "$(basename "$f")" "$GUIDIR/img/$(basename "$f")" "" || log "install $(basename "$f") failed (ignored)"
+    done
     OUT=$(sh "$APPSMENU" install "$SYSAPP" 2>&1)
     log "apps-menu: $OUT"
     sh "$APPSMENU" current "$SYSAPP" >/dev/null 2>&1 || rm -rf "$GUIDIR"
@@ -1703,7 +1708,7 @@ run_install() {
         [ "$f" = "drive_assist_svc" ] && continue
         [ "$f" = "btle_svc" ] && continue
         [ "$f" = "health_svc" ] && continue
-        case "$f" in syshealth.*) continue ;; esac
+        case "$f" in syshealth.*|sign_*.png) continue ;; esac
         [ -f "$APP/$f" ] || continue
         install_file "$f" "$MOD_DIR/$f" "$MOD_DIR/.$f.sig"
     done

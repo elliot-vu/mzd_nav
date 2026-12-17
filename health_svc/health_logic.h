@@ -130,6 +130,13 @@ void hl_service_json(HlBuf *b, int idx, const HlFacts *f, const char *last_log);
 /* 0 allowed, 409 another restart running, 429 same service restarted < HL_RESTART_GAP_MS ago (last_ms 0 = never). */
 int hl_restart_gate(long now_ms, int busy, long last_ms);
 
+/* ---- collector pacing ---- */
+#define HL_ACTIVE_MS 1500        /* collect interval while the GUI is polling */
+#define HL_IDLE_MS 20000         /* collect interval when no request for HL_ACTIVE_WINDOW_MS */
+#define HL_ACTIVE_WINDOW_MS 30000
+/* last_req_ms 0 = never. */
+long hl_collect_interval(long now_ms, long last_req_ms);
+
 /* ---- HTTP (loopback, tiny) ---- */
 typedef struct {
     char method[8];

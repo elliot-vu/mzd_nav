@@ -395,7 +395,7 @@ test: apps_test installer_ui_test core_test lane_test match_test hud_logic_test 
 # ---------------------------------------------------------------- payload cho bộ cài USB
 # Chép sản phẩm build vào installer/app/ rồi tạo lại checksums.txt (md5 size tên) cho các
 # file CÓ MẶT. Index (vn_speed_waze.idx) do scripts/build_index.py sinh (cả tốc độ + làn), đặt thủ công vào installer/app/.
-CKSUM_FILES := libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc health_svc installer_ui ui_index.html ui.css ui.js settings-row.sh apps-menu.sh syshealth.js syshealth.css syshealth.html vn_speed_waze.idx vn_lanes_waze.idx vn_speed_hkt.idx vn_lanes_hkt.idx
+CKSUM_FILES := libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc health_svc installer_ui ui_index.html ui.css ui.js settings-row.sh apps-menu.sh syshealth.js syshealth.css syshealth.html $(notdir $(wildcard apps/syshealth/img/sign_*.png)) vn_speed_waze.idx vn_lanes_waze.idx vn_speed_hkt.idx vn_lanes_hkt.idx
 
 payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc installer_ui
 	@mkdir -p $(APP)
@@ -418,6 +418,7 @@ payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc installer_
 	cp scripts/apps-menu.sh $(APP)/apps-menu.sh
 	chmod 755 $(APP)/apps-menu.sh
 	cp apps/syshealth/syshealth.js apps/syshealth/syshealth.css apps/syshealth/syshealth.html $(APP)/
+	cp apps/syshealth/img/sign_*.png $(APP)/
 	cp scripts/settings-row.sh $(APP)/settings-row.sh
 	chmod 755 $(APP)/settings-row.sh
 	@md5() { if command -v md5sum >/dev/null 2>&1; then md5sum "$$1" | cut -d' ' -f1; else md5 -q "$$1"; fi; }; \
