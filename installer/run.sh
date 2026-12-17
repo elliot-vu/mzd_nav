@@ -80,7 +80,7 @@ MOD_NAME="Mazda HUD (CarPlay + Speed Limit)"
 
 # --- Full-screen UI / progress state (see "Full-screen UI" section below) ---
 UI_MODE=0; UI_DIR=""; UI_STATUS="${HUD_PROGRESS_FILE:-}"; UI_KEEP="$UI_STATUS"; UI_REQ=""; UI_LOG=""
-UI_OPERA=""; UI_HELPER=""; UI_PCT=0; UI_STATE=menu; UI_ACTION=""; UI_STEP=""; UI_MSG=""
+UI_OPERA=""; UI_HELPER=""; UI_GUARD=""; UI_PCT=0; UI_STATE=menu; UI_ACTION=""; UI_STEP=""; UI_MSG=""
 UI_STEPS=""; UI_STEPI=0; UI_COUNT=0; UI_INSTALLED=0; UI_VERSION=""
 UI_DONE=0; UI_TOTAL=1; UI_FIX=1
 UI_STARTED=""; UI_TOTALSEC=""; START_UP=""; END_LOGGED=0
@@ -240,6 +240,7 @@ mkdir -p "$MYDIR/logs" 2>/dev/null || :
 # Pattern only; nothing from MZD Tweaks is touched. Every failure -> UI_MODE stays 0 -> jci-dialog flow.
 # ==============================================================================
 native_surface() { # 9 = normal GUI, 10 = secondary (our page)
+    [ -z "$UI_DIR" ] || [ ! -d "$UI_DIR" ] || date +%s > "$UI_DIR/own" 2>/dev/null
     /usr/bin/dbus-send --address=unix:path=/tmp/dbus_hmi_socket --type=method_call --print-reply \
         --reply-timeout=2000 --dest=com.jci.nativeguictrl /com/jci/nativeguictrl \
         com.jci.nativeguictrl.SetRequiredSurfaces "string:$1" int16:0
@@ -253,7 +254,124 @@ ui_sum_ok() { # $1 = file in $APP: must have a checksums.txt entry and match it
     fi
     return 0
 }
+ui_guard_stop() { # FIRST thing in ui_stop: kill guard subshell + its dbus-monitor (no orphans)
+    [ -z "$UI_GUARD" ] || kill "$UI_GUARD" 2>/dev/null || :
+    if [ -n "$UI_DIR" ] && [ -f "$UI_DIR/mon.pid" ]; then
+        read -r _gm < "$UI_DIR/mon.pid" 2>/dev/null
+        case "$_gm" in ''|*[!0-9]*) ;; *) kill "$_gm" 2>/dev/null || : ;; esac
+    fi
+    UI_GUARD=""
+    ui_popup_kill
+}
+ui_popup_kill() { # close the fallback popup (dialog process + native dialog), idempotent
+    [ -n "$UI_DIR" ] && [ -f "$UI_DIR/popup.pid" ] || return 0
+    read -r _pk < "$UI_DIR/popup.pid" 2>/dev/null
+    case "$_pk" in ''|*[!0-9]*) ;; *) kill "$_pk" 2>/dev/null || : ;; esac
+    killall -q jci-dialog 2>/dev/null || :
+    rm -f "$UI_DIR/popup.pid" "$UI_DIR/popup.res" 2>/dev/null || :
+}
+ui_popup_text() { # current state from the UI status file -> kind|text (kind: menu, run, done)
+    _ps=""; _pp=""; _pst=""; _pa=""
+    [ -f "$UI_STATUS" ] || return 1
+    _ps=$(sed -n 's/^state=//p' "$UI_STATUS" 2>/dev/null | head -n 1)
+    _pp=$(sed -n 's/^pct=//p' "$UI_STATUS" 2>/dev/null | head -n 1)
+    _pst=$(sed -n 's/^step=//p' "$UI_STATUS" 2>/dev/null | head -n 1)
+    _pa=$(sed -n 's/^action=//p' "$UI_STATUS" 2>/dev/null | head -n 1)
+    case "$_pa" in uninstall) _pv=Uninstall ;; logs) _pv="Save Logs" ;; update) _pv=Update ;; *) _pv=Install ;; esac
+    case "$_ps" in
+        menu) echo "menu|Installer is waiting for your choice." ;;
+        running) case "$_pp" in ''|*[!0-9]*) _pp=0 ;; esac
+                 echo "run|$_pv: ${_pp}% $_pst" ;;
+        done) case "$_pa" in logs) echo "done|Logs saved." ;; *) echo "done|$_pv complete, rebooting..." ;; esac ;;
+        *) return 1 ;;
+    esac
+}
+# Fallback popup: native jci-dialog (drawn by the Mazda GUI, stays above CarPlay). Result via $UI_DIR/popup.res.
+ui_popup_show() { # $1 = kind|text; runs the dialog in a background subshell, never blocks the install
+    [ -x /jci/tools/jci-dialog ] || { log "UI: popup skipped (no jci-dialog)"; return 1; }
+    _pk=${1%%|*}; _pt=${1#*|}; rm -f "$UI_DIR/popup.res" 2>/dev/null
+    (
+        case "$_pk" in
+            menu) /jci/tools/jci-dialog --question --title="$MOD_NAME" --text="$_pt" --ok-label="Show installer" --cancel-label="Exit installer" & ;;
+            run) /jci/tools/jci-dialog --question --title="$MOD_NAME" --text="$_pt" --ok-label="Show installer" --cancel-label="Dismiss" & ;;
+            *) /jci/tools/jci-dialog --info --title="$MOD_NAME" --text="$_pt" --no-cancel & ;;
+        esac
+        _pdp=$!
+        echo "$_pdp" > "$UI_DIR/popup.pid"
+        wait "$_pdp"; _prc=$?
+        echo "$_pk $_prc" > "$UI_DIR/popup.res.tmp" && mv -f "$UI_DIR/popup.res.tmp" "$UI_DIR/popup.res"
+    ) >/dev/null 2>&1 &
+    log "UI: fallback popup shown: $_pt"
+    return 0
+}
+# Surface guard: if something else (e.g. CarPlay connecting) takes the screen, put surface 10 back.
+# Event-driven via dbus-monitor when present + a 5 s safety re-assert. Rate-limited / backs off on ping-pong.
+ui_guard_loop() { # runs in a background subshell
+    _gmon="$UI_DIR/mon.out"; _gn=0; _gw0=0; _gwc=0; _gbk=0; _gown=0; _gmp=""
+    _glast=$(date +%s); _greass=0; _gpend=0; _gpt=0; _gpop=0; _gtrig=0
+    : > "$_gmon"
+    if [ -x /usr/bin/dbus-monitor ]; then
+        /usr/bin/dbus-monitor --address unix:path=/tmp/dbus_hmi_socket \
+            "type='method_call',interface='com.jci.nativeguictrl',member='SetRequiredSurfaces'" > "$_gmon" 2>/dev/null &
+        _gmp=$!
+        echo "$_gmp" > "$UI_DIR/mon.pid"
+        trap 'kill "$_gmp" 2>/dev/null; exit 0' 15
+    fi
+    while [ -d "$UI_DIR" ]; do
+        sleep 1 2>/dev/null || :
+        _gnow=$(date +%s); _gforeign=0
+        if [ -s "$_gmon" ]; then
+            _gargs=$(tail -n +$((_gn + 1)) "$_gmon" 2>/dev/null | sed -n 's/^ *string "\(.*\)"$/\1/p')
+            _gn=$(wc -l < "$_gmon" 2>/dev/null | tr -d ' ')
+            [ ! -f "$UI_DIR/own" ] || read -r _gown < "$UI_DIR/own" 2>/dev/null
+            for _ga in $_gargs; do
+                [ "$_ga" != 10 ] || continue
+                [ $((_gnow - _gown)) -gt 2 ] || continue   # echo of our own call
+                log "UI: surface guard: other request \"$_ga\""
+                _gforeign=1; _gpend=1
+                # lost the fight: a foreign request within 5 s after our own re-assert
+                [ "$_greass" -le 0 ] || [ $((_gnow - _greass)) -gt 5 ] || _gtrig=1
+                if [ $((_gnow - _gw0)) -gt 60 ]; then _gw0=$_gnow; _gwc=0; fi
+                _gwc=$((_gwc + 1))
+                if [ "$_gwc" -gt 10 ] && [ "$_gbk" = 0 ]; then _gbk=1; log "UI: surface guard: >10 foreign requests/60 s, backing off to 15 s"; _gtrig=1; fi
+            done
+        fi
+        _gint=3; _gtmo=5
+        if [ "$_gbk" = 1 ]; then _gint=15; _gtmo=15; fi
+        if [ "$_gforeign" = 1 ] || [ $((_gnow - _glast)) -ge "$_gtmo" ]; then
+            [ $((_gnow - _glast)) -ge "$_gint" ] || continue
+            native_surface 10 >/dev/null 2>&1 || :
+            _glast=$(date +%s)
+            [ "$_gpend" != 1 ] || { _greass=$_glast; _gpend=0; }
+        fi
+        # popup result (Show installer / Exit installer)
+        if [ "$_gpop" = 1 ] && [ -f "$UI_DIR/popup.res" ]; then
+            read -r _gpk _gprc < "$UI_DIR/popup.res" 2>/dev/null
+            rm -f "$UI_DIR/popup.res" "$UI_DIR/popup.pid" 2>/dev/null; _gpop=0
+            if [ "$_gpk" != done ] && [ "$_gprc" = 0 ]; then
+                log "UI: popup: show installer"
+                _gw0=$_gnow; _gwc=0; _gbk=0; _greass=0; _gtrig=0
+                native_surface 10 >/dev/null 2>&1 || :
+                _glast=$(date +%s)
+            elif [ "$_gpk" = menu ] && [ "$_gprc" = 1 ]; then
+                log "UI: popup: exit installer"
+                [ -z "$UI_REQ" ] || echo exit > "$UI_REQ" 2>/dev/null || :
+            fi
+        fi
+        if [ "$_gtrig" = 1 ]; then
+            _gtrig=0
+            if [ "$_gpop" = 0 ] && [ $((_gnow - _gpt)) -ge 30 ]; then
+                _gpx=$(ui_popup_text) && ui_popup_show "$_gpx" && { _gpop=1; _gpt=$_gnow; }
+            fi
+        fi
+    done
+}
+ui_guard_start() {
+    ui_guard_loop &
+    UI_GUARD=$!
+}
 ui_stop() {
+    ui_guard_stop
     if [ -n "$UI_OPERA" ]; then
         native_surface 9 >/dev/null 2>&1 || :
         kill "$UI_OPERA" 2>/dev/null || :
@@ -326,6 +444,7 @@ ui_start() {
     log "UI: page ready"
     native_surface 10 >/dev/null 2>&1 || { log "UI: cannot show surface"; ui_stop; return 1; }
     UI_MODE=1
+    ui_guard_start
     log "UI: started (surface 10)"
     return 0
 }

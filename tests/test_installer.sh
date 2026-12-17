@@ -416,15 +416,18 @@ if [ -x "$UIH" ] && command -v curl >/dev/null && command -v python3 >/dev/null;
     mkdir -p "$SB/bin" "$SB/jcio/opera_home"
     printf '#!/bin/sh\necho "$@" >> "%s/opera.starts"\nwhile :; do /bin/sleep 1; done\n' "$SB" > "$SB/jcio/opera"; chmod 755 "$SB/jcio/opera"
     printf '#!/bin/sh\necho "$@" >> "%s/dbus.calls"\nexit 0\n' "$SB" > "$SB/bin/dbus-send"; chmod 755 "$SB/bin/dbus-send"
+    printf '#!/bin/sh\nexec tail -f -n 0 "%s/mon.feed"\n' "$SB" > "$SB/bin/dbus-monitor"; chmod 755 "$SB/bin/dbus-monitor"; : > "$SB/mon.feed"
     ( cd "$SB/tmp" && python3 -I -c 'import socket; s=socket.socket(socket.AF_UNIX); s.bind("wayland-0")' ) 2>/dev/null
     cp "$UIH" "$USB/app/installer_ui"
     printf '<html><body id="iu" data-t="__TOKEN__"></body></html>\n' > "$USB/app/ui_index.html"; echo "x{}" > "$USB/app/ui.css"; echo "//js" > "$USB/app/ui.js"
     for f in installer_ui ui_index.html ui.css ui.js; do
         printf '%s %s %s\n' "$(md5sum "$USB/app/$f" | awk '{print $1}')" "$(wc -c < "$USB/app/$f" | tr -d ' ')" "$f" >> "$USB/app/checksums.txt"
     done
+    mkdir -p "$JCI/tools"; rm -f "$SB/jcid.calls" "$SB/jcid.rc"
+    printf '#!/bin/sh\necho "$@" >> "%s/jcid.calls"\nwhile [ ! -f "%s/jcid.rc" ]; do /bin/sleep 0.1; done\nrc=$(cat "%s/jcid.rc"); rm -f "%s/jcid.rc"; exit $rc\n' "$SB" "$SB" "$SB" "$SB" > "$JCI/tools/jci-dialog"; chmod 755 "$JCI/tools/jci-dialog"
     sed -e 's#^mount() { return 0; }#mount() { [ -z "$MOUNT_DELAY" ] || /bin/sleep "$MOUNT_DELAY"; return 0; }#' \
         -e 's#^sleep() { return 0; }#sleep() { /bin/sleep 0.2; }#' \
-        -e "s#/jci/opera#$SB/jcio#g" -e "s#/usr/bin/dbus-send#$SB/bin/dbus-send#g" "$USB/run.sh" > "$USB/run_ui.sh"
+        -e "s#/jci/opera#$SB/jcio#g" -e "s#/usr/bin/dbus-send#$SB/bin/dbus-send#g" -e "s#/usr/bin/dbus-monitor#$SB/bin/dbus-monitor#g" "$USB/run.sh" > "$USB/run_ui.sh"
     grep -q "$SB/jcio" "$USB/run_ui.sh" && ok || bad "6c: sed opera"
     RUI="$USB/run_ui.sh"
     uiport() { # doi port-file cua helper; in "PORT TOKEN"
@@ -451,6 +454,33 @@ if [ -x "$UIH" ] && command -v curl >/dev/null && command -v python3 >/dev/null;
     [ -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "6c: instance 2 xoa khoa cua instance 1"
     eq "6c: UI instance 1 con song" "$(uwait '"state":"menu"' 2)" 1
     eq "6c: ready 204" "$(upost ready)" 204
+    # surface guard: dbus-monitor shim chay, yeu cau la (CarPlay) -> guard dat lai surface 10
+    gmon() { ps ax 2>/dev/null | grep "[m]on.feed" | wc -l | tr -d ' '; }
+    i=0; while [ "$(gmon)" = 0 ] && [ $i -lt 50 ]; do /bin/sleep 0.1; i=$((i+1)); done
+    eq "6c: guard: dbus-monitor dang chay" "$(gmon)" 1
+    G0=$(grep -c 'string:10' "$SB/dbus.calls" 2>/dev/null)
+    printf 'method call sender=:1.9 -> dest=com.jci.nativeguictrl member=SetRequiredSurfaces\n   string "10"\n' >> "$SB/mon.feed"
+    /bin/sleep 3; eq "6c: guard: request '10' (echo) bi bo qua" "$(grep -c 'string:10' "$SB/dbus.calls" 2>/dev/null)" "$G0"
+    eq "6c: popup: khong co popup khi chua co request la" "$(cat "$SB/jcid.calls" 2>/dev/null | wc -l | tr -d ' ')" 0
+    printf 'method call sender=:1.9 -> dest=com.jci.nativeguictrl member=SetRequiredSurfaces\n   string "5"\n' >> "$SB/mon.feed"
+    i=0; while [ "$(grep -c 'string:10' "$SB/dbus.calls" 2>/dev/null)" -le "$G0" ] && [ $i -lt 100 ]; do /bin/sleep 0.1; i=$((i+1)); done
+    [ "$(grep -c 'string:10' "$SB/dbus.calls")" -gt "$G0" ] && ok || bad "6c: guard khong dat lai surface 10"
+    grep -rqF 'surface guard: other request "5"' "$SB" 2>/dev/null && ok || bad "6c: guard khong log request la"
+    # fallback popup: 2nd foreign request within 5 s after our re-assert -> native popup (menu state), exactly once
+    eq "6c: popup: chua hien sau 1 request la" "$(cat "$SB/jcid.calls" 2>/dev/null | wc -l | tr -d ' ')" 0
+    /bin/sleep 3   # >2 s: our own re-assert echo is ignored; still <5 s after it
+    printf 'method call sender=:1.9 -> dest=com.jci.nativeguictrl member=SetRequiredSurfaces\n   string "5"\n' >> "$SB/mon.feed"
+    i=0; while [ ! -s "$SB/jcid.calls" ] && [ $i -lt 80 ]; do /bin/sleep 0.1; i=$((i+1)); done
+    eq "6c: popup: hien 1 lan" "$(cat "$SB/jcid.calls" 2>/dev/null | wc -l | tr -d ' ')" 1
+    grep -q 'waiting' "$SB/jcid.calls" && grep -q 'Show installer' "$SB/jcid.calls" && grep -q 'Exit installer' "$SB/jcid.calls" && ok || bad "6c: popup: sai noi dung menu"
+    G1=$(grep -c 'string:10' "$SB/dbus.calls")
+    echo 0 > "$SB/jcid.rc"   # nut "Show installer"
+    i=0; while [ "$(grep -c 'string:10' "$SB/dbus.calls")" -le "$G1" ] && [ $i -lt 100 ]; do /bin/sleep 0.1; i=$((i+1)); done
+    [ "$(grep -c 'string:10' "$SB/dbus.calls")" -gt "$G1" ] && ok || bad "6c: popup: Show installer khong dat lai surface 10"
+    printf 'method call sender=:1.9 -> dest=com.jci.nativeguictrl member=SetRequiredSurfaces\n   string "5"\n' >> "$SB/mon.feed"
+    /bin/sleep 4; printf 'method call sender=:1.9 -> dest=com.jci.nativeguictrl member=SetRequiredSurfaces\n   string "5"\n' >> "$SB/mon.feed"
+    /bin/sleep 4; printf 'method call sender=:1.9 -> dest=com.jci.nativeguictrl member=SetRequiredSurfaces\n   string "5"\n' >> "$SB/mon.feed"
+    /bin/sleep 2; eq "6c: popup: gioi han 30 s (khong hien lai)" "$(cat "$SB/jcid.calls" 2>/dev/null | wc -l | tr -d ' ')" 1
     eq "6c: install 204" "$(upost install)" 204
     # buoc truoc ui_begin cham 2 s (remount) -> status phai la running NGAY (<1.5 s), khong ve menu
     eq "6c: running ngay khi nhan request" "$(uwait '"state":"running"' 1)" 1
@@ -465,6 +495,11 @@ if [ -x "$UIH" ] && command -v curl >/dev/null && command -v python3 >/dev/null;
 $J
 EOF
     wait $APID; eq "6c: install rc" "$?" 0
+    /bin/sleep 1
+    eq "6c: guard: khong con dbus-monitor sau exit" "$(gmon)" 0
+    eq "6c: popup: khong con process jci-dialog" "$(ps ax 2>/dev/null | grep "[t]ools/jci-dialog --question" | wc -l | tr -d ' ')" 0
+    rm -f "$JCI/tools/jci-dialog"; rmdir "$JCI/tools" 2>/dev/null   # runit below must not see a dialog shim
+    eq "6c: guard: surface 9 la lenh cuoi" "$(tail -n 1 "$SB/dbus.calls" | grep -c 'string:9')" 1
     [ ! -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "6c: khoa con sot"
     [ -f "$HOOK" ] && ok || bad "6c: install khong cai .so"
     # khoa cu cua run crash (pid chet) khong duoc chan
@@ -479,7 +514,7 @@ EOF
     [ ! -f "$HOOK" ] && ok || bad "6c: instance trung van cai"
     [ -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "6c: instance trung xoa khoa nguoi khac"
     kill $LIVE 2>/dev/null; rm -rf "$SB/tmp/mazda-hud-installer.lock"
-    rm -f "$USB/run_ui.sh"
+    rm -f "$USB/run_ui.sh" "$JCI/tools/jci-dialog"; rmdir "$JCI/tools" 2>/dev/null
     mksys; mkpayload
 else echo "SKIP 6c: thieu build/installer_ui_host (make installer_ui_host), curl hoac python3"; fi
 
