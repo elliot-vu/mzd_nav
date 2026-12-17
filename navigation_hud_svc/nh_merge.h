@@ -58,11 +58,14 @@ bool expire(State *st, long long now_ms);
 //   POST /hud/active|/hud/deactive  body source=<carplay|vietmap|lane|splim>
 //   PUT  /hud/data    body source=..&field=..  (409 neu nguon chua active, 400 neu truong khong thuoc nguon)
 //   GET  /hud/snapshot
+//   GET  /hud/sources   (per-source raw data, <src>.<field>=value)
 int handle(State *st, const char *method, const char *path, const char *body, long long now_ms,
            char *out, size_t cap, bool *changed);
 
 // Van ban snapshot (cung noi dung GET /hud/snapshot).
 void snapshot_text(const State &st, char *out, size_t cap);
+// GET /hud/sources: raw latest data per source (carplay/vietmap/lane/splim) + active flag + age of last request.
+void sources_text(const State &st, long long now_ms, char *out, size_t cap);
 
 } // namespace nh
 #endif

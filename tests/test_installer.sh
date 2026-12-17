@@ -62,7 +62,8 @@ C
 }
 mkmaster() { printf '<cfg>\n<name>NaviSupported</name><value>FALSE</value>\n</cfg>\n' > "$ETC/devmgr_config_master.xml"; }
 mksys() {
-    rm -rf "$DP" "$JCI/sm" "$ETC"; mkdir -p "$DP" "$JCI/sm" "$ETC" "$JCI/gui/apps/vehsettings/js"
+    rm -rf "$DP" "$JCI/sm" "$ETC"; mkdir -p "$DP" "$JCI/sm" "$ETC" "$JCI/gui/apps/vehsettings/js" "$JCI/gui/apps/system/js"
+    echo "// not the real systemApp.js" > "$JCI/gui/apps/system/js/systemApp.js"
     mkconf "$JCI/sm/sm.conf"; mkconf "$JCI/sm/sm_WCP.conf"; mkmaster
     echo "// not the real vehsettingsApp.js" > "$JCI/gui/apps/vehsettings/js/vehsettingsApp.js"
     rm -rf "$USB/logs" "$SB/reboots" "$SB/tmp/mazda-hud-installer.lock"
@@ -75,11 +76,14 @@ mkpayload() {
     printf '#!/bin/sh\necho fake-navhud-v1\n' > "$USB/app/navigation_hud_svc"
     printf '#!/bin/sh\necho fake-da-v1\n' > "$USB/app/drive_assist_svc"
     printf '#!/bin/sh\necho fake-bs-v1\n' > "$USB/app/btle_svc"
+    printf '#!/bin/sh\necho fake-hs-v1\n' > "$USB/app/health_svc"
     cp "$SETROW" "$USB/app/settings-row.sh"
+    cp "$(dirname "$SETROW")/apps-menu.sh" "$USB/app/apps-menu.sh"
+    for g in js css html; do echo "fake-syshealth-$g" > "$USB/app/syshealth.$g"; done
     head -c 4096 /dev/zero > "$USB/app/vn_speed_waze.idx"
     echo lanes > "$USB/app/vn_lanes_waze.idx"
     : > "$USB/app/checksums.txt"
-    for f in libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc settings-row.sh vn_speed_waze.idx vn_lanes_waze.idx; do
+    for f in libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc health_svc settings-row.sh apps-menu.sh syshealth.js syshealth.css syshealth.html vn_speed_waze.idx vn_lanes_waze.idx; do
         printf '%s %s %s\n' "$(md5sum "$USB/app/$f" | awk '{print $1}')" "$(wc -c < "$USB/app/$f" | tr -d ' ')" "$f" >> "$USB/app/checksums.txt"
     done
 }
@@ -121,6 +125,11 @@ for c in sm.conf sm_WCP.conf; do
     has "$c: bs process autorun" 'name="btle_svc" path="'"$DP"'/btle_svc/btle_svc" autorun="yes" retry_count="5" reset_board="no"' "$f"
     [ -s "$DP/btle_svc/backup/$c.orig" ] && ok || bad "$c: thieu bs backup"
     hasnt "$c: bs backup sach" 'name="btle_svc"' "$DP/btle_svc/backup/$c.orig"
+    eq "$c: hs marker x2" "$(cnt '<!--health_svc-->' "$f")" 2
+    eq "$c: hs service x1" "$(cnt 'name="health_svc"' "$f")" 1
+    has "$c: hs process autorun" 'name="health_svc" path="'"$DP"'/health_svc/health_svc" autorun="yes" retry_count="5" reset_board="no"' "$f"
+    [ -s "$DP/health_svc/backup/$c.orig" ] && ok || bad "$c: thieu hs backup"
+    hasnt "$c: hs backup sach" 'name="health_svc"' "$DP/health_svc/backup/$c.orig"
     [ -s "$DP/usercfg/backup/$c.orig" ] && ok || bad "$c: thieu usercfg backup"
     hasnt "$c: usercfg backup sach" 'name="usercfg"' "$DP/usercfg/backup/$c.orig"
     has "$c: reset_board no" 'reset_board="no"' "$f"
@@ -147,6 +156,13 @@ cmp -s "$USB/app/drive_assist_svc" "$DP/drive_assist_svc/drive_assist_svc" && ok
 [ -x "$DP/drive_assist_svc/drive_assist_svc" ] && ok || bad "da khong executable"
 cmp -s "$USB/app/btle_svc" "$DP/btle_svc/btle_svc" && ok || bad "bs binary khong duoc cai"
 [ -x "$DP/btle_svc/btle_svc" ] && ok || bad "bs khong executable"
+cmp -s "$USB/app/health_svc" "$DP/health_svc/health_svc" && ok || bad "hs binary khong duoc cai"
+[ -x "$DP/health_svc/health_svc" ] && ok || bad "hs khong executable"
+[ ! -e "$DP/splimd/health_svc" ] && [ ! -e "$DP/splimd/syshealth.js" ] && ok || bad "hs/gui khong duoc nam trong splimd"
+[ -f "$DP/splimd/apps-menu.sh" ] && ok || bad "apps-menu.sh phai nam trong splimd"
+# systemApp.js gia (khong phai ban goc) -> apps-menu fail-closed: khong sua file, khong cai GUI
+eq "systemApp.js gia khong bi sua" "$(cat "$JCI/gui/apps/system/js/systemApp.js")" "// not the real systemApp.js"
+[ ! -e "$JCI/gui/apps/syshealth" ] && ok || bad "GUI khong duoc cai khi systemApp.js khong khop"
 [ ! -e "$DP/splimd/btle_svc" ] && ok || bad "bs khong duoc nam trong splimd"
 [ ! -e "$DP/splimd/drive_assist_svc" ] && ok || bad "da khong duoc nam trong splimd"
 [ ! -e "$DP/splimd/navigation_hud_svc" ] && ok || bad "navhud khong duoc nam trong splimd"
@@ -259,6 +275,8 @@ f_miss_uc()  { rm -f "$USB/app/usercfg"; }
 f_miss_nh()  { rm -f "$USB/app/navigation_hud_svc"; }
 f_miss_da()  { rm -f "$USB/app/drive_assist_svc"; }
 f_miss_bs()  { rm -f "$USB/app/btle_svc"; }
+f_miss_hs()  { rm -f "$USB/app/health_svc"; }
+f_foreign_hs() { sed 's#<service name="bds"#<service type="process" name="health_svc" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
 f_foreign_bs() { sed 's#<service name="bds"#<service type="process" name="btle_svc" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
 f_foreign_da() { sed 's#<service name="bds"#<service type="process" name="drive_assist_svc" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
 f_foreign_nh() { sed 's#<service name="bds"#<service type="process" name="navigation_hud_svc" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
@@ -285,6 +303,8 @@ failcase "thieu REQUIRED drive_assist_svc" f_miss_da
 failcase "drive_assist_svc la trong sm.conf" f_foreign_da
 failcase "thieu REQUIRED btle_svc" f_miss_bs
 failcase "btle_svc la trong sm.conf" f_foreign_bs
+failcase "thieu REQUIRED health_svc" f_miss_hs
+failcase "health_svc la trong sm.conf" f_foreign_hs
 failcase "REQUIRED rong" f_empty
 failcase "bds LD_PRELOAD la" f_foreign
 failcase "thieu master xml" f_nomaster
@@ -307,12 +327,13 @@ for c in sm.conf sm_WCP.conf; do
     eq "$c: usercfg go" "$(cnt usercfg "$JCI/sm/$c")" 0
     eq "$c: da go" "$(cnt drive_assist_svc "$JCI/sm/$c")" 0
     eq "$c: bs go" "$(cnt btle_svc "$JCI/sm/$c")" 0
+    eq "$c: hs go" "$(cnt health_svc "$JCI/sm/$c")" 0
     eq "$c: navhud go" "$(cnt navigation_hud_svc "$JCI/sm/$c")" 0
     has "$c: reset_board khoi phuc" 'reset_board="yes"' "$JCI/sm/$c"
     cmp -s "$SB/orig.conf" "$JCI/sm/$c" && ok || bad "$c: khong giong goc sau uninstall"
 done
 has "NaviSupported khoi phuc" '<value>FALSE</value>' "$ETC/devmgr_config_master.xml"
-for d in "$DP/splimd" "$DP/cp-hud-mod" "$DP/btle_shim" "$DP/usercfg" "$DP/navigation_hud_svc" "$DP/drive_assist_svc" "$DP/btle_svc"; do
+for d in "$DP/splimd" "$DP/cp-hud-mod" "$DP/btle_shim" "$DP/usercfg" "$DP/navigation_hud_svc" "$DP/drive_assist_svc" "$DP/btle_svc" "$DP/health_svc"; do
     [ ! -e "$d" ] && ok || bad "con sot $d"
 done
 [ ! -e "$HOOK" ] && ok || bad "con sot .so"
@@ -330,6 +351,7 @@ runit 1; eq "vong doi cai lai rc" "$?" 0
 eq "vong doi hook x1" "$(cnt '<!--btle_shim-->' "$JCI/sm/sm.conf")" 1
 eq "vong doi navhud x2" "$(cnt '<!--navigation_hud_svc-->' "$JCI/sm/sm.conf")" 2
 eq "vong doi da x2" "$(cnt '<!--drive_assist_svc-->' "$JCI/sm/sm.conf")" 2
+eq "vong doi hs x2" "$(cnt '<!--health_svc-->' "$JCI/sm/sm.conf")" 2
 eq "vong doi bs x2" "$(cnt '<!--btle_svc-->' "$JCI/sm/sm.conf")" 2
 eq "vong doi usercfg x2" "$(cnt '<!--usercfg-->' "$JCI/sm/sm.conf")" 2
 
@@ -347,6 +369,8 @@ has "diag co navhud entry" 'name="navigation_hud_svc"' "$USB/logs/navigation_hud
 [ -f "$USB/logs/drive_assist_svc_dir.txt" ] && ok || bad "thieu drive_assist_svc_dir.txt"
 has "diag co da entry" 'name="drive_assist_svc"' "$USB/logs/drive_assist_svc_sm_entry.txt"
 [ -f "$USB/logs/btle_svc_dir.txt" ] && ok || bad "thieu btle_svc_dir.txt"
+[ -f "$USB/logs/health_svc_dir.txt" ] && ok || bad "thieu health_svc_dir.txt"
+has "diag co hs entry" 'name="health_svc"' "$USB/logs/health_svc_sm_entry.txt"
 has "diag co bs entry" 'name="btle_svc"' "$USB/logs/btle_svc_sm_entry.txt"
 [ -f "$USB/logs/splimd_dir.txt" ] && ok || bad "thieu splimd_dir.txt"
 eq "save logs khong doi he thong" "$(snap)" "$before"
@@ -354,6 +378,85 @@ eq "save logs khong doi he thong" "$(snap)" "$before"
 # menu thoat
 runit 9; eq "menu thoat rc" "$?" 0
 eq "thoat khong doi" "$(snap)" "$before"
+
+# =================== 6b. Tien do (progress file) ===================
+# Khong co opera trong sandbox -> menu dong; HUD_PROGRESS_FILE/HIST kiem pct (don dieu, cuoi = 100).
+progcheck() { # $1 = nhan, $2 = hist, $3 = status
+    eq "$1: co hist" "$([ -s "$2" ] && echo y)" y
+    mono=$(awk 'NR>1 && $1<prev {bad=1} {prev=$1} END{print bad?"no":"yes"}' "$2")
+    eq "$1: pct don dieu" "$mono" yes
+    eq "$1: pct cuoi 100" "$(tail -1 "$2")" 100
+    big=$(awk '$1>100||$1<0{n++} END{print n+0}' "$2"); eq "$1: pct trong 0..100" "$big" 0
+    pre=$(awk '$1==100{n++} END{print n+0}' "$2"); [ "$pre" -le 2 ] && ok || bad "$1: 100 ghi som ($pre lan)"
+    has "$1: state=done" 'state=done' "$3"
+}
+mksys; mkpayload
+head -c 5242880 /dev/zero > "$USB/app/vn_speed_hkt.idx"   # >4 MB: nhanh copy chunked
+printf '%s %s %s\n' "$(md5sum "$USB/app/vn_speed_hkt.idx" | awk '{print $1}')" 5242880 vn_speed_hkt.idx >> "$USB/app/checksums.txt"
+PH="$SB/prog.hist"; PS="$SB/prog.status"; rm -f "$PH" "$PS"
+HUD_PROGRESS_HIST="$PH" HUD_PROGRESS_FILE="$PS" runit 1; eq "progress install rc" "$?" 0
+progcheck "install" "$PH" "$PS"
+has "install: stepi cuoi" 'installed=1' "$PS"
+rm -f "$PH" "$PS"
+HUD_PROGRESS_HIST="$PH" HUD_PROGRESS_FILE="$PS" runit 2; eq "progress uninstall rc" "$?" 0
+progcheck "uninstall" "$PH" "$PS"
+has "uninstall: installed=0" 'installed=0' "$PS"
+rm -f "$PH" "$PS"; mksys; mkpayload; runit 1
+rm -f "$PH" "$PS"
+HUD_PROGRESS_HIST="$PH" HUD_PROGRESS_FILE="$PS" runit 3; eq "progress logs rc" "$?" 0
+progcheck "logs" "$PH" "$PS"
+
+# =================== 7. Chung song voi MZD Tweaks (footprint gia) ===================
+# MZD Tweaks 2.0.0: /tmp/mnt/data/integration/developer_mode_GuiConfig.js + /data_persist/mzd-tweaks. Ta KHONG duoc dong vao.
+# Tweak "Remove Safety Warnings" doi systemApp.js (md5 f683cb5a...) -> ta van phai cai duoc va go dung.
+ORG7="${SYSAPP_ORG:-$HOME/Downloads/mzd-v74-tweaks-1.0.1/jci-org/systemApp.js.org}"
+RSWP7="${MZD2_RSW_PATCH:-$HOME/Downloads/mzd-v74-tweaks-2.0.0/tweaks/remove-safety-warnings/assets/change.patch}"
+printf 'JCI_SW_VER="cmu150_ADR_74.00.324"\nJCI_SW_VER_PATCH="A"\n' > "$SB/version.ini"; SYSHEALTH_VER_INI="$SB/version.ini"; export SYSHEALTH_VER_INI
+mzfoot() { # footprint cua MZD Tweaks: cksum + cay thu muc
+    { find "$SB/tmp/mnt/data/integration" "$DP/mzd-tweaks" 2>/dev/null | sort
+      find "$SB/tmp/mnt/data/integration" "$DP/mzd-tweaks" -type f 2>/dev/null | sort | while read -r f; do cksum "$f"; done; }
+}
+mkmzd() {
+    mkdir -p "$SB/tmp/mnt/data/integration/mzd-gui-runtime" "$DP/mzd-tweaks/gui-provider"
+    echo "/* developer_mode_GuiConfig (fake boot.js) */" > "$SB/tmp/mnt/data/integration/developer_mode_GuiConfig.js"
+    echo "window.mzdGuiRegistry={api:1,modules:[]};" > "$SB/tmp/mnt/data/integration/mzd-gui-registry.js"
+    echo "/* fake runtime */" > "$SB/tmp/mnt/data/integration/mzd-gui-runtime/runtime.js"
+    echo "x" > "$DP/mzd-tweaks/gui-provider/state"
+}
+if [ -f "$ORG7" ] && [ "$(md5sum "$ORG7" | awk '{print $1}')" = 383d7e688256e09b825ced9e3eb69ee9 ]; then
+    for variant in stock rsw; do
+        mksys; mkpayload; rm -rf "$SB/tmp/mnt"
+        cp "$ORG7" "$JCI/gui/apps/system/js/systemApp.js"
+        if [ "$variant" = rsw ]; then
+            if [ -f "$RSWP7" ] && command -v patch >/dev/null 2>&1; then
+                cp "$JCI/gui/apps/system/js/systemApp.js" "$SB/t.data"; ( cd "$SB" && patch -s t.data < "$RSWP7" >/dev/null 2>&1 ); cp "$SB/t.data" "$JCI/gui/apps/system/js/systemApp.js"
+            else echo "SKIP RSW installer variant"; continue; fi
+        fi
+        PRE_SA=$(md5sum "$JCI/gui/apps/system/js/systemApp.js" | awk '{print $1}')
+        mkmzd; MZ0=$(mzfoot)
+        runit 1; eq "mzd/$variant: install rc" "$?" 0
+        eq "mzd/$variant: marker 1 khoi" "$(cnt syshealth-begin "$JCI/gui/apps/system/js/systemApp.js")" 1
+        [ -f "$JCI/gui/apps/syshealth/syshealth.js" ] && ok || bad "mzd/$variant: GUI khong duoc cai"
+        eq "mzd/$variant: footprint MZD Tweaks khong doi sau install" "$(mzfoot)" "$MZ0"
+        runit 1; eq "mzd/$variant: update rc" "$?" 0
+        eq "mzd/$variant: update van 1 khoi" "$(cnt syshealth-begin "$JCI/gui/apps/system/js/systemApp.js")" 1
+        eq "mzd/$variant: footprint khong doi sau update" "$(mzfoot)" "$MZ0"
+        rm -rf "$USB/logs"; runit 3; eq "mzd/$variant: save logs rc" "$?" 0
+        has "mzd/$variant: diag co md5 systemApp" "systemApp.js md5:" "$USB/logs/mzd_tweaks_coexist.txt"
+        has "mzd/$variant: diag marker" "syshealth marker: present" "$USB/logs/mzd_tweaks_coexist.txt"
+        has "mzd/$variant: diag developer_mode" "present: $SB/tmp/mnt/data/integration/developer_mode_GuiConfig.js" "$USB/logs/mzd_tweaks_coexist.txt"
+        has "mzd/$variant: diag mzd-tweaks dir" "present: $DP/mzd-tweaks" "$USB/logs/mzd_tweaks_coexist.txt"
+        eq "mzd/$variant: footprint khong doi sau save logs" "$(mzfoot)" "$MZ0"
+        runit 2; eq "mzd/$variant: uninstall rc" "$?" 0
+        eq "mzd/$variant: uninstall tra systemApp.js dung ban truoc" "$(md5sum "$JCI/gui/apps/system/js/systemApp.js" | awk '{print $1}')" "$PRE_SA"
+        [ ! -e "$JCI/gui/apps/syshealth" ] && ok || bad "mzd/$variant: con GUI dir"
+        eq "mzd/$variant: footprint khong doi sau uninstall" "$(mzfoot)" "$MZ0"
+        # thu tu nguoc: MZD Tweaks xuat hien SAU khi ta cai, va bi go truoc khi ta go
+        runit 1; rm -rf "$SB/tmp/mnt" "$DP/mzd-tweaks"; runit 2; eq "mzd/$variant: go khi MZD Tweaks da bi go rc" "$?" 0
+        eq "mzd/$variant: ... systemApp.js dung ban truoc" "$(md5sum "$JCI/gui/apps/system/js/systemApp.js" | awk '{print $1}')" "$PRE_SA"
+    done
+else echo "SKIP installer mzd coexist: khong co systemApp.js goc ($ORG7)"; fi
+unset SYSHEALTH_VER_INI
 
 echo "installer: $PASS pass, $FAIL fail"
 [ "$FAIL" -eq 0 ]

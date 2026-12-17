@@ -37,6 +37,10 @@ void nh_client_set_transport(NhTransport t);
 // Log sink (level NH_LOG_*, preformatted message). nullptr = silent.
 void nh_client_set_log(void (*fn)(int level, const char *msg));
 
+// PUT /hud/data outcome counters of this process (read-only diagnostics, e.g. the .so health endpoint).
+struct NhClientStats { unsigned put_ok; unsigned put_fail; int last_put_code; };   // last: 0 none, -1 network
+void nh_client_stats(NhClientStats *out);
+
 // One HTTP call to the service; tracks up/down transitions (logged once each). resp/cap optional.
 int nh_call(const char *method, const char *path, const std::string &body, char *resp = nullptr, size_t cap = 0);
 

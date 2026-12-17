@@ -11,6 +11,7 @@
  *
  * C99/POSIX + pthread. Build xe: musl tĩnh ARMv7 (make usercfg). Host: xem Makefile. */
 #define _GNU_SOURCE
+#include "single_inst.h"
 #include "dbus_wire.h"
 #include "splim_config.h"
 #include "splim_util.h"
@@ -468,6 +469,11 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--dir")) g_dir = argv[i + 1];
         else if (!strcmp(argv[i], "--legacy")) g_legacy = argv[i + 1];
         else if (!strcmp(argv[i], "--log")) g_logpath = argv[i + 1];
+    }
+    {   /* one instance only: a second copy (restart race, manual start) exits quietly */
+        char lk[640];
+        snprintf(lk, sizeof lk, "%s.lock", g_logpath);
+        if (!single_inst_acquire(lk)) { fprintf(stderr, "already running\n"); return 0; }
     }
     signal(SIGPIPE, SIG_IGN);
     snprintf(g_cfgpath, sizeof g_cfgpath, "%s/config", g_dir);

@@ -5,6 +5,7 @@
 // publishes them to navigation_hud_svc (127.0.0.1:47660) as source `vietmap`. Settings (enabled, source,
 // alertdemo) come from usercfg (127.0.0.1:47650; callback on 127.0.0.1:47662). Log: /tmp/btle_svc.log.
 
+#include "single_inst.h"
 #include "bt_client.h"
 #include "bt_log.h"
 #include "bt_settings.h"
@@ -56,6 +57,11 @@ int main(int argc, char **argv)
 {
     for (int i = 1; i + 1 < argc; i += 2)   // host tests only
         if (!strcmp(argv[i], "--log")) g_logpath = argv[i + 1];
+    {   /* one instance only: a second copy (restart race, manual start) exits quietly */
+        char lk[640];
+        snprintf(lk, sizeof lk, "%s.lock", g_logpath);
+        if (!single_inst_acquire(lk)) { fprintf(stderr, "already running\n"); return 0; }
+    }
     signal(SIGPIPE, SIG_IGN);
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);

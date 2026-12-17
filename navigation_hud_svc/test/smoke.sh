@@ -39,6 +39,12 @@ ck "snap limit owner" "$(echo "$S" | grep '^limit_owner=')" "limit_owner=vietmap
 ck "snap limit" "$(echo "$S" | grep '^limit=')" "limit=40"
 ck "snap lanes" "$(echo "$S" | grep '^lanes=')" "lanes=0100000000000000"
 ck "snap street" "$(echo "$S" | grep '^street=')" "street=Le Loi"
+SR=$(curl -s $u/hud/sources)
+ck "sources carplay active" "$(echo "$SR" | grep '^carplay.active=')" "carplay.active=1"
+ck "sources vietmap limit raw" "$(echo "$SR" | grep '^vietmap.limit=')" "vietmap.limit=40"
+ck "sources splim limit raw (hidden but kept)" "$(echo "$SR" | grep '^splim.limit=')" "splim.limit=60"
+ck "sources lane lanes raw" "$(echo "$SR" | grep '^lane.lanes=')" "lane.lanes=0100000000000000"
+ck "sources carplay street raw" "$(echo "$SR" | grep '^carplay.street=')" "carplay.street=Le Loi"
 sleep 0.5
 grep -q 'STUB msg1 icon=[1-9][0-9]* dist=1200 unit=1 limit=40' "$T/log"; ck "msg1 with vietmap limit" $? 0
 grep -q 'STUB lanes 0100000000000000' "$T/log"; ck "lanes sent" $? 0

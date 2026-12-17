@@ -1,0 +1,443 @@
+/* installer_ui - tiny loopback HTTP bridge between the USB installer shell (run.sh) and the
+ * full-screen installer page shown by a secondary Opera. Static musl ARMv7 on the car, plain
+ * C99/POSIX (no pthread, no Lua).
+ *
+ *   installer_ui --www DIR --status FILE --req FILE [--log FILE] [--port-file FILE] [--idle SEC] [--port N]
+ *
+ * Binds 127.0.0.1 only (random port unless --port), random token (from /dev/urandom). Every request
+ * needs the token (query `t=` or header `X-Token:`), else 403. Port + token are written to the
+ * port-file as "PORT TOKEN\n". Endpoints:
+ *   GET  /status        JSON built from the key=value status file written atomically by run.sh
+ *   GET  /, /index.html, /ui.css, /ui.js    page files from --www (fixed whitelist; "__TOKEN__" replaced)
+ *   POST /action        body "a=install|uninstall|logs|reboot|exit|ready"; ready touches <req>.ready,
+ *                       the others atomically write <req> (409 while a previous one is unconsumed)
+ * Exits on a=exit, after --idle seconds without a request (default 900), or when its parent dies. */
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/types.h>
+#include <time.h>
+#include <unistd.h>
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
+
+#define REQ_MAX 4096
+#define BODY_MAX 64
+#define FILE_MAX (256 * 1024)
+#define STATUS_MAX 16384
+
+static const char *g_www, *g_status, *g_req, *g_log, *g_portfile;
+static char g_token[33];
+static volatile sig_atomic_t g_stop;
+
+static void on_sig(int s) { (void)s; g_stop = 1; }
+
+/* ---------------------------------------------------------------- json out */
+typedef struct { char *p; size_t n, cap; } sb_t;
+static void sb_c(sb_t *b, char c) { if (b->n + 1 < b->cap) b->p[b->n++] = c; b->p[b->n] = 0; }
+static void sb_s(sb_t *b, const char *s) { while (*s) sb_c(b, *s++); }
+static void sb_js(sb_t *b, const char *s)
+{
+    char t[8];
+    sb_c(b, '"');
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') { sb_c(b, '\\'); sb_c(b, (char)c); }
+        else if (c == '\n') sb_s(b, "\\n");
+        else if (c == '\t') sb_s(b, "\\t");
+        else if (c < 0x20 || c == 0x7f) { snprintf(t, sizeof t, "\\u%04x", c); sb_s(b, t); }
+        else sb_c(b, (char)c);
+    }
+    sb_c(b, '"');
+}
+
+static int read_file(const char *path, char *buf, size_t cap, size_t *len)
+{
+    int fd = open(path, O_RDONLY);
+    size_t n = 0;
+    ssize_t r;
+    if (fd < 0) return -1;
+    while (n + 1 < cap && (r = read(fd, buf + n, cap - 1 - n)) > 0) n += (size_t)r;
+    close(fd);
+    buf[n] = 0;
+    if (len) *len = n;
+    return 0;
+}
+
+/* key=value lines -> copy of the value (never modifies text); returns 0 when the key is absent. */
+static int kvget(const char *text, const char *key, char *out, size_t cap)
+{
+    size_t kl = strlen(key), n;
+    const char *p = text, *e;
+    while (p && *p) {
+        e = strchr(p, '\n');
+        if (!strncmp(p, key, kl) && p[kl] == '=') {
+            n = e ? (size_t)(e - (p + kl + 1)) : strlen(p + kl + 1);
+            if (n >= cap) n = cap - 1;
+            memcpy(out, p + kl + 1, n);
+            out[n] = 0;
+            return 1;
+        }
+        if (!e) break;
+        p = e + 1;
+    }
+    out[0] = 0;
+    return 0;
+}
+
+static int is_state(const char *s)
+{
+    static const char *ok[] = { "menu", "running", "done", "error", NULL };
+    int i;
+    for (i = 0; ok[i]; i++) if (s && !strcmp(s, ok[i])) return 1;
+    return 0;
+}
+static int is_action(const char *s)
+{
+    static const char *ok[] = { "install", "update", "uninstall", "logs", "reboot", "exit", "", NULL };
+    int i;
+    for (i = 0; ok[i]; i++) if (s && !strcmp(s, ok[i])) return 1;
+    return 0;
+}
+static long num(const char *s, long lo, long hi)
+{
+    long v = 0;
+    int any = 0;
+    for (; s && *s >= '0' && *s <= '9'; s++) { v = v * 10 + (*s - '0'); any = 1; if (v > hi) return hi; }
+    if (!any || v < lo) return lo;
+    return v;
+}
+
+static void tail_lines(sb_t *o, int want)
+{
+    static char buf[8192];
+    size_t n = 0;
+    char *lines[16];
+    int cnt = 0, i;
+    char *p;
+    sb_s(o, "[");
+    if (g_log && read_file(g_log, buf, sizeof buf, &n) == 0) {
+        if (n > 4000) { memmove(buf, buf + n - 4000, 4000); buf[4000] = 0; n = 4000; }
+        for (p = strtok(buf, "\n"); p; p = strtok(NULL, "\n")) {
+            if (!*p) continue;
+            if (cnt == 16) { memmove(lines, lines + 1, sizeof(lines[0]) * 15); cnt = 15; }
+            lines[cnt++] = p;
+        }
+        for (i = cnt > want ? cnt - want : 0; i < cnt; i++) {
+            if (i > (cnt > want ? cnt - want : 0)) sb_c(o, ',');
+            if (strlen(lines[i]) > 160) lines[i][160] = 0;
+            sb_js(o, lines[i]);
+        }
+    }
+    sb_s(o, "]");
+}
+
+/* Build the /status JSON. Missing/garbled status file -> state "wait". */
+static void build_status(sb_t *o)
+{
+    static char raw[STATUS_MAX];
+    char v[512], tmp[16];
+    int have = read_file(g_status, raw, sizeof raw, NULL) == 0;
+    if (!have) raw[0] = 0;
+    sb_s(o, "{\"state\":");
+    kvget(raw, "state", v, sizeof v);
+    sb_js(o, is_state(v) ? v : "wait");
+    sb_s(o, ",\"action\":");
+    kvget(raw, "action", v, sizeof v);
+    sb_js(o, is_action(v) ? v : "");
+    kvget(raw, "pct", v, sizeof v);
+    snprintf(tmp, sizeof tmp, "%ld", num(v, 0, 100));
+    sb_s(o, ",\"pct\":"); sb_s(o, tmp);
+    kvget(raw, "step", v, sizeof v);
+    sb_s(o, ",\"step\":"); sb_js(o, v);
+    kvget(raw, "msg", v, sizeof v);
+    sb_s(o, ",\"msg\":"); sb_js(o, v);
+    kvget(raw, "installed", v, sizeof v);
+    sb_s(o, ",\"installed\":"); sb_s(o, v[0] == '1' ? "true" : "false");
+    kvget(raw, "version", v, sizeof v);
+    sb_s(o, ",\"version\":"); sb_js(o, v);
+    kvget(raw, "stepi", v, sizeof v);
+    snprintf(tmp, sizeof tmp, "%ld", num(v, 0, 99));
+    sb_s(o, ",\"stepi\":"); sb_s(o, tmp);
+    kvget(raw, "countdown", v, sizeof v);
+    snprintf(tmp, sizeof tmp, "%ld", num(v, 0, 999));
+    sb_s(o, ",\"countdown\":"); sb_s(o, tmp);
+    sb_s(o, ",\"steps\":[");
+    if (kvget(raw, "steps", v, sizeof v)) {
+        char *q, *save = NULL;
+        int first = 1;
+        for (q = strtok_r(v, "|", &save); q; q = strtok_r(NULL, "|", &save)) {
+            if (!first) sb_c(o, ',');
+            first = 0;
+            sb_js(o, q);
+        }
+    }
+    sb_s(o, "],\"log_tail\":");
+    tail_lines(o, 4);
+    sb_s(o, "}");
+}
+
+/* ---------------------------------------------------------------- http */
+static int send_all(int fd, const char *p, size_t n)
+{
+    while (n) {
+        ssize_t w = send(fd, p, n, MSG_NOSIGNAL);
+        if (w < 0) { if (errno == EINTR) continue; return -1; }
+        p += w; n -= (size_t)w;
+    }
+    return 0;
+}
+static void reply(int fd, int code, const char *ctype, const char *body, size_t n)
+{
+    char h[256];
+    const char *t = code == 200 ? "OK" : code == 204 ? "No Content" : code == 400 ? "Bad Request" :
+                    code == 403 ? "Forbidden" : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed" :
+                    code == 409 ? "Conflict" : code == 413 ? "Payload Too Large" : "Error";
+    int m = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %lu\r\n"
+                     "Cache-Control: no-store\r\nConnection: close\r\n\r\n", code, t, ctype, (unsigned long)n);
+    if (send_all(fd, h, (size_t)m) == 0 && n) send_all(fd, body, n);
+}
+static void reply_err(int fd, int code) { reply(fd, code, "text/plain", "", 0); }
+
+static int token_ok(const char *query, const char *hdrs)
+{
+    const char *p;
+    if (query) {
+        for (p = query; *p; ) {
+            if ((p == query || p[-1] == '&') && !strncmp(p, "t=", 2) && !strncmp(p + 2, g_token, 32) &&
+                (p[34] == 0 || p[34] == '&')) return 1;
+            p = strchr(p, '&');
+            if (!p) break;
+            p++;
+        }
+    }
+    for (p = hdrs; p && *p; ) {
+        if (!strncasecmp(p, "x-token:", 8)) {
+            p += 8;
+            while (*p == ' ') p++;
+            if (!strncmp(p, g_token, 32) && (p[32] == '\r' || p[32] == '\n' || p[32] == 0)) return 1;
+        }
+        p = strstr(p, "\r\n");
+        if (!p) break;
+        p += 2;
+    }
+    return 0;
+}
+
+static int write_atomic(const char *path, const char *text)
+{
+    char tmp[600];
+    int fd;
+    size_t n = strlen(text);
+    snprintf(tmp, sizeof tmp, "%s.tmp%d", path, (int)getpid());
+    fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return -1;
+    if (write(fd, text, n) != (ssize_t)n) { close(fd); unlink(tmp); return -1; }
+    close(fd);
+    if (rename(tmp, path) != 0) { unlink(tmp); return -1; }
+    return 0;
+}
+
+static void serve_static(int fd, const char *name, const char *ctype)
+{
+    static char buf[FILE_MAX], out[FILE_MAX + 1024];
+    char path[1024];
+    size_t n, i, o = 0, tl = strlen("__TOKEN__");
+    snprintf(path, sizeof path, "%s/%s", g_www, name);
+    if (read_file(path, buf, sizeof buf, &n) != 0) { reply_err(fd, 404); return; }
+    for (i = 0; i < n && o + 40 < sizeof out; ) {
+        if (n - i >= tl && !memcmp(buf + i, "__TOKEN__", tl)) { memcpy(out + o, g_token, 32); o += 32; i += tl; }
+        else out[o++] = buf[i++];
+    }
+    reply(fd, 200, ctype, out, o);
+}
+
+/* returns 1 when the helper must exit */
+static int handle(int fd)
+{
+    char req[REQ_MAX + 1], *hdr_end, *line_end, *query, *sp, *hdrs;
+    size_t got = 0, body_len = 0, have_body;
+    int is_post;
+    char path[256];
+    long clen = -1;
+    const char *p;
+
+    while (got < REQ_MAX) {
+        ssize_t r = recv(fd, req + got, REQ_MAX - got, 0);
+        if (r <= 0) { if (r < 0 && errno == EINTR) continue; break; }
+        got += (size_t)r;
+        req[got] = 0;
+        if (strstr(req, "\r\n\r\n")) break;
+    }
+    req[got] = 0;
+    hdr_end = strstr(req, "\r\n\r\n");
+    if (!hdr_end) { reply_err(fd, got >= REQ_MAX ? 413 : 400); return 0; }
+    *hdr_end = 0;
+    line_end = strstr(req, "\r\n");
+    if (line_end) *line_end = 0;
+    hdrs = line_end ? line_end + 2 : (char *)"";
+    if (!strncmp(req, "GET ", 4)) is_post = 0;
+    else if (!strncmp(req, "POST ", 5)) is_post = 1;
+    else { reply_err(fd, 405); return 0; }
+    sp = strchr(req, ' ') + 1;
+    {
+        char *e = strchr(sp, ' ');
+        size_t l;
+        if (!e || strncmp(e + 1, "HTTP/1.", 7)) { reply_err(fd, 400); return 0; }
+        *e = 0;
+        l = strlen(sp);
+        if (l == 0 || l >= sizeof path || sp[0] != '/') { reply_err(fd, 400); return 0; }
+        memcpy(path, sp, l + 1);
+    }
+    query = strchr(path, '?');
+    if (query) *query++ = 0;
+    if (!token_ok(query, hdrs)) { reply_err(fd, 403); return 0; }
+
+    if (!is_post) {
+        if (!strcmp(path, "/status")) {
+            static char out[STATUS_MAX * 2];
+            sb_t b = { out, 0, sizeof out };
+            build_status(&b);
+            reply(fd, 200, "application/json", out, b.n);
+        } else if (!strcmp(path, "/") || !strcmp(path, "/index.html")) serve_static(fd, "index.html", "text/html; charset=utf-8");
+        else if (!strcmp(path, "/ui.css")) serve_static(fd, "ui.css", "text/css; charset=utf-8");
+        else if (!strcmp(path, "/ui.js")) serve_static(fd, "ui.js", "application/javascript; charset=utf-8");
+        else reply_err(fd, 404);
+        return 0;
+    }
+
+    if (strcmp(path, "/action")) { reply_err(fd, 404); return 0; }
+    for (p = hdrs; p && *p; ) {
+        if (!strncasecmp(p, "content-length:", 15)) {
+            char *end;
+            clen = strtol(p + 15, &end, 10);
+            if (end == p + 15 || clen < 0) clen = -2;
+            break;
+        }
+        p = strstr(p, "\r\n");
+        if (!p) break;
+        p += 2;
+    }
+    if (clen < 0) { reply_err(fd, 400); return 0; }
+    if (clen > BODY_MAX) { reply_err(fd, 413); return 0; }
+    body_len = (size_t)clen;
+    have_body = got - (size_t)(hdr_end + 4 - req);
+    if (have_body > body_len) { reply_err(fd, 400); return 0; }
+    while (have_body < body_len) {
+        ssize_t r = recv(fd, hdr_end + 4 + have_body, body_len - have_body, 0);
+        if (r <= 0) { if (r < 0 && errno == EINTR) continue; reply_err(fd, 400); return 0; }
+        have_body += (size_t)r;
+    }
+    hdr_end[4 + body_len] = 0;
+    {
+        const char *a = hdr_end + 4;
+        char rp[1100];
+        if (strncmp(a, "a=", 2) != 0) { reply_err(fd, 400); return 0; }
+        a += 2;
+        snprintf(rp, sizeof rp, "%s.ready", g_req);
+        if (!strcmp(a, "ready")) {
+            int f = open(rp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+            if (f >= 0) close(f);
+            reply(fd, 204, "text/plain", "", 0);
+            return 0;
+        }
+        if (strcmp(a, "install") && strcmp(a, "update") && strcmp(a, "uninstall") && strcmp(a, "logs") &&
+            strcmp(a, "reboot") && strcmp(a, "exit")) { reply_err(fd, 400); return 0; }
+        if (access(g_req, F_OK) == 0) { reply_err(fd, 409); return 0; }
+        {
+            char line[32];
+            snprintf(line, sizeof line, "%s\n", a);
+            if (write_atomic(g_req, line) != 0) { reply_err(fd, 400); return 0; }
+        }
+        reply(fd, 204, "text/plain", "", 0);
+        return !strcmp(a, "exit");
+    }
+}
+
+static int gen_token(void)
+{
+    unsigned char r[16];
+    int fd = open("/dev/urandom", O_RDONLY), i;
+    ssize_t n = 0;
+    if (fd >= 0) { n = read(fd, r, sizeof r); close(fd); }
+    if (n != (ssize_t)sizeof r) return -1;
+    for (i = 0; i < 16; i++) snprintf(g_token + 2 * i, 3, "%02x", r[i]);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    int i, ls, port = 0, idle = 900, one = 1;
+    struct sockaddr_in a;
+    socklen_t al = sizeof a;
+    pid_t parent = getppid();
+    time_t last;
+    char pf[64];
+
+    for (i = 1; i + 1 < argc; i += 2) {
+        if (!strcmp(argv[i], "--www")) g_www = argv[i + 1];
+        else if (!strcmp(argv[i], "--status")) g_status = argv[i + 1];
+        else if (!strcmp(argv[i], "--req")) g_req = argv[i + 1];
+        else if (!strcmp(argv[i], "--log")) g_log = argv[i + 1];
+        else if (!strcmp(argv[i], "--port-file")) g_portfile = argv[i + 1];
+        else if (!strcmp(argv[i], "--idle")) idle = atoi(argv[i + 1]);
+        else if (!strcmp(argv[i], "--port")) port = atoi(argv[i + 1]);
+        else { fprintf(stderr, "bad arg %s\n", argv[i]); return 2; }
+    }
+    if (!g_www || !g_status || !g_req || port < 0 || port > 65535 || idle < 1) {
+        fprintf(stderr, "usage: installer_ui --www DIR --status FILE --req FILE [--log F] [--port-file F] [--idle S] [--port N]\n");
+        return 2;
+    }
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGTERM, on_sig);
+    signal(SIGINT, on_sig);
+    if (gen_token() != 0) { fprintf(stderr, "no entropy\n"); return 1; }
+    ls = socket(AF_INET, SOCK_STREAM, 0);
+    if (ls < 0) return 1;
+    setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    a.sin_port = htons((unsigned short)port);
+    if (bind(ls, (struct sockaddr *)&a, sizeof a) != 0 || listen(ls, 8) != 0 ||
+        getsockname(ls, (struct sockaddr *)&a, &al) != 0) { perror("bind"); return 1; }
+    snprintf(pf, sizeof pf, "%d %s\n", (int)ntohs(a.sin_port), g_token);
+    if (g_portfile) { if (write_atomic(g_portfile, pf) != 0) return 1; }
+    else fputs(pf, stdout), fflush(stdout);
+    last = time(NULL);
+    while (!g_stop) {
+        fd_set rf;
+        struct timeval tv = { 1, 0 };
+        FD_ZERO(&rf);
+        FD_SET(ls, &rf);
+        if (select(ls + 1, &rf, NULL, NULL, &tv) > 0 && FD_ISSET(ls, &rf)) {
+            int c = accept(ls, NULL, NULL);
+            if (c >= 0) {
+                struct timeval to = { 3, 0 };
+                int quit;
+                setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &to, sizeof to);
+                setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &to, sizeof to);
+                last = time(NULL);
+                quit = handle(c);
+                close(c);
+                if (quit) break;
+            }
+        }
+        if (getppid() != parent) break;
+        if (time(NULL) - last > idle) break;
+    }
+    close(ls);
+    return 0;
+}

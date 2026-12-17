@@ -14,6 +14,8 @@ namespace {
 NhTransport g_transport = nullptr;
 void      (*g_log)(int, const char *) = nullptr;
 std::atomic<bool> g_svc_up(true);   // log transitions only
+std::atomic<unsigned> g_put_ok(0), g_put_fail(0);
+std::atomic<int> g_put_code(0);
 
 void note(bool ok)
 {
@@ -31,6 +33,12 @@ void note(bool ok)
 }  // namespace
 
 void nh_client_set_transport(NhTransport t) { g_transport = t; }
+void nh_client_stats(NhClientStats *o)
+{
+    o->put_ok = g_put_ok.load(std::memory_order_relaxed);
+    o->put_fail = g_put_fail.load(std::memory_order_relaxed);
+    o->last_put_code = g_put_code.load(std::memory_order_relaxed);
+}
 void nh_client_set_log(void (*fn)(int, const char *)) { g_log = fn; }
 
 int nh_call(const char *method, const char *path, const std::string &body, char *resp, size_t cap)
@@ -65,6 +73,8 @@ void nh_source_sync(NhSource &l, bool want, const std::string &body, long long n
     if (body.empty()) return;
     if (body == l.last_body && now - l.last_put < NH_HEARTBEAT_MS) return;
     int code = nh_call("PUT", "/hud/data", std::string("source=") + l.name + body);
+    g_put_code.store(code, std::memory_order_relaxed);
+    if (code == 200) g_put_ok.fetch_add(1, std::memory_order_relaxed); else g_put_fail.fetch_add(1, std::memory_order_relaxed);
     if (code == 200) { l.last_body = body; l.last_put = now; }
     else if (code == 409 || code < 0) { l.sent_active = false; l.last_try = now; }   // lease lost / service restarted
     else {

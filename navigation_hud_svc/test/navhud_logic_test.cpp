@@ -15,7 +15,7 @@ extern "C" void nh_logf(const char *, ...) {}
 
 static int call(nh::State *s, const char *m, const char *p, const char *b, long long now, char *out = NULL)
 {
-    char buf[1100]; bool ch;
+    char buf[2600]; bool ch;
     int c = nh::handle(s, m, p, b, now, buf, sizeof buf, &ch);
     if (out) strcpy(out, buf);
     return c;
@@ -84,8 +84,14 @@ static void test_merge()
     nh::resolve(s, &f);
     CK(f.nav.distance_dec == 900);
     // snapshot
-    char out[1100];
+    char out[2600];
     CK(call(&s, "GET", "/hud/snapshot", "", 20000, out) == 200 && strstr(out, "nav_owner=carplay") && strstr(out, "street=Hi"));
+    // per-source raw data
+    char big[2600];
+    CK(call(&s, "GET", "/hud/sources", "", 21000, big) == 200 && strstr(big, "carplay.active=1") &&
+       strstr(big, "carplay.age_ms=") && strstr(big, "carplay.street=Hi") && strstr(big, "vietmap.active=0") &&
+       strstr(big, "splim.active=0") && strstr(big, "lane.lanes=0000000000000000"));
+    CK(call(&s, "POST", "/hud/sources", "", 21000) == 405);
 }
 
 // ---- painter

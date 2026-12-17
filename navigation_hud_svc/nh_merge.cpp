@@ -230,18 +230,48 @@ void snapshot_text(const State &st, char *out, size_t cap)
              (int)f.nav.distance_dec, (unsigned)f.nav.distance_unit, (unsigned)f.limit, lanes, f.nav.road_name);
 }
 
+// Per-source raw latest data (not the resolved frame): `<src>.<field>=value` lines. age_ms = time since the
+// last request of that source (active/data/heartbeat), -1 if the source never sent one.
+void sources_text(const State &st, long long now_ms, char *out, size_t cap)
+{
+    size_t n = 0;
+    out[0] = 0;
+    for (int i = 0; i < S_COUNT && n + 1 < cap; i++) {
+        const SrcData &d = st.s[i];
+        char lanes[17];
+        for (int k = 0; k < 8; k++) snprintf(lanes + 2 * k, 3, "%02x", d.lanes[k]);
+        long long age = d.seen_ms > 0 || d.active ? now_ms - d.seen_ms : -1;
+        int w = snprintf(out + n, cap - n,
+                 "%s.active=%d\n%s.age_ms=%lld\n%s.has_nav=%d\n%s.turn_event=%u\n%s.turn_side=%u\n%s.turn_angle=%d\n"
+                 "%s.turn_number=%d\n%s.dist=%d\n%s.unit=%u\n%s.has_limit=%d\n%s.limit=%u\n%s.has_lanes=%d\n%s.lanes=%s\n%s.street=%s\n",
+                 kNames[i], d.active ? 1 : 0, kNames[i], age, kNames[i], d.has_nav ? 1 : 0,
+                 kNames[i], (unsigned)d.nav.turn_event, kNames[i], (unsigned)d.nav.turn_side, kNames[i], (int)d.nav.turn_angle,
+                 kNames[i], (int)d.nav.turn_number, kNames[i], (int)d.nav.distance_dec, kNames[i], (unsigned)d.nav.distance_unit,
+                 kNames[i], d.has_limit ? 1 : 0, kNames[i], (unsigned)d.limit, kNames[i], d.has_lanes ? 1 : 0, kNames[i], lanes,
+                 kNames[i], d.nav.road_name);
+        if (w < 0 || (size_t)w >= cap - n) { out[n] = 0; return; }
+        n += (size_t)w;
+    }
+    if (n > 0 && out[n - 1] == '\n') out[n - 1] = 0;
+}
+
 int handle(State *st, const char *method, const char *path, const char *body, long long now,
            char *out, size_t cap, bool *changed)
 {
     Frame before, after;
     int code;
     const bool is_act = !strcmp(path, "/hud/active"), is_deact = !strcmp(path, "/hud/deactive");
-    const bool is_data = !strcmp(path, "/hud/data"), is_snap = !strcmp(path, "/hud/snapshot");
+    const bool is_data = !strcmp(path, "/hud/data"), is_snap = !strcmp(path, "/hud/snapshot"), is_srcs = !strcmp(path, "/hud/sources");
     resolve(*st, &before);
     out[0] = 0;
     if (changed) *changed = false;
-    if (!is_act && !is_deact && !is_data && !is_snap) { snprintf(out, cap, "not found"); return 404; }
+    if (!is_act && !is_deact && !is_data && !is_snap && !is_srcs) { snprintf(out, cap, "not found"); return 404; }
     if (!strcmp(method, "OPTIONS")) return 204;
+    if (is_srcs) {
+        if (strcmp(method, "GET") != 0) { snprintf(out, cap, "method not allowed"); return 405; }
+        sources_text(*st, now, out, cap);
+        return 200;
+    }
     if (is_snap) {
         if (strcmp(method, "GET") != 0) { snprintf(out, cap, "method not allowed"); return 405; }
         snapshot_text(*st, out, cap);

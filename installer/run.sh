@@ -6,6 +6,9 @@
 # (/data_persist/usercfg, HTTP 127.0.0.1:47650, launched by an sm.conf process entry); the .so
 # no longer has a settings client (Vietmap BLE lives in btle_svc).
 # Single menu: Install/Update | Uninstall | Save Logs.
+# UI: when /jci/opera/opera + installer_ui + ui files are present and verified, a full-screen page
+#   (secondary Opera, loopback bridge `installer_ui`) shows the menu and a progress percentage; any failure
+#   falls back to the jci-dialog flow. Progress state is a key=value status file written atomically.
 #   Install/Update: preflight (fail-closed) -> clean legacy splimd/splimctl/autorun
 #                   -> install/update the .so + hook jciCARPLAY / NaviSupported
 #                   -> usercfg program + sm.conf entry (<!--usercfg-->), config migrated/kept
@@ -48,8 +51,15 @@ BSDIR=/data_persist/btle_svc
 BSBIN="$BSDIR/btle_svc"
 BSBAK="$BSDIR/backup"
 BS_MARK='<!--btle_svc-->'
+HSDIR=/data_persist/health_svc
+HSBIN="$HSDIR/health_svc"
+HSBAK="$HSDIR/backup"
+HS_MARK='<!--health_svc-->'
+GUIDIR=/jci/gui/apps/syshealth
+SYSAPP=/jci/gui/apps/system/js/systemApp.js
 MOD_DIR=/data_persist/splimd
 SETROW="$MOD_DIR/settings-row.sh"
+APPSMENU="$MOD_DIR/apps-menu.sh"
 ALERT_BACKUP=/data_persist/mazda-hud-speed-alert.backup
 AUTORUN_DIR=/data_persist/dev/bin
 AUTORUN="$AUTORUN_DIR/autorun"
@@ -58,7 +68,7 @@ OUTFILE=/data_persist/splim
 CPHUD_BAK=/data_persist/libpatch-blmjcicarplay.so.bak_presplimd
 DONE_NOTE=""
 
-REQUIRED="vn_speed_waze.idx settings-row.sh libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc"
+REQUIRED="vn_speed_waze.idx settings-row.sh libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc health_svc apps-menu.sh syshealth.js syshealth.css syshealth.html"
 OPTIONAL="vn_lanes_waze.idx vn_speed_hkt.idx vn_lanes_hkt.idx"
 
 LOCK=/tmp/mazda-hud-installer.lock
@@ -68,8 +78,51 @@ ROOT_CHANGED=0
 LOCKED=0
 MOD_NAME="Mazda HUD (CarPlay + Speed Limit)"
 
-log() { printf '[hud-installer] %s\n' "$*"; }
+# --- Full-screen UI / progress state (see "Full-screen UI" section below) ---
+UI_MODE=0; UI_DIR=""; UI_STATUS="${HUD_PROGRESS_FILE:-}"; UI_KEEP="$UI_STATUS"; UI_REQ=""; UI_LOG=""
+UI_OPERA=""; UI_HELPER=""; UI_PCT=0; UI_STATE=menu; UI_ACTION=""; UI_STEP=""; UI_MSG=""
+UI_STEPS=""; UI_STEPI=0; UI_COUNT=0; UI_INSTALLED=0; UI_VERSION=""
+UI_DONE=0; UI_TOTAL=1; UI_FIX=1
+MODE=""
+
+log() {
+    printf '[hud-installer] %s\n' "$*"
+    [ -z "$UI_LOG" ] || printf '[hud-installer] %s\n' "$*" >> "$UI_LOG" 2>/dev/null || :
+}
+ui_clean() { printf '%s' "$1" | sed 's/\\n/ /g' | tr '\n\r' '  ' | cut -c1-200; }
+ui_write() { # atomic status file (tmp + mv); no-op when neither UI nor progress file is active
+    [ -n "$UI_STATUS" ] || return 0
+    printf 'state=%s\naction=%s\npct=%s\nstep=%s\nmsg=%s\ninstalled=%s\nversion=%s\nstepi=%s\ncountdown=%s\nsteps=%s\n' \
+        "$UI_STATE" "$UI_ACTION" "$UI_PCT" "$UI_STEP" "$UI_MSG" "$UI_INSTALLED" "$UI_VERSION" "$UI_STEPI" "$UI_COUNT" "$UI_STEPS" \
+        > "$UI_STATUS.tmp" 2>/dev/null && mv -f "$UI_STATUS.tmp" "$UI_STATUS" 2>/dev/null || :
+    [ -z "$HUD_PROGRESS_HIST" ] || echo "$UI_PCT" >> "$HUD_PROGRESS_HIST" 2>/dev/null || :
+}
+progress() { # progress PCT "step text": monotonic, clamped 0..100
+    _pp=$1
+    case "$_pp" in ''|*[!0-9]*) _pp=$UI_PCT ;; esac
+    [ "$_pp" -le 100 ] || _pp=100
+    [ "$_pp" -ge "$UI_PCT" ] || _pp=$UI_PCT
+    UI_PCT=$_pp
+    [ -z "$2" ] || UI_STEP=$(ui_clean "$2")
+    ui_write
+}
+ui_stage() { UI_STEPI=$1; progress "$UI_PCT" "$2"; }
+ui_add() { # work done (KB of payload copied, or fixed units); never reports 100 before the end
+    UI_DONE=$((UI_DONE + $1))
+    _pa=$((UI_DONE * 100 / UI_TOTAL))
+    [ "$_pa" -le 99 ] || _pa=99
+    progress "$_pa" "$2"
+}
+ui_fix() { ui_add "$UI_FIX" "$1"; }
+ui_partial() { # KB of the file being copied right now
+    _pq=$(( (UI_DONE + $1) * 100 / UI_TOTAL ))
+    [ "$_pq" -le 99 ] || _pq=99
+    [ "$_pq" -le "$UI_PCT" ] || progress "$_pq"
+}
+ui_sleep() { sleep 0.2 2>/dev/null || sleep 1; }
 message() {
+    UI_MSG=$(ui_clean "$1"); ui_write
+    [ "$UI_MODE" != 1 ] || return 0
     if [ -x /jci/tools/jci-dialog ]; then
         killall -q jci-dialog 2>/dev/null || :
         /jci/tools/jci-dialog --info --title="$MOD_NAME" \
@@ -79,6 +132,7 @@ message() {
     fi
 }
 cleanup() {
+    ui_stop            # ALWAYS give the GUI back (surface 9) and kill opera/helper
     [ -z "$TMP" ] || rm -f "$TMP" 2>/dev/null
     if [ "$ROOT_CHANGED" = 1 ] && [ "$ROOT_WAS_RO" = 1 ]; then
         sync
@@ -90,6 +144,8 @@ cleanup() {
 fail() {
     log "ERROR: $*" >&2
     message "Operation FAILED: $*\nCheck logs/ on the USB drive. No reboot requested."
+    UI_STATE=error; ui_write
+    [ "$UI_MODE" != 1 ] || ui_wait_req exit 120
     sync
     exit 1
 }
@@ -107,10 +163,140 @@ done
 mkdir -p "$MYDIR/logs" 2>/dev/null || :
 
 # ==============================================================================
-# Menu: Install/Update | Uninstall | Save Logs
+# Full-screen UI: secondary Opera (own RAM profile) over the car GUI + loopback bridge installer_ui.
+# Pattern only; nothing from MZD Tweaks is touched. Every failure -> UI_MODE stays 0 -> jci-dialog flow.
 # ==============================================================================
+native_surface() { # 9 = normal GUI, 10 = secondary (our page)
+    /usr/bin/dbus-send --address=unix:path=/tmp/dbus_hmi_socket --type=method_call --print-reply \
+        --reply-timeout=2000 --dest=com.jci.nativeguictrl /com/jci/nativeguictrl \
+        com.jci.nativeguictrl.SetRequiredSurfaces "string:$1" int16:0
+}
+ui_sum_ok() { # $1 = file in $APP: must have a checksums.txt entry and match it
+    _us=$(awk -v f="$1" '$3==f {print $1, $2; exit}' "$APP/checksums.txt" 2>/dev/null)
+    [ -n "$_us" ] || return 1
+    [ "$(wc -c < "$APP/$1" 2>/dev/null | tr -d ' ')" = "${_us#* }" ] || return 1
+    if command -v md5sum >/dev/null 2>&1; then
+        [ "$(md5sum "$APP/$1" 2>/dev/null | awk '{print $1}')" = "${_us%% *}" ] || return 1
+    fi
+    return 0
+}
+ui_stop() {
+    if [ -n "$UI_OPERA" ]; then
+        native_surface 9 >/dev/null 2>&1 || :
+        kill "$UI_OPERA" 2>/dev/null || :
+    fi
+    [ -z "$UI_HELPER" ] || kill "$UI_HELPER" 2>/dev/null || :
+    if [ -n "$UI_OPERA" ]; then
+        sleep 1
+        kill -0 "$UI_OPERA" 2>/dev/null && kill -9 "$UI_OPERA" 2>/dev/null || :
+        native_surface 9 >/dev/null 2>&1 || :
+    fi
+    [ -z "$UI_DIR" ] || rm -rf "$UI_DIR" 2>/dev/null || :
+    UI_DIR=""; UI_OPERA=""; UI_HELPER=""; UI_LOG=""; UI_REQ=""; UI_MODE=0; UI_STATUS="$UI_KEEP"
+}
+ui_req_take() { # consume the request file written by the helper; REQ = its word
+    [ -n "$UI_REQ" ] && [ -f "$UI_REQ" ] || return 1
+    REQ=$(cat "$UI_REQ" 2>/dev/null); rm -f "$UI_REQ"
+    case "$REQ" in install|update|uninstall|logs|reboot|exit) return 0 ;; esac
+    return 1
+}
+ui_wait_req() { # ui_wait_req <word> <max seconds>: wait for that page request (or the helper dying)
+    _uw=$(date +%s)
+    while :; do
+        ui_req_take && [ "$REQ" = "$1" ] && return 0
+        kill -0 "$UI_HELPER" 2>/dev/null || return 1
+        [ $(( $(date +%s) - _uw )) -lt "$2" ] || return 1
+        ui_sleep
+    done
+}
+ui_start() {
+    _uk=$UI_STATUS
+    [ "${HUD_NO_UI:-0}" != 1 ] || return 1
+    [ -x /jci/opera/opera ] && [ -d /jci/opera/opera_home ] && [ -x /usr/bin/dbus-send ] || return 1
+    [ -S "/tmp/${WAYLAND_DISPLAY:-wayland-0}" ] || return 1
+    for _uf in installer_ui ui_index.html ui.css ui.js; do
+        [ -f "$APP/$_uf" ] && [ -s "$APP/$_uf" ] && ui_sum_ok "$_uf" || { log "UI: payload $_uf missing/corrupt -> classic menu"; return 1; }
+    done
+    UI_DIR=$(mktemp -d /tmp/hudui.XXXXXX 2>/dev/null) || return 1
+    UI_STATUS="$UI_DIR/status"; UI_REQ="$UI_DIR/req"; UI_LOG="$UI_DIR/tail.log"
+    mkdir "$UI_DIR/www" && cp "$APP/installer_ui" "$UI_DIR/installer_ui" && chmod 755 "$UI_DIR/installer_ui" &&
+        cp "$APP/ui_index.html" "$UI_DIR/www/index.html" && cp "$APP/ui.css" "$APP/ui.js" "$UI_DIR/www/" &&
+        cp -R /jci/opera/opera_home "$UI_DIR/opera-home" || { log "UI: cannot stage files"; ui_stop; UI_STATUS=$_uk; return 1; }
+    : > "$UI_LOG"
+    UI_STATE=menu; ui_write
+    "$UI_DIR/installer_ui" --www "$UI_DIR/www" --status "$UI_STATUS" --req "$UI_REQ" --log "$UI_LOG" \
+        --port-file "$UI_DIR/port" --idle 900 > "$UI_DIR/helper.log" 2>&1 &
+    UI_HELPER=$!
+    _un=0
+    while [ ! -s "$UI_DIR/port" ] && [ "$_un" -lt 15 ]; do ui_sleep; _un=$((_un + 1)); kill -0 "$UI_HELPER" 2>/dev/null || break; done
+    read -r _uport _utok < "$UI_DIR/port" 2>/dev/null
+    case "$_uport" in ''|*[!0-9]*) log "UI: helper did not start"; ui_stop; return 1 ;; esac
+    case "$_utok" in ''|*[!0-9a-f]*) log "UI: bad helper token"; ui_stop; return 1 ;; esac
+    (
+        export XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}" WAYLAND_IVI_SURFACE_ID=2
+        export OPERA_DIR=/jci/opera/opera_dir OPERA_FONTS=/jci/fonts/CHN FREETYPE_FONT_SET=YES
+        export JCI_HMI_BUS=unix:path=/tmp/dbus_hmi_socket JCI_SERVICE_BUS=unix:path=/tmp/dbus_service_socket
+        export DBUS_SESSION_BUS_ADDRESS=unix:path=/tmp/dbus_hmi_socket DBUS_STARTER_ADDRESS=unix:path=/tmp/dbus_hmi_socket
+        export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/tmp/dbus_service_socket
+        export LD_LIBRARY_PATH="/jci/lib:/jci/opera/3rdpartylibs/freetype:/usr/lib/imx-mm/audio-codec:/usr/lib/imx-mm/parser:/data_persist/dev/lib:${LD_LIBRARY_PATH:-}"
+        export OPERA_HOME="$UI_DIR/opera-home/"
+        cd /jci/opera || exit 1
+        exec /jci/opera/opera --secondary --noWatchdogs -u "http://127.0.0.1:$_uport/index.html?t=$_utok"
+    ) > "$UI_DIR/opera.log" 2>&1 &
+    UI_OPERA=$!
+    _un=0
+    while [ ! -f "$UI_REQ.ready" ]; do
+        kill -0 "$UI_OPERA" 2>/dev/null && kill -0 "$UI_HELPER" 2>/dev/null || { log "UI: opera/helper exited early"; ui_stop; return 1; }
+        [ "$_un" -lt 75 ] || { log "UI: page not ready in 15 s"; ui_stop; return 1; }
+        ui_sleep; _un=$((_un + 1))
+    done
+    native_surface 10 >/dev/null 2>&1 || { log "UI: cannot show surface"; ui_stop; return 1; }
+    UI_MODE=1
+    return 0
+}
+ui_menu() { # wait for the page's choice -> MODE (or exit); helper/opera death -> classic menu
+    UI_STATE=menu; UI_ACTION=""; ui_write
+    _um=$(date +%s)
+    while :; do
+        if ui_req_take; then
+            case "$REQ" in
+                install|update) MODE=$ACT_MODE; return 0 ;;
+                uninstall) MODE=uninstall; return 0 ;;
+                logs) MODE=logs; return 0 ;;
+                exit) exit 0 ;;
+            esac
+        fi
+        if ! kill -0 "$UI_HELPER" 2>/dev/null || ! kill -0 "$UI_OPERA" 2>/dev/null; then
+            log "UI: helper/opera died -> classic menu"; ui_stop; return 0
+        fi
+        [ $(( $(date +%s) - _um )) -lt 900 ] || exit 0
+        ui_sleep
+    done
+}
+ui_begin() { # per-operation step list + work weights (payload KB + fixed units)
+    UI_ACTION=$MODE; UI_STATE=running; UI_PCT=0; UI_DONE=0; UI_STEPI=0
+    _ub=0
+    case "$MODE" in
+        install|update)
+            UI_STEPS="Checking files|HUD library|Services|Bluetooth hook|Speed & lane data|Settings & menu"; _un=13
+            for _uf in $REQUIRED $OPTIONAL; do
+                [ -f "$APP/$_uf" ] || continue
+                _us=$(wc -c < "$APP/$_uf" | tr -d ' ')
+                _ub=$((_ub + ${_us:-0} / 1024))
+            done ;;
+        uninstall)
+            UI_STEPS="Removing services|Applications menu & Settings|HUD library & Bluetooth hook|Cleaning up"; _un=11 ;;
+        *) UI_STEPS=""; _un=1 ;;
+    esac
+    UI_FIX=$((_ub / 40 + 50))
+    UI_TOTAL=$((_ub + _un * UI_FIX))
+    progress 0 "Starting"
+}
+
 ALREADY=0
-{ [ -f "$CPHUD_HOOK" ] || [ -d "$MOD_DIR" ] || [ -f "$BLIB" ] || [ -d "$UCDIR" ] || [ -d "$NHDIR" ] || [ -d "$BSDIR" ]; } && ALREADY=1
+{ [ -f "$CPHUD_HOOK" ] || [ -d "$MOD_DIR" ] || [ -f "$BLIB" ] || [ -d "$UCDIR" ] || [ -d "$NHDIR" ] || [ -d "$BSDIR" ] || [ -d "$HSDIR" ]; } && ALREADY=1
+UI_INSTALLED=$ALREADY
+UI_VERSION=$(awk '$3=="libpatch-blmjcicarplay.so" {print "build " substr($1,1,8); exit}' "$APP/checksums.txt" 2>/dev/null)
 if [ "$ALREADY" = 1 ]; then
     ACT_LBL="Update"; ACT_MODE="update"
     PROMPT_TXT="Already installed. What would you like to do?"
@@ -118,7 +304,17 @@ else
     ACT_LBL="Install"; ACT_MODE="install"
     PROMPT_TXT="What would you like to do?"
 fi
-if [ -x /jci/tools/jci-dialog ]; then
+
+# ==============================================================================
+# Menu: Install/Update | Uninstall | Save Logs (full-screen page, else jci-dialog / terminal)
+# ==============================================================================
+if ui_start; then
+    log "UI: full-screen installer active"
+    ui_menu
+fi
+if [ -n "$MODE" ]; then
+    :
+elif [ -x /jci/tools/jci-dialog ]; then
     killall -q jci-dialog 2>/dev/null || :
     /jci/tools/jci-dialog --3-button-dialog \
         --title="$MOD_NAME" \
@@ -420,8 +616,11 @@ dump_runtime_diag() {
 }
 
 if [ "$MODE" = logs ]; then
+    UI_ACTION=logs; UI_STATE=running; UI_STEPS="Collecting diagnostics|Copying logs"; UI_STEPI=0
+    progress 4 "Collecting diagnostics"
     message "Collecting logs to USB...\nDo not remove the USB drive."
     dump_runtime_diag > "$MYDIR/logs/diag.log" 2>&1
+    UI_STEPI=1; progress 70 "Copying logs"
     [ -f "$MOD_DIR/splimd.log" ] && cp -f "$MOD_DIR/splimd.log" "$MYDIR/logs/splimd.log" 2>/dev/null || :
     [ -f "$MOD_DIR/boot.log" ] && cp -f "$MOD_DIR/boot.log" "$MYDIR/logs/boot.log" 2>/dev/null || :
     [ -f "$MOD_DIR/config" ] && cp -f "$MOD_DIR/config" "$MYDIR/logs/splimd_config.txt" 2>/dev/null || :
@@ -446,6 +645,22 @@ if [ "$MODE" = logs ]; then
     done
     ls -la "$BSDIR" "$BSBAK" > "$MYDIR/logs/btle_svc_dir.txt" 2>&1 || :
     grep -n -B1 -A3 'name="btle_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/btle_svc_sm_entry.txt" 2>&1 || :
+    for f in /tmp/health_svc.log /tmp/health_svc.log.1; do
+        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
+    done
+    ls -la "$HSDIR" "$HSBAK" "$GUIDIR" > "$MYDIR/logs/health_svc_dir.txt" 2>&1 || :
+    grep -n -B1 -A3 'name="health_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/health_svc_sm_entry.txt" 2>&1 || :
+    # Chan doan chung song voi MZD Tweaks (CHI DOC, khong sua gi): systemApp.js md5 + marker cua ta, hook developer-mode, thu muc mzd-tweaks
+    {
+        echo "systemApp.js md5: $(md5sum "$SYSAPP" 2>/dev/null | awk '{print $1}')"
+        if grep -qF 'syshealth-begin' "$SYSAPP" 2>/dev/null; then echo "syshealth marker: present"; else echo "syshealth marker: absent"; fi
+        echo "syshealth begin-marker count: $(grep -cF 'syshealth-begin' "$SYSAPP" 2>/dev/null)"
+        echo "foreign systemApp.js markers (non-syshealth patch hints): $(grep -c 'No More Disclaimer' "$SYSAPP" 2>/dev/null)"
+        for p in /tmp/mnt/data/integration/developer_mode_GuiConfig.js /tmp/mnt/data/integration /data_persist/mzd-tweaks "$SYSAPP.syshealth.org"; do
+            if [ -e "$p" ]; then echo "present: $p"; ls -ld "$p" 2>&1; else echo "absent:  $p"; fi
+        done
+        [ -f /tmp/mnt/data/integration/developer_mode_GuiConfig.js ] && echo "developer_mode_GuiConfig.js md5: $(md5sum /tmp/mnt/data/integration/developer_mode_GuiConfig.js 2>/dev/null | awk '{print $1}')"
+    } > "$MYDIR/logs/mzd_tweaks_coexist.txt" 2>&1 || :
     [ -f "$MOD_DIR/autostreet.state" ] && cp -f "$MOD_DIR/autostreet.state" "$MYDIR/logs/autostreet_state.txt" 2>/dev/null || :
     # Lane-loss GPS log (always on, rotates to .1 at 256KB) + lane-match diagnostic log (dev opt-in via flag $MOD_DIR/lane_log; rotates to .1 at 256KB)
     for f in "$MOD_DIR/lane_match.log" "$MOD_DIR/lane_match.log.1" "$MOD_DIR/lane_loss.log" "$MOD_DIR/lane_loss.log.1"; do
@@ -498,7 +713,13 @@ if [ "$MODE" = logs ]; then
     log "Saved diag.log and logs to $MYDIR/logs/"
     sync
     message "Logs saved to logs/ on USB!\nYou can remove the USB drive (no reboot needed)."
-    sleep 5
+    UI_STATE=done; UI_STEPI=2; UI_MSG="Logs saved to logs/ on the USB drive. You can remove it now (no reboot needed)."
+    progress 100 "Done"
+    if [ "$UI_MODE" = 1 ]; then
+        ui_wait_req exit 120 || :
+    else
+        sleep 5
+    fi
     killall -q jci-dialog 2>/dev/null || :
     exit 0
 fi
@@ -518,6 +739,7 @@ mount -o remount,rw / || fail "Cannot remount root read-write"
 ROOT_CHANGED=1
 ( echo 1 > "/sys/class/gpio/Watchdog Disable/value" ) 2>/dev/null || :
 message "Running $MODE...\nDo not remove the USB drive."
+ui_begin
 
 backup_once() {
     if [ -e "$2" ] || [ -L "$2" ]; then
@@ -543,7 +765,16 @@ lookup_sum() {
     awk -v f="$1" '$3==f {print $1, $2; exit}' "$SUMS"
 }
 
-install_file() { # $1=filename in $APP, $2=dest path, $3=sig file (optional)
+install_file() { # progress wrapper: weight = file size in KB
+    _ifn=$1
+    _ifs=$(wc -c < "$APP/$1" 2>/dev/null | tr -d ' ')
+    _ifkb=$(( ${_ifs:-0} / 1024 ))
+    [ -z "$UI_STATUS" ] || UI_MSG="Copying $1 ($(( _ifkb / 1024 + 1 )) MB)"
+    install_file_do "$@"
+    ui_add "$_ifkb"
+}
+
+install_file_do() { # $1=filename in $APP, $2=dest path, $3=sig file (optional)
     _name="$1"; _dst="$2"; _sig="$3"
     _src="$APP/$_name"
     _dir=$(dirname "$_dst")
@@ -574,7 +805,19 @@ install_file() { # $1=filename in $APP, $2=dest path, $3=sig file (optional)
 
     _stage=$(mktemp "$_dir/.${_name}.XXXXXX") || fail "Cannot stage $_name"
     TMP="$_stage"
-    cp -f "$_src" "$TMP" || fail "Copy $_name failed"
+    if [ -n "$UI_STATUS" ] && [ "${_ifkb:-0}" -gt 4096 ]; then
+        # big file: copy in the background and poll the staged size so the bar moves smoothly
+        cp -f "$_src" "$TMP" &
+        _cpp=$!
+        while kill -0 "$_cpp" 2>/dev/null; do
+            _cps=$(wc -c < "$TMP" 2>/dev/null | tr -d ' ')
+            ui_partial $(( ${_cps:-0} / 1024 ))
+            ui_sleep
+        done
+        wait "$_cpp" || fail "Copy $_name failed"
+    else
+        cp -f "$_src" "$TMP" || fail "Copy $_name failed"
+    fi
     if [ "$HAVE_MD5" = 1 ] && [ -n "$_emd5" ] && [ -n "$_esz" ]; then
         _tsz=$(wc -c < "$TMP" 2>/dev/null | tr -d ' ')
         _tmd5=$(md5sum "$TMP" 2>/dev/null | awk '{print $1}')
@@ -1013,6 +1256,57 @@ bs_backup_conf() {
 }
 
 # ==============================================================================
+# health_svc process entry (sm.conf / sm_WCP.conf): two marked lines inserted right before the
+# bds <service>, i.e. at the same level as an entry that is known to exist and parse.
+# ==============================================================================
+hs_count() { # <conf> -> number of marker lines
+    grep -cF -- "$HS_MARK" "$1" 2>/dev/null || :
+}
+hs_edit() { # <conf> add|del -> new content on stdout
+    awk -v mode="$2" -v mark="$HS_MARK" -v bin="$HSBIN" '
+    function isbds(s) { return (s ~ /<service[[:space:]]/ && s ~ /name[[:space:]]*=[[:space:]]*"bds"/) }
+    index($0, mark) { next }
+    {
+        if (mode=="add" && !done && isbds($0)) {
+            print "    <service type=\"process\" name=\"health_svc\" path=\"" bin "\" autorun=\"yes\" retry_count=\"5\" reset_board=\"no\"> " mark
+            print "    </service> " mark
+            done=1
+        }
+        print
+    }
+    ' "$1"
+}
+hs_apply_edit() { # <conf> add|del  (atomic; verified; conf untouched on doubt)
+    _c=$1; _m=$2
+    _s=$(mktemp "${_c}.uc.XXXXXX") || fail "Cannot stage $_c"
+    TMP="$_s"
+    cp -p "$_c" "$_s" || fail "Cannot preserve permissions: $_c"
+    hs_edit "$_c" "$_m" > "$_s" || fail "Cannot edit $_c"
+    [ -s "$_s" ] || fail "Empty result for $_c"
+    _o=$(grep -c '<service[[:space:]]' "$_c"); _oc=$(grep -c '</service[[:space:]]*>' "$_c")
+    _n=$(grep -c '<service[[:space:]]' "$_s"); _nc=$(grep -c '</service[[:space:]]*>' "$_s")
+    case "$_m" in
+        add) [ "$(hs_count "$_s")" = 2 ] && [ "$_n" = $((_o + 1)) ] && [ "$_nc" = $((_oc + 1)) ] \
+               || fail "health_svc edit verification failed for $_c" ;;
+        del) [ "$(hs_count "$_s")" = 0 ] && [ "$_n" = $((_o - 1)) ] && [ "$_nc" = $((_oc - 1)) ] \
+               || fail "health_svc edit verification failed for $_c" ;;
+    esac
+    grep -q 'name[[:space:]]*=[[:space:]]*"bds"' "$_s" || fail "bds entry lost while editing $_c"
+    mv -f "$_s" "$_c" || fail "Cannot replace $_c"
+    TMP=""
+}
+hs_backup_conf() {
+    _n=$(basename "$1")
+    if [ -e "$HSBAK/$_n.orig" ] || [ -L "$HSBAK/$_n.orig" ]; then
+        [ -f "$HSBAK/$_n.orig" ] && [ -s "$HSBAK/$_n.orig" ] && [ ! -L "$HSBAK/$_n.orig" ] || fail "Invalid backup: $HSBAK/$_n.orig"
+        return 0
+    fi
+    cp -p "$1" "$HSBAK/$_n.orig" || fail "Backup failed: $1"
+    cmp -s "$1" "$HSBAK/$_n.orig" || fail "Backup verification failed: $1"
+    log "Backup: $HSBAK/$_n.orig"
+}
+
+# ==============================================================================
 # Legacy cleanup, Settings row, install / uninstall
 # ==============================================================================
 # Remove the pre-merge architecture (separate splimd daemon, splimctl listener,
@@ -1061,7 +1355,7 @@ settings_row_install() {
         log "settings-row (upgrade): $OUT"
         return 0
     fi
-    if [ -x /jci/tools/jci-dialog ]; then
+    if [ -x /jci/tools/jci-dialog ] && [ "$UI_MODE" != 1 ]; then
         killall -q jci-dialog 2>/dev/null || :
         /jci/tools/jci-dialog --question --title="$MOD_NAME" \
             --text="Add HUD options, including Speed Limit Alert, to\nSettings > AD-Disp?\nRequires firmware 74.00.324A. Uninstall restores the original menu." \
@@ -1076,6 +1370,31 @@ settings_row_install() {
     OUT=$(sh "$SETROW" install "$VEHJS" 2>&1)
     log "settings-row: $OUT"
 }
+apps_menu_install() { # System Health entry in Applications menu (fail-soft: skipped on any mismatch, services still work)
+    [ -f "$SYSAPP" ] || { log "Missing $SYSAPP -> skip System Health menu"; return 0; }
+    chmod +x "$APPSMENU" 2>/dev/null || :
+    if sh "$APPSMENU" current "$SYSAPP" >/dev/null 2>&1; then
+        mkdir -p "$GUIDIR" 2>/dev/null || :
+    elif ! sh "$APPSMENU" check "$SYSAPP" >/dev/null 2>&1; then
+        log "apps-menu check failed -> skipped: $(sh "$APPSMENU" check "$SYSAPP" 2>&1 | tr '\n' ' ')"
+        return 0
+    fi
+    mkdir -p "$GUIDIR" || { log "Cannot create $GUIDIR -> skip System Health menu"; return 0; }
+    for f in syshealth.js syshealth.css syshealth.html; do
+        install_file "$f" "$GUIDIR/$f" "" || { log "install $f failed -> skip System Health menu"; return 0; }
+    done
+    OUT=$(sh "$APPSMENU" install "$SYSAPP" 2>&1)
+    log "apps-menu: $OUT"
+    sh "$APPSMENU" current "$SYSAPP" >/dev/null 2>&1 || rm -rf "$GUIDIR"
+}
+apps_menu_uninstall() {
+    AM="$APPSMENU"; [ -f "$AM" ] || AM="$APP/apps-menu.sh"
+    if [ -f "$AM" ] && [ -f "$SYSAPP" ]; then
+        sh "$AM" uninstall "$SYSAPP" >/dev/null 2>&1 || log "WARN: apps-menu uninstall reported an error"
+    fi
+    rm -rf "$GUIDIR" 2>/dev/null || :
+    log "apps-menu: removed System Health menu entry (if previously added)"
+}
 settings_row_uninstall() {
     SR="$SETROW"; [ -f "$SR" ] || SR="$APP/settings-row.sh"
     [ -f "$SR" ] && [ -f "$VEHJS" ] || return 0
@@ -1085,6 +1404,7 @@ settings_row_uninstall() {
 
 
 run_install() {
+    ui_stage 0 "Checking files"
     # Preflight: everything is verified BEFORE the first change (fail-closed).
     for f in $REQUIRED; do
         [ -f "$APP/$f" ] && [ -s "$APP/$f" ] && [ -r "$APP/$f" ] || fail "Missing/corrupt USB file: app/$f"
@@ -1147,9 +1467,23 @@ run_install() {
         BSHOOK="$BSHOOK $c"
     done
     [ -n "$BSHOOK" ] || fail "No sm.conf with a bds entry found for the btle_svc service"
+    HSHOOK=""
+    for c in $HOOKABLE; do
+        _n=$(grep -cF 'name="health_svc"' "$c" 2>/dev/null || :)
+        _k=$(hs_count "$c")
+        if [ "$_k" = 0 ] && [ "$_n" != 0 ]; then fail "A foreign health_svc service exists in $c; refusing (nothing changed)"; fi
+        [ "$_k" = 2 ] || [ "$_k" = 0 ] || fail "Unexpected health_svc markers in $c ($_k)"
+        HSHOOK="$HSHOOK $c"
+    done
+    [ -n "$HSHOOK" ] || fail "No sm.conf with a bds entry found for the health_svc service"
 
+    ui_fix "Checking files"
+    ui_stage 1 "Installing HUD library"
     legacy_cleanup
+    ui_fix
     cphud_apply            # install/update the .so + hook jciCARPLAY + NaviSupported
+    ui_fix
+    ui_stage 2 "Installing services"
 
     # usercfg: stop a running copy, install atomically, config, then the sm entries (last).
     mkdir -p "$UCDIR" "$UCBAK" || fail "Cannot create $UCDIR"
@@ -1167,6 +1501,7 @@ run_install() {
         fi
     done
 
+    ui_fix
     # navigation_hud_svc: sole owner of the HUD wire (Msg1/Msg2/lanes); stop a running copy, atomic install, then sm entries.
     mkdir -p "$NHDIR" "$NHBAK" || fail "Cannot create $NHDIR"
     pkill -x navigation_hud_svc 2>/dev/null || :
@@ -1182,6 +1517,7 @@ run_install() {
         fi
     done
 
+    ui_fix
     # drive_assist_svc: speed-limit engine + lane guide (publishes to navigation_hud_svc); same atomic install + entry rigor.
     mkdir -p "$DADIR" "$DABAK" || fail "Cannot create $DADIR"
     pkill -x drive_assist_svc 2>/dev/null || :
@@ -1197,6 +1533,7 @@ run_install() {
         fi
     done
 
+    ui_fix
     # btle_svc: Vietmap BLE logic (UDP from libbtle_shim.so -> navigation_hud_svc source `vietmap`); same atomic install + entry rigor.
     mkdir -p "$BSDIR" "$BSBAK" || fail "Cannot create $BSDIR"
     pkill -x btle_svc 2>/dev/null || :
@@ -1212,6 +1549,24 @@ run_install() {
         fi
     done
 
+    ui_fix
+    # health_svc: System Health collector (HTTP 127.0.0.1:47670, read-only except restart/ack); same atomic install + entry rigor.
+    mkdir -p "$HSDIR" "$HSBAK" || fail "Cannot create $HSDIR"
+    pkill -x health_svc 2>/dev/null || :
+    install_file "health_svc" "$HSBIN" "$HSDIR/.health_svc.sig"
+    chmod 0755 "$HSBIN" 2>/dev/null || :
+    for c in $HSHOOK; do
+        hs_backup_conf "$c"
+        if [ "$(hs_count "$c")" = 2 ]; then
+            log "health_svc entry already present in $c (kept)"
+        else
+            hs_apply_edit "$c" add
+            log "Added health_svc service to $c"
+        fi
+    done
+
+    ui_fix
+    ui_stage 3 "Hooking Bluetooth service"
     mkdir -p "$BBAK" || fail "Cannot create $BBAK"
     install_file "libbtle_shim.so" "$BLIB" ""
     chmod 0644 "$BLIB" 2>/dev/null || :
@@ -1248,6 +1603,8 @@ run_install() {
         log "Removed legacy $BTLE_LEGACY"
     fi
 
+    ui_fix
+    ui_stage 4 "Installing speed & lane data"
     mkdir -p "$MOD_DIR" || fail "Cannot create $MOD_DIR"
     for f in $REQUIRED $OPTIONAL; do
         [ "$f" = "libpatch-blmjcicarplay.so" ] && continue
@@ -1256,24 +1613,35 @@ run_install() {
         [ "$f" = "navigation_hud_svc" ] && continue
         [ "$f" = "drive_assist_svc" ] && continue
         [ "$f" = "btle_svc" ] && continue
+        [ "$f" = "health_svc" ] && continue
+        case "$f" in syshealth.*) continue ;; esac
         [ -f "$APP/$f" ] || continue
         install_file "$f" "$MOD_DIR/$f" "$MOD_DIR/.$f.sig"
     done
     chmod +x "$MOD_DIR/settings-row.sh" 2>/dev/null || :
     rm -f "$MOD_DIR/vn_lanes.idx" "$MOD_DIR/.vn_lanes.idx.sig" 2>/dev/null || :  # legacy single lanes idx
 
+    ui_stage 5 "Settings row & Applications menu"
     settings_row_install
+    ui_fix
+    apps_menu_install
+    ui_fix
     DONE_NOTE="\nA reboot is required to load the new HUD library."
     if ! mazda_alert_install; then
         log "WARN: Mazda speed limit alert setup could not be verified"
         DONE_NOTE="$DONE_NOTE\nSet Mazda Speed Limit Alert to Audio & Visual and Alert Threshold to +0 if needed."
     fi
+    ui_fix
     log "$MODE finished"
+    ui_stage 5 "Saving diagnostics"
     dump_runtime_diag
+    ui_fix
 }
 
 run_uninstall() {
+    ui_stage 0 "Removing services"
     legacy_cleanup
+    ui_fix
     for c in $CONFS; do
         [ -f "$c" ] && [ ! -L "$c" ] || continue
         if [ "$(uc_count "$c")" != 0 ]; then
@@ -1287,6 +1655,7 @@ run_uninstall() {
     done
     pkill -x usercfg 2>/dev/null || :
     rm -rf "$UCDIR" || fail "Cannot remove $UCDIR"
+    ui_fix
     for c in $CONFS; do
         [ -f "$c" ] && [ ! -L "$c" ] || continue
         if [ "$(bs_count "$c")" != 0 ]; then
@@ -1298,6 +1667,7 @@ run_uninstall() {
     pkill -x btle_svc 2>/dev/null || :
     rm -rf "$BSDIR" || fail "Cannot remove $BSDIR"
     rm -f /tmp/btle_svc.log /tmp/btle_svc.log.1 2>/dev/null || :
+    ui_fix
     for c in $CONFS; do
         [ -f "$c" ] && [ ! -L "$c" ] || continue
         if [ "$(da_count "$c")" != 0 ]; then
@@ -1309,6 +1679,7 @@ run_uninstall() {
     pkill -x drive_assist_svc 2>/dev/null || :
     rm -rf "$DADIR" || fail "Cannot remove $DADIR"
     rm -f /tmp/drive_assist_svc.log /tmp/drive_assist_svc.log.1 2>/dev/null || :
+    ui_fix
     for c in $CONFS; do
         [ -f "$c" ] && [ ! -L "$c" ] || continue
         if [ "$(nh_count "$c")" != 0 ]; then
@@ -1321,8 +1692,28 @@ run_uninstall() {
     rm -rf "$NHDIR" || fail "Cannot remove $NHDIR"
     rm -f /tmp/navigation_hud_svc.log /tmp/navigation_hud_svc.log.1 2>/dev/null || :
     rm -f /tmp/usercfg.log /tmp/usercfg.log.1 2>/dev/null || :
+    ui_fix
+    ui_stage 1 "Removing Applications menu entry"
+    apps_menu_uninstall
+    ui_fix
+    for c in $CONFS; do
+        [ -f "$c" ] && [ ! -L "$c" ] || continue
+        if [ "$(hs_count "$c")" != 0 ]; then
+            hs_apply_edit "$c" del
+            log "Removed health_svc service from $c"
+        fi
+        grep -qF 'name="health_svc"' "$c" 2>/dev/null && fail "health_svc reference remains in $c"
+    done
+    pkill -x health_svc 2>/dev/null || :
+    rm -rf "$HSDIR" || fail "Cannot remove $HSDIR"
+    rm -f /tmp/health_svc.log /tmp/health_svc.log.1 2>/dev/null || :
+    ui_fix
+    ui_stage 1 "Restoring Settings"
     settings_row_uninstall
+    ui_fix
+    ui_stage 2 "Removing HUD library"
     cphud_apply            # MODE=uninstall: un-hook jciCARPLAY, restore NaviSupported
+    ui_fix
     for c in $CONFS; do
         [ -f "$c" ] && [ ! -L "$c" ] || continue
         grep -q 'name[[:space:]]*=[[:space:]]*"bds"' "$c" 2>/dev/null || continue
@@ -1342,6 +1733,8 @@ run_uninstall() {
         rm -f "$BTLE_LEGACY"
         log "Removed legacy $BTLE_LEGACY"
     fi
+    ui_fix
+    ui_stage 3 "Cleaning up"
     rm -rf "$BDIR" || fail "Cannot remove $BDIR"
     rm -f "$CPHUD_HOOK" "$CPHUD_BAK" || fail "Cannot remove HUD library"
     rmdir "$CPHUD_DIR" 2>/dev/null || :
@@ -1354,6 +1747,7 @@ run_uninstall() {
         log "WARN: Mazda alert restore incomplete; saved $ALERT_BACKUP"
         DONE_NOTE="$DONE_NOTE\nMazda alert settings could not be restored. Check Settings."
     fi
+    ui_fix
     log "uninstall finished"
 }
 
@@ -1370,9 +1764,26 @@ case "$MODE" in
 esac
 sync
 log "$MODE complete; backups retained in /data_persist"
-message "$DONE_LBL complete!$DONE_NOTE\nYou can remove the USB drive.\nRebooting in 5 seconds..."
-sleep 5
-killall -q jci-dialog 2>/dev/null || :
+case "$MODE" in uninstall) UI_INSTALLED=0 ;; *) UI_INSTALLED=1 ;; esac
+UI_STATE=done; UI_STEPI=9
+UI_MSG=$(ui_clean "${DONE_NOTE} You can remove the USB drive.")
+progress 100 "$DONE_LBL complete"
+if [ "$UI_MODE" = 1 ]; then
+    # Page shows "Rebooting in N s" + Reboot now; the reboot itself is still required.
+    _rn=10
+    while [ "$_rn" -gt 0 ]; do
+        UI_COUNT=$_rn; ui_write
+        if ui_req_take && [ "$REQ" = reboot ]; then break; fi
+        kill -0 "$UI_HELPER" 2>/dev/null || break
+        sleep 1
+        _rn=$((_rn - 1))
+    done
+    UI_COUNT=0; ui_write
+else
+    message "$DONE_LBL complete!$DONE_NOTE\nYou can remove the USB drive.\nRebooting in 5 seconds..."
+    sleep 5
+    killall -q jci-dialog 2>/dev/null || :
+fi
 cleanup
 ROOT_CHANGED=0
 LOCKED=0

@@ -201,3 +201,26 @@ bool vmhud_rx_get_nav(VmhudNav *out)
     *out = snap;
     return true;
 }
+
+static void clean_copy(char *dst, size_t cap, const char *src)
+{
+    size_t i = 0;
+    for (; src[i] && i + 1 < cap; i++) dst[i] = (src[i] == ';' || src[i] == '\n' || src[i] == '\r') ? ' ' : src[i];
+    dst[i] = '\0';
+}
+
+void vmhud_rx_health(char *buf, size_t cap)
+{
+    VmhudNav n;
+    char turn[64], street[160];
+    size_t l = strlen(buf);
+    pthread_mutex_lock(&g_mu);
+    n = g_nav;
+    pthread_mutex_unlock(&g_mu);
+    clean_copy(turn, sizeof turn, n.turn);
+    clean_copy(street, sizeof street, n.street);
+    if (l + 1 >= cap) return;
+    snprintf(buf + l, cap - l, ";link=%d;nav_valid=%d;icon=%d;ndist=%ld;turn=%s;street=%s;nav_age_s=%ld",
+             g_link.load(), n.valid, n.icon, n.ndist == 0xFFFFFFFFu ? -1L : (long)n.ndist, turn, street,
+             n.valid && n.at_ms ? (splim_now_ms() - n.at_ms) / 1000 : -1L);
+}

@@ -3,6 +3,7 @@
 // HTTP loopback 127.0.0.1:47660 (nh_merge.h); service hop nhat theo uu tien va ve HUD (nh_sender.h).
 // Ban glibc 2.11 (m3 toolchain): KHONG std::chrono / condition_variable::wait_for; chi pthread.
 // Build host (-DNH_HOST_STUB): D-Bus gia, ghi dong "STUB ..." vao log de smoke test.
+#include "single_inst.h"
 #include "nh_http.h"
 #include "nh_merge.h"
 #include "nh_sender.h"
@@ -296,7 +297,7 @@ static void *sender_main(void *)
 // ---------------------------------------------------------------- HTTP server
 static void reply(int c, int status, const char *body)
 {
-    char out[1200];
+    char out[2800];
     size_t n = nh_http_reply(out, sizeof out, status, body);
     size_t off = 0;
     while (n && off < n) {
@@ -331,7 +332,7 @@ static void serve_one(int c)
         st = nh_http_parse(buf, n, rq);
     }
     if (st == NH_HTTP_OK) {
-        char out[1100];
+        char out[2500];
         bool changed = false;
         int code;
         pthread_mutex_lock(&g_mu);
@@ -373,6 +374,11 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--log")) g_logpath = argv[i + 1];
         else if (!strcmp(argv[i], "--lease")) g_lease_ms = atol(argv[i + 1]);
         else if (!strcmp(argv[i], "--keepalive")) g_keepalive_ms = atol(argv[i + 1]);
+    }
+    {   /* one instance only: a second copy (restart race, manual start) exits quietly */
+        char lk[640];
+        snprintf(lk, sizeof lk, "%s.lock", g_logpath);
+        if (!single_inst_acquire(lk)) { fprintf(stderr, "already running\n"); return 0; }
     }
     signal(SIGPIPE, SIG_IGN);
     {   // khong SA_RESTART: accept() tra EINTR de vong chinh thay g_stop

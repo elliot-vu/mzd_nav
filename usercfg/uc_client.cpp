@@ -44,6 +44,8 @@ void logf_(char lvl, const char *fmt, ...)
     g_log(lvl, b);
 }
 
+UcClientHealth g_health = nullptr;
+
 void *cb_main(void *)   // callback receiver; POST /usercfg-cb only
 {
     int fails = 0;
@@ -103,7 +105,18 @@ void *cb_main(void *)   // callback receiver; POST /usercfg-cb only
             int code = 400;
             UcSettings u;
             if (st == UC_HTTP_OK) {
-                if (strcmp(rq.path, UC_CB_PATH) != 0) code = 404;
+                if (strcmp(rq.path, "/health") == 0 && g_health) {
+                    if (strcmp(rq.method, "GET") != 0) code = 405;
+                    else {
+                        char hb[1024], rep[1280];
+                        hb[0] = 0;
+                        g_health(hb, sizeof hb);
+                        size_t rl = uc_http_reply(rep, sizeof rep, 200, hb);
+                        if (rl) send(c, rep, rl, MSG_NOSIGNAL);
+                        close(c);
+                        continue;
+                    }
+                } else if (strcmp(rq.path, UC_CB_PATH) != 0) code = 404;
                 else if (strcmp(rq.method, "POST") != 0) code = 405;
                 else if (uc_parse(rq.body, &u)) { if (g_apply) g_apply(&u); code = 200; }
             }
@@ -147,6 +160,8 @@ bool uc_client_fetch(UcSettings *u, const char **via)
     if (via) *via = v;
     return false;
 }
+
+void uc_client_set_health(UcClientHealth fn) { g_health = fn; }
 
 void uc_client_listen(int cb_port, UcClientApply apply, UcClientLog log)
 {

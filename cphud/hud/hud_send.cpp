@@ -23,6 +23,7 @@
 #include "splim_util.h"
 #include "nh_http.h"
 #include "client/nh_source.h"
+#include "cp_health.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -141,6 +142,8 @@ void *client_main(void *)
             std::string cb;
             if (have_nav) nh_body_add_nav(cb, cps);
             nh_source_sync(cp, g_cp_active.load(std::memory_order_relaxed), cb, now);
+            cp_health_note_flags(guid ? 1 : 0, have_nav ? 1 : 0);
+            cp_health_note_source(cp.sent_active ? 1 : 0, cp.last_put);
         } catch (...) {
             LOGE("navhud client: exception swallowed");
             usleep(200 * 1000);
@@ -234,6 +237,7 @@ void hud_on_status(uint32_t status)
 void hud_on_next_turn(const char *road_name, uint32_t turn_side, uint32_t turn_event,
                       int32_t turn_angle, int32_t turn_number)
 {
+    cp_health_note_next_turn(road_name, turn_side, turn_event, turn_angle, turn_number);
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (road_name) {
@@ -260,9 +264,10 @@ void hud_on_next_turn(const char *road_name, uint32_t turn_side, uint32_t turn_e
     wake();
 }
 
-void hud_on_distance(int32_t /*distance_meters*/, int32_t time_until_seconds,
+void hud_on_distance(int32_t distance_meters, int32_t time_until_seconds,
                      int32_t display_distance, uint32_t display_distance_unit)
 {
+    cp_health_note_distance(distance_meters, time_until_seconds, display_distance, display_distance_unit);
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_snap.distance_dec  = display_distance / 100;   // raw*1000 (proto) -> raw*10 (HUD)

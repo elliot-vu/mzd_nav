@@ -4,6 +4,7 @@
 // (LDS GPS -> map-match), the lane guide, Auto Street/Lane and a usercfg settings client. It publishes
 // to navigation_hud_svc (127.0.0.1:47660) as sources `splim` and `lane`. Log: /tmp/drive_assist_svc.log.
 
+#include "single_inst.h"
 #include "da_client.h"
 #include "da_engine.h"
 #include "da_log.h"
@@ -55,6 +56,11 @@ int main(int argc, char **argv)
 {
     for (int i = 1; i + 1 < argc; i += 2)   // host tests only
         if (!strcmp(argv[i], "--log")) g_logpath = argv[i + 1];
+    {   /* one instance only: a second copy (restart race, manual start) exits quietly */
+        char lk[640];
+        snprintf(lk, sizeof lk, "%s.lock", g_logpath);
+        if (!single_inst_acquire(lk)) { fprintf(stderr, "already running\n"); return 0; }
+    }
     signal(SIGPIPE, SIG_IGN);
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);

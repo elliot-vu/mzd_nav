@@ -8,6 +8,7 @@
 #define DRIVE_ASSIST_DA_ENGINE_H
 
 #include <stdint.h>
+#include <stddef.h>
 #include "lane_index.h"
 
 // Spawn the engine thread. Never blocks (all I/O happens on the thread). Idempotent.
@@ -32,5 +33,8 @@ int splim_engine_lanes_mode(void);
 int splim_engine_source(void);
 // Settings: enabled flag.
 int splim_engine_enabled(void);
+
+// Health text for GET /health (k=v;k=v, NUL-terminated, <= cap-1 bytes).
+void splim_engine_health(char *buf, size_t cap);
 
 #endif

@@ -4,7 +4,12 @@
 #include "uc_client.h"
 #include "splim_config.h"
 
+#include "vmhud_rx.h"
+#include "splim_util.h"
+
 #include <atomic>
+#include <stdio.h>
+#include <unistd.h>
 #include <pthread.h>
 
 #ifndef BT_CB_PORT
@@ -32,6 +37,18 @@ void ulog(char lvl, const char *msg)
     else LOGI("settings: %s", msg);
 }
 
+std::atomic<long> g_start_ms(0);
+
+// GET /health body (served by the usercfg callback listener on 47662).
+void health(char *buf, size_t cap)
+{
+    long st = g_start_ms.load();
+    snprintf(buf, cap, "svc=btle_svc;pid=%d;uptime_s=%ld;enabled=%d;source=%s;vietmap_active=%d;ble_age_s=%d;limit=%d;demo=%d",
+             (int)getpid(), st ? (splim_now_ms() - st) / 1000 : 0, g_uc_enabled.load(), splim_source_name(g_source.load()),
+             settings_vietmap_active() ? 1 : 0, vmhud_rx_age_s(), vmhud_rx_limit(), g_demo.load() ? 1 : 0);
+    vmhud_rx_health(buf, cap);
+}
+
 void *init_main(void *)
 {
     UcSettings u;
@@ -39,6 +56,7 @@ void *init_main(void *)
     uc_client_fetch(&u, &via);
     apply(&u);
     LOGI("settings (%s) enabled=%d source=%s demo=%d", via, u.cfg.enabled, splim_source_name(u.cfg.source), u.alertdemo);
+    uc_client_set_health(health);
     uc_client_listen(BT_CB_PORT, apply, ulog);
     return nullptr;
 }
@@ -49,6 +67,7 @@ void settings_client_start(void)
 {
     bool exp = false;
     if (!g_started.compare_exchange_strong(exp, true)) return;
+    g_start_ms.store(splim_now_ms());
     pthread_t th;
     if (pthread_create(&th, nullptr, init_main, nullptr) == 0) pthread_detach(th);
     else { g_started.store(false); LOGE("settings: cannot start client thread"); }

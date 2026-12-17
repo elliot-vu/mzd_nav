@@ -75,6 +75,20 @@ std::atomic<int>      g_enabled_a(1);
 std::atomic<int>      g_source_a(0);      // 0 waze, 1 vietmap (speed from btle_svc; here only lane gating), 2 hkt
 // Published value: bits 0..7 limit (0..200), bits 8..31 monotonic time in 100 ms units (wraps ~19 d).
 std::atomic<uint32_t> g_pub(0);
+std::atomic<long>     g_fix_ms(0);        // splim_now_ms() of the last valid GPS fix (0 = none yet); health only
+std::atomic<long>     g_start_ms(0);
+// Health snapshot of the last matched fix (engine thread writes, GET /health reads). Never used for decisions.
+struct DaHealth {
+    int      have_way, val, mode, trust, lanes_on, hold, lres, lane_count, lane_dist, lane_node;
+    uint32_t way, lane_way;
+    double   spd, crs;
+    uint8_t  dirs[16];
+    char     loss[16];
+    long     loss_ms;
+    long     at_ms;
+};
+pthread_mutex_t g_hs_mu = PTHREAD_MUTEX_INITIALIZER;
+DaHealth        g_hs;
 
 // Lane guide. g_lane_index is engine-thread-private (reloaded when the source changes);
 // the sender thread only sees the published hint copy below (g_lane_mu).
@@ -223,6 +237,7 @@ void *engine_main(void *)
     }
 
     // 2. callback receiver + registration (independent of the index so the Settings row always works).
+    uc_client_set_health(splim_engine_health);   // GET /health on the same listener (health_svc)
     uc_client_listen(DA_CB_PORT, apply_settings, uc_log);
 
     hudnav_switch_start();   // dormant unless autostreet=1|2 (or a crash-recovery state file exists)
@@ -368,6 +383,7 @@ void *engine_main(void *)
 #endif
             if (gr == 1) {
                 fix = f; have_fix = true; dirty = true; last_fix_ms = now;
+                g_fix_ms.store(now ? now : 1, std::memory_order_relaxed);
                 gf_flags = gps_filter_step(&gfilt, now, &f, &ffix);
                 new_fix = true;
                 if (!fix_ok_logged) {
@@ -506,6 +522,19 @@ void *engine_main(void *)
                 lane_loss_push(&loss, ep, &lr);
                 if (loss_reason) lane_loss_event(&loss, ep, loss_reason, loss_node, mway);
             }
+            {
+                pthread_mutex_lock(&g_hs_mu);
+                g_hs.have_way = have_mway ? 1 : 0; g_hs.way = mway; g_hs.val = cur_val; g_hs.mode = cur_mode;
+                g_hs.trust = trust; g_hs.lanes_on = lanes_on ? 1 : 0; g_hs.hold = hold_active ? 1 : 0; g_hs.lres = lres;
+                g_hs.spd = ffix.spd; g_hs.crs = ffix.have_crs ? ffix.crs : -1.0;
+                g_hs.lane_node = have_lh ? lane_node : -1; g_hs.lane_way = have_lh ? lane_way_cur : 0;
+                g_hs.lane_count = have_lh ? saved_lh.lane_count : 0; g_hs.lane_dist = have_lh ? lane_dist : -1;
+                memset(g_hs.dirs, 0, sizeof g_hs.dirs);
+                if (have_lh) memcpy(g_hs.dirs, saved_lh.dirs, sizeof g_hs.dirs < sizeof saved_lh.dirs ? sizeof g_hs.dirs : sizeof saved_lh.dirs);
+                if (loss_reason) { snprintf(g_hs.loss, sizeof g_hs.loss, "%s", loss_reason); g_hs.loss_ms = now; }
+                g_hs.at_ms = now;
+                pthread_mutex_unlock(&g_hs_mu);
+            }
             new_fix = false;
             dirty = false;
         }
@@ -539,6 +568,7 @@ void splim_engine_start(void)
 {
     bool exp = false;
     if (!g_started.compare_exchange_strong(exp, true)) return;
+    g_start_ms.store(splim_now_ms());
     pthread_t th;
     if (pthread_create(&th, nullptr, engine_main, nullptr) == 0) {
         pthread_detach(th);
@@ -577,4 +607,28 @@ bool lane_engine_get(LaneHint *out)
     uint32_t ts = g_lane_hint_ts;
     pthread_mutex_unlock(&g_lane_mu);
     return splim_lane_hint_fresh(ok, ts, splim_now_ms());
+}
+
+// `GET /health` body (k=v;k=v), served by the usercfg-callback listener. Cheap, lock-free apart from the lane slot.
+void splim_engine_health(char *buf, size_t cap)
+{
+    long now = splim_now_ms(), fx = g_fix_ms.load(std::memory_order_relaxed), st = g_start_ms.load();
+    long fix_age = fx ? (now - fx) / 1000 : -1;
+    DaHealth h;
+    char dirs[33];
+    pthread_mutex_lock(&g_hs_mu);
+    h = g_hs;
+    pthread_mutex_unlock(&g_hs_mu);
+    for (int i = 0; i < 16; i++) snprintf(dirs + 2 * i, 3, "%02x", h.dirs[i]);
+    snprintf(buf, cap,
+             "svc=drive_assist_svc;pid=%d;uptime_s=%ld;enabled=%d;source=%s;lanes=%d;autostreet=%d;"
+             "speed_idx=%d;lane_idx=%d;fix_age_s=%ld;limit=%u;demo=%d;"
+             "way=%u;match_val=%d;match_mode=%d;trust=%d;spd_kmh=%.0f;crs=%.0f;match_age_s=%ld;"
+             "lane_node=%d;lane_way=%u;lane_count=%d;lane_dist_m=%d;lane_dirs=%s;lane_hold=%d;lane_res=%d;loss=%s;loss_age_s=%ld",
+             (int)getpid(), st ? (now - st) / 1000 : 0, g_enabled_a.load(), splim_source_name(g_source_a.load()),
+             g_lanes_a.load(), g_autostreet_a.load(), g_present.load() ? 1 : 0, g_lane_ready.load() ? 1 : 0, fix_age,
+             (unsigned)splim_engine_limit(), g_alert_demo.load() ? 1 : 0,
+             h.have_way ? h.way : 0u, h.val, h.mode, h.trust, h.spd * 3.6, h.crs, h.at_ms ? (now - h.at_ms) / 1000 : -1L,
+             h.lane_node, h.lane_way, h.lane_count, h.lane_dist, dirs, h.hold, h.lres,
+             h.loss[0] ? h.loss : "-", h.loss_ms ? (now - h.loss_ms) / 1000 : -1L);
 }

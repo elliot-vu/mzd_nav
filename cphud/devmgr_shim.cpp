@@ -23,6 +23,7 @@
 // ARM EABI: devmgr fns take args in r0..r3; we declare 4 void* and forward all.
 
 #include "patch.h"
+#include "hud/cp_health.h"
 #include "../jcidbus/libjcidbus.h"
 
 #include <dlfcn.h>
@@ -135,6 +136,7 @@ void cp_tbt_entity_cb(void *conn, void *p_entity, void *p_aux, void *userdata)
     (void)conn; (void)p_aux; (void)userdata;
     try {
         unsigned e = p_entity ? *reinterpret_cast<const uint32_t *>(p_entity) : 0xffffffffu;
+        cp_health_note_tbt((int)e);
         LOGI("carplay TBT entity=%u (%s)",
              e, e == 1 ? "CARPLAY" : e == 2 ? "NATIVE" : e == 0 ? "NONE" : "?");
         // entityType 1=CARPLAY (CarPlay owns turn-by-turn = nav active). Anything else — 0=NONE
@@ -150,6 +152,7 @@ void cp_tbt_entity_cb(void *conn, void *p_entity, void *p_aux, void *userdata)
 void cp_deactive_cb(void *a0, void *a1, void *a2, void *a3)
 {
     (void)a0; (void)a1; (void)a2; (void)a3;
+    cp_health_note_session_end();
     LOGI("carplay SessionDeactive (session ended)");
     hud_request_fullclear();   // CarPlay session gone (e.g. phone unplugged) -> FULL wipe incl sign (like AA teardown)
 }
@@ -204,6 +207,7 @@ void arm_navi(const char *from, void *procH, void *devH)
     g_devH  = devH;
     if (!g_navi_armed) {
         g_navi_armed = true;
+        cp_health_note_armed();
         LOGD("arm_navi from %s: StartNaviRouteGuidence(procH=%p devH=%p 0)", from, procH, devH);
         // Bring up the HUD sender (D-Bus to com.jci.vbs.navi) so nav_on_devmgr_msg
         // has somewhere to push decoded maneuvers. Idempotent.
@@ -266,6 +270,7 @@ void msg_tap(int msqid, const void *msgp, long n)
 #endif
     // Only big messages: maneuver=0x348, guidance=0x640. Skips chatty small msgs.
     if (n < 0x300 || !msgp) return;
+    cp_health_note_msg((*(const uint32_t *)msgp) & 0xffff);
     // Decode maneuver -> HUD (passive read of the received buffer). The shipped
     // build does NO disk logging here: the BUILD-2b probe that appended every nav
     // payload to /data_persist/nav_msgrcv.log + nav_probe_MANEUVER_SEEN.txt was

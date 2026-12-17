@@ -17,6 +17,7 @@
 // impls, so any other process that happens to inherit LD_PRELOAD is unaffected).
 
 #include "patch.h"
+#include "hud/cp_health.h"
 
 #include <dlfcn.h>
 #include <execinfo.h>
@@ -201,6 +202,7 @@ static void on_load(void)
         if (g_log_bytes < 0) g_log_bytes = 0;
     }
     install_fatal_handler();
+    cp_health_start();   // read-only GET /health on 127.0.0.1:47663 (own thread; failure is silent)
     LOGI("=== loaded into jciCARPLAY launcher pid=%d ppid=%d (CarPlay->HUD bridge, FW 74.00.324) ===",
          (int)getpid(), (int)getppid());
 }

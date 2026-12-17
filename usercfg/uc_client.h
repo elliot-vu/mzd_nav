@@ -20,4 +20,10 @@ bool uc_client_fetch(UcSettings *u, const char **via);
 // Spawn 2 thread detached (callback receiver + registration). cb_port: cổng nhận callback loopback.
 void uc_client_listen(int cb_port, UcClientApply apply, UcClientLog log);
 
+// Optional: serve `GET /health` on the same callback listener (127.0.0.1:<cb_port>). fn fills `buf`
+// (NUL-terminated `k=v;k=v` text, at most cap-1 bytes); it runs on the receiver thread, so it must be quick
+// and thread-safe. Call before uc_client_listen(). Read by health_svc.
+typedef void (*UcClientHealth)(char *buf, size_t cap);
+void uc_client_set_health(UcClientHealth fn);
+
 #endif
