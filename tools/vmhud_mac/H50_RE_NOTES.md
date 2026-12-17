@@ -31,7 +31,7 @@ Phân tích Blutter cho thấy `lockDeviceKey` / `lock_hud` nhưng thực tế k
 - `cb_bridge.m` → `libvm_cb_bridge.dylib` và `vmhud.swift` đã hỗ trợ đầy đủ cả 3 service: `FFE0` (`FFE1`/`FFE2`), `FFF0` (`FFF1`/`FFF2`) và `FFFF` (`9ABC` write / `1234` notify).
 - `run_vietmap_mac.sh` hỗ trợ `--name <HUD_NAME>` (`VMHUD_NAME`), `fake_loc_mac.sh` đổi tọa độ GPS trực tiếp trên `Runner` đang chạy.
 - `swift tools/vmhud_mac/vmhud.swift --selftest`: **21/21 PASS**.
-- **Pending build bên xe CMU**: các thay đổi `CMD 0x00` nav trong `tools/btle_shim/` + `cphud/` vẫn cần chạy `make payload && make btle_payload` khi Docker Desktop đang chạy.
+- **Pending build bên xe CMU**: các thay đổi `CMD 0x00` nav trong `tools/btle_shim/` + `cphud/` vẫn cần chạy `make payload` khi Docker Desktop đang chạy.
 
 ## 2. Kết quả RE trong `VIETMAP LIVE.app`
 Đường dẫn binary: `/Users/elliotvu/Library/Containers/io.playcover.PlayCover/Applications/vn.vietmap.live.app/Frameworks/`

@@ -88,7 +88,7 @@ Mã nằm ở `tools/btle_shim/`. Sản phẩm là `libbtle_shim.so`, LD_PRELOAD
 ### Bước 3: Tích hợp
 - **Đưa LIMIT sang `.so` jciCARPLAY:** shim gửi UDP loopback (hoặc file `/tmp`), phía `.so` gọi `splim_engine_publish_external()`. Giữ nguyên hợp đồng atomic (cũ > 8 s → ẩn).
 - **Config:** thêm `source=vmhud`, row Settings, `settings-row.sh`.
-- **`installer_btle/run.sh`:** bộ cài USB RIÊNG (không dính HUD/splim): cài/gỡ hook LD_PRELOAD cho bds, sao lưu `sm*.conf` vào `/data_persist/btle_shim/backup/` (md5 gốc + md5 đã ghi) để Uninstall khôi phục; trạng thái ở `/data_persist/btle_shim/` (`btle_off`, `btle_crash`).
+- **Bộ cài:** `installer/run.sh` cài/gỡ hook LD_PRELOAD cho bds (backup `sm*.conf` vào `/data_persist/btle_shim/backup/`); trạng thái ở `/data_persist/btle_shim/` (`btle_off`, `btle_crash`). (Bộ `installer_btle/` riêng đã bỏ.)
 
 ## 4. Rủi ro
 - **Hỏng BT điện thoại / CarPlay không dây** nếu proxy lỗi.
@@ -100,6 +100,6 @@ Mã nằm ở `tools/btle_shim/`. Sản phẩm là `libbtle_shim.so`, LD_PRELOAD
 ## 5. Trạng thái
 - [x] Giải mã bộ lọc và giao thức, giả lập trên Mac (iPhone kết nối OK, LIMIT=50).
 - [x] RE ngăn xếp BT của CMU (kết quả ở mục 2).
-- [x] Bước 1: probe shim: mã xong (`btle_core`/`le_gatt`/`vmhud_proto` + `shim.c`), `make btle_test` (ASan/UBSan + fuzz) pass, `make btle_shim` build, `make btle_payload` chép `libbtle_shim.so` vào `installer_btle/app/`. **Chưa chạy trên xe.**
+- [x] Bước 1: probe shim: mã xong (`btle_core`/`le_gatt`/`vmhud_proto` + `shim.c`), `make btle_test` (ASan/UBSan + fuzz) pass, `make btle_shim` build, `make payload` chép `libbtle_shim.so` vào `installer/app/`. **Chưa chạy trên xe.**
 - [ ] Bước 2, Bước 3.
 - [ ] Commit (`tools/vmhud_mac`, OCR fb1, ... vẫn chưa commit).

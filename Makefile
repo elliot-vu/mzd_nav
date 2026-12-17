@@ -11,7 +11,6 @@
 #                  #       script_test (tests/run_all.sh) + host --marks-selftest + lane_regression.sh + btle_test
 #   make core_test / hud_logic_test / vm_logic_test / lane_logic_test / splim_logic_test / script_test  # từng suite riêng
 #   make payload   # chép .so + libbtle_shim.so + scripts/settings-row.sh vào installer/app/
-#   make btle_payload # chép libbtle_shim.so vào installer_btle/app/ (bộ cài USB RIÊNG)
 #                  # và tạo lại installer/app/checksums.txt
 #   make clean
 #
@@ -30,7 +29,7 @@ BUILD   := build
 APP     := installer/app
 DRUN    := $(DOCKER) run --rm --platform linux/amd64 -v "$(CURDIR)":/work -w /work
 
-.PHONY: all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test btle_payload hudsigntest hudtest_payload usercfg usercfg_host usercfg_test usercfg_smoke navhud _navhud navhud_host navhud_test navhud_smoke drive_assist _drive_assist drive_assist_host da_smoke vm_logic_test vmhud_logic_test cp_logic_test lane_logic_test symcheck btle_svc _btle_svc btle_svc_host btle_smoke
+.PHONY: all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test usercfg usercfg_host usercfg_test usercfg_smoke navhud _navhud navhud_host navhud_test navhud_smoke drive_assist _drive_assist drive_assist_host da_smoke vm_logic_test vmhud_logic_test cp_logic_test lane_logic_test symcheck btle_svc _btle_svc btle_svc_host btle_smoke
 all: so lanetest host
 
 # ---------------------------------------------------------------- .so (chạy trong container)
@@ -58,7 +57,7 @@ CFLAGS_SO   := -std=c99 -Wall -Wextra --sysroot=$(SYSROOT) $(ARCH) -fPIC -fvisib
 LDFLAGS_SO  := --sysroot=$(SYSROOT) -shared -Wl,--no-undefined -lpthread -ldl -lm \
                -O3 -flto -Wl,--gc-sections -Wl,-s -Wl,-soname,libpatch-blmjcicarplay.so
 
-CPP_SRCS := $(shell find cphud -name '*.cpp' -type f) jcidbus/libjcidbus.cpp
+CPP_SRCS := $(shell find cphud -name '*.cpp' -type f) jcidbus/libjcidbus.cpp navigation_hud_svc/client/nh_source.cpp
 # .so chỉ còn CarPlay: client navigation_hud_svc (nh_http); KHÔNG còn usercfg/Vietmap (đã sang btle_svc).
 C_SRCS   := core/splim_util.c navigation_hud_svc/nh_http.c
 CPP_OBJS := $(patsubst %.cpp,$(SODIR)/%.o,$(CPP_SRCS))
@@ -140,6 +139,13 @@ $(BUILD)/navhud_test: $(NH_DIR)/test/navhud_logic_test.cpp $(NH_DIR)/nh_merge.cp
 	cc -std=gnu99 -O2 -Wall -Wextra -Icore -I$(NH_DIR) -c $(NH_DIR)/nh_http.c -o $(BUILD)/nht_http.o
 	c++ -std=c++11 -O2 -Wall -Wextra $(NH_INC) -o $@ $(NH_DIR)/test/navhud_logic_test.cpp $(NH_DIR)/nh_merge.cpp $(NH_DIR)/nh_sender.cpp $(NH_DIR)/hud_logic.cpp $(BUILD)/nht_http.o $(BUILD)/nht_li.o $(BUILD)/nht_su.o -lm
 
+nh_source_test: $(BUILD)/nh_source_test
+	$(BUILD)/nh_source_test
+$(BUILD)/nh_source_test: $(NH_DIR)/test/nh_source_test.cpp $(NH_DIR)/client/nh_source.cpp $(NH_DIR)/client/nh_source.h $(NH_DIR)/nh_http.c $(wildcard $(NH_DIR)/*.h)
+	@mkdir -p $(BUILD)
+	cc -std=gnu99 -O2 -Wall -Wextra -Icore -I$(NH_DIR) -c $(NH_DIR)/nh_http.c -o $(BUILD)/nhs_http.o
+	c++ -std=c++11 -O2 -Wall -Wextra $(NH_INC) -o $@ $(NH_DIR)/test/nh_source_test.cpp $(NH_DIR)/client/nh_source.cpp $(BUILD)/nhs_http.o
+
 navhud_smoke: $(BUILD)/navhud_host
 	sh $(NH_DIR)/test/smoke.sh $(BUILD)/navhud_host
 
@@ -147,7 +153,7 @@ navhud_smoke: $(BUILD)/navhud_host
 DA_DIR     := drive_assist_svc
 DA_OBJ     := $(BUILD)/da_obj
 DA_CPP     := $(addprefix $(DA_DIR)/,main.cpp da_client.cpp da_engine.cpp hudnav_logic.cpp hudnav_switch.cpp lane_logic.cpp splim_engine_logic.cpp) \
-              usercfg/uc_client.cpp $(NH_DIR)/hud_logic.cpp
+              usercfg/uc_client.cpp $(NH_DIR)/hud_logic.cpp $(NH_DIR)/client/nh_source.cpp
 DA_C       := $(wildcard core/*.c) usercfg/usercfg_logic.c usercfg/usercfg_net.c $(NH_DIR)/nh_http.c
 DA_INC     := -Icore -Iusercfg -I$(NH_DIR) -I$(DA_DIR)
 DA_HOSTDEF := -DDA_HOST_STUB -DNH_PORT=47694 -DUC_PORT=47695 -DDA_CB_PORT=47696 -DSPLIM_DIR='"/tmp/da_smoke"' -DSPLIM_LDS_SOCK='"/tmp/da_smoke/lds.sock"'
@@ -185,7 +191,7 @@ da_smoke: $(BUILD)/drive_assist_host $(BUILD)/navhud_host $(BUILD)/usercfg_host
 # Tai dung usercfg/uc_client + usercfg_net + nh_http (khong nhan ban). Nhan UDP 47654 tu libbtle_shim.so (trong bds).
 BT_DIR     := btle_svc
 BT_OBJ     := $(BUILD)/bt_obj
-BT_CPP     := $(addprefix $(BT_DIR)/,main.cpp bt_client.cpp bt_settings.cpp vmhud_rx.cpp vmhud_logic.cpp vm_logic.cpp) usercfg/uc_client.cpp $(NH_DIR)/hud_logic.cpp
+BT_CPP     := $(addprefix $(BT_DIR)/,main.cpp bt_client.cpp bt_settings.cpp vmhud_rx.cpp vmhud_logic.cpp vm_logic.cpp) usercfg/uc_client.cpp $(NH_DIR)/hud_logic.cpp $(NH_DIR)/client/nh_source.cpp
 BT_C       := core/splim_util.c core/splim_config.c core/lane_index.c usercfg/usercfg_logic.c usercfg/usercfg_net.c $(NH_DIR)/nh_http.c
 BT_INC     := -Icore -Iusercfg -I$(NH_DIR) -I$(BT_DIR)
 BT_HOSTDEF := -DNH_PORT=47697 -DUC_PORT=47698 -DBT_CB_PORT=47701 -DBT_UDP_PORT=47702
@@ -219,23 +225,6 @@ $(BUILD)/lanetest: tools/lanetest.c core/dbus_wire.c core/dbus_wire.h core/splim
 	  -Icore -o $(BUILD)/lanetest tools/lanetest.c core/dbus_wire.c && strip $(BUILD)/lanetest'
 	@file $(BUILD)/lanetest
 
-# ---------------------------------------------------------------- hudsigntest (musl tĩnh ARMv7, bộ thử biển tốc độ HUD)
-hudsigntest: $(BUILD)/hudsigntest
-
-$(BUILD)/hudsigntest: tools/hudsigntest.c core/dbus_wire.c core/dbus_wire.h core/splim_types.h
-	@mkdir -p $(BUILD)
-	$(DRUN) $(MUSL_IMAGE) sh -c 'cc -O2 -Wall -march=armv7-a -mtune=cortex-a9 -mfpu=neon -static \
-	  -Icore -o $(BUILD)/hudsigntest tools/hudsigntest.c core/dbus_wire.c && strip $(BUILD)/hudsigntest'
-	@file $(BUILD)/hudsigntest
-
-# chép vào installer_hudtest/app/ (bộ USB RIÊNG) + checksums.txt
-hudtest_payload: $(BUILD)/hudsigntest
-	@mkdir -p installer_hudtest/app
-	cp $(BUILD)/hudsigntest installer_hudtest/app/hudsigntest
-	@f=installer_hudtest/app/hudsigntest; \
-	 if command -v md5sum >/dev/null 2>&1; then m=$$(md5sum $$f | cut -d' ' -f1); else m=$$(md5 -q $$f); fi; \
-	 echo "$$m $$(wc -c < $$f | tr -d ' ') hudsigntest" > installer_hudtest/app/checksums.txt
-	@cat installer_hudtest/app/checksums.txt
 
 # ---------------------------------------------------------------- host (native, để test)
 host: $(BUILD)/splimd_host
@@ -343,7 +332,7 @@ script_test:
 	sh tests/run_all.sh
 
 # ---------------------------------------------------------------- test: gom toan bo test host
-test: core_test lane_test match_test hud_logic_test vm_logic_test vmhud_logic_test cp_logic_test lane_logic_test splim_logic_test btle_smoke usercfg_test usercfg_smoke navhud_test navhud_smoke da_smoke script_test host
+test: core_test lane_test match_test hud_logic_test vm_logic_test vmhud_logic_test cp_logic_test lane_logic_test splim_logic_test btle_smoke usercfg_test usercfg_smoke navhud_test nh_source_test navhud_smoke da_smoke script_test host
 	$(BUILD)/splimd_host --marks-selftest
 	sh tools/lane_regression.sh
 	@$(MAKE) --no-print-directory btle_test
@@ -392,14 +381,6 @@ _btle_shim:
 	$(CC_ARM) $(CFLAGS_BTLE) $(BTLE_SRCS) $(LDFLAGS_BTLE) -o $(BTLE_OBJ)/libbtle_shim.so
 
 # Test host (native): ASan + UBSan, fuzz với seed cố định.
-# Bộ cài USB riêng cho shim: installer_btle/app/{libbtle_shim.so,checksums.txt} (md5 size tên)
-btle_payload: btle_shim
-	@mkdir -p installer_btle/app
-	cp $(BTLE_OBJ)/libbtle_shim.so installer_btle/app/libbtle_shim.so
-	@f=installer_btle/app/libbtle_shim.so; \
-	 if command -v md5sum >/dev/null 2>&1; then m=$$(md5sum $$f | cut -d' ' -f1); else m=$$(md5 -q $$f); fi; \
-	 echo "$$m $$(wc -c < $$f | tr -d ' ') libbtle_shim.so" > installer_btle/app/checksums.txt
-	@cat installer_btle/app/checksums.txt
 
 btle_test: $(BUILD)/btle_test
 	$(BUILD)/btle_test

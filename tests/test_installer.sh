@@ -162,6 +162,8 @@ has "log install" "install finished" "$USB/logs/install.log"
 hasnt "settings khong va firmware lech" SplimdSource "$JCI/gui/apps/vehsettings/js/vehsettingsApp.js"
 snap_inst=$(snap)
 sm_inst=$(cat "$JCI/sm/sm.conf")
+# snoop: khong co enable_snoop -> khong co co; co file -> tao co; cai lai khong file -> go co
+[ ! -e "$DP/btle_shim/btle_snoop" ] && ok || bad "snoop: khong enable_snoop thi khong duoc co btle_snoop"
 
 # =================== 2. Cai lai (idempotent, giu config) ===================
 printf 'enabled=0\nsource=hkt\nlanes=2\nautostreet=1\n' > "$DP/usercfg/config"
@@ -176,6 +178,11 @@ eq "reinstall: navhud marker x2" "$(cnt '<!--navigation_hud_svc-->' "$JCI/sm/sm.
 eq "reinstall: da marker x2" "$(cnt '<!--drive_assist_svc-->' "$JCI/sm/sm.conf")" 2
 eq "reinstall: bs marker x2" "$(cnt '<!--btle_svc-->' "$JCI/sm/sm.conf")" 2
 eq "reinstall: usercfg service x1" "$(cnt 'name="usercfg"' "$JCI/sm/sm_WCP.conf")" 1
+# snoop opt-in: co file -> tao co; bo file -> cai lai go co
+: > "$USB/app/enable_snoop"; runit 1; eq "snoop on rc" "$?" 0
+[ -f "$DP/btle_shim/btle_snoop" ] && ok || bad "snoop: enable_snoop phai tao co"
+rm -f "$USB/app/enable_snoop"; runit 1; eq "snoop off rc" "$?" 0
+[ ! -e "$DP/btle_shim/btle_snoop" ] && ok || bad "snoop: thieu enable_snoop phai go co"
 eq "reinstall: config giu" "$(cat "$DP/usercfg/config")" "enabled=0
 source=hkt
 lanes=2

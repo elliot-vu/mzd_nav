@@ -17,6 +17,7 @@
 #include "splim_config.h"
 #include "splim_util.h"
 #include "nh_http.h"
+#include "client/nh_source.h"
 
 #include <atomic>
 #include <pthread.h>
@@ -30,65 +31,12 @@ using namespace hudlogic;
 
 namespace {
 
-const int  kHttpTimeoutMs = 400;
-const long kHeartbeatMs   = 2000;
-const long kRetryMs       = 1000;
-
 std::atomic<long> g_lanes_wanted_ms(0);
 std::atomic<bool> g_started(false);
 
-struct SrcLink {
-    const char *name;
-    bool        sent_active;
-    std::string last_body;
-    long long   last_put;
-    long long   last_try;
-};
-
-bool g_svc_up = true;
-
-void svc_note(bool ok)
+void nh_log_cb(int lvl, const char *m)
 {
-    if (ok == g_svc_up) return;
-    g_svc_up = ok;
-    if (ok) LOGI("navhud: service reachable again -> re-sending all sources");
-    else    LOGW("navhud: service not reachable (47660) -> will retry silently");
-}
-
-int call(const char *method, const char *path, const std::string &body, char *resp = nullptr, size_t cap = 0)
-{
-    char tmp[256];
-    if (!resp) { resp = tmp; cap = sizeof tmp; }
-    int code = nh_http_call(NH_PORT, method, path, body.c_str(), resp, cap, kHttpTimeoutMs);
-    svc_note(code > 0);
-    return code;
-}
-
-void deactivate(SrcLink &l)
-{
-    if (!l.sent_active) return;
-    l.sent_active = false;
-    l.last_body.clear();
-    call("POST", "/hud/deactive", std::string("source=") + l.name);
-}
-
-void sync_src(SrcLink &l, bool want, const std::string &body, long long now)
-{
-    if (!want) { deactivate(l); return; }
-    if (!l.sent_active) {
-        if (l.last_try != 0 && now - l.last_try < kRetryMs) return;
-        l.last_try = now;
-        if (call("POST", "/hud/active", std::string("source=") + l.name) != 200) return;
-        l.sent_active = true;
-        l.last_body.clear();
-        l.last_put = 0;
-    }
-    if (body.empty()) return;
-    if (body == l.last_body && now - l.last_put < kHeartbeatMs) return;
-    int code = call("PUT", "/hud/data", std::string("source=") + l.name + body);
-    if (code == 200) { l.last_body = body; l.last_put = now; }
-    else if (code == 409 || code < 0) { l.sent_active = false; l.last_try = now; }
-    else { l.last_body = body; l.last_put = now; LOGW("navhud: PUT %s rejected (%d)", l.name, code); }
+    if (lvl == NH_LOG_WARN) LOGW("%s", m); else LOGI("%s", m);
 }
 
 void add_nav(std::string &b, const NaviSnapshot &s)
@@ -119,7 +67,7 @@ bool read_snapshot(NaviSnapshot *cp)
 {
     char resp[1200];
     memset(cp, 0, sizeof *cp);
-    if (call("GET", "/hud/snapshot", "", resp, sizeof resp) != 200) return false;
+    if (nh_call("GET", "/hud/snapshot", "", resp, sizeof resp) != 200) return false;
     bool guid = false;
     for (char *line = resp; line && *line;) {
         char *nl = strchr(line, '\n');
@@ -195,7 +143,7 @@ void lane_compute(bool guid, const NaviSnapshot &painted_cp, LaneOut *out)
 
 void *client_main(void *)
 {
-    SrcLink ln = {"lane", false, "", 0, 0}, sp = {"splim", false, "", 0, 0};
+    NhSource ln = {"lane", false, "", 0, 0}, sp = {"splim", false, "", 0, 0};
     for (;;) {
         usleep(250 * 1000);
         try {
@@ -208,7 +156,7 @@ void *client_main(void *)
             const bool vm_src = splim_engine_source() == SPLIM_SRC_VIETMAP;
             char lb[24];
             snprintf(lb, sizeof lb, "&limit=%u", (unsigned)limit);
-            sync_src(sp, !vm_src && limit != 0, lb, now);
+            nh_source_sync(sp, !vm_src && limit != 0, lb, now);
 
             // lane guide
             LaneOut lo;
@@ -216,7 +164,7 @@ void *client_main(void *)
             std::string lbody;
             if (lo.mode) add_nav(lbody, lo.snap); else lbody += "&clear=nav";
             add_lanes(lbody, lo.lanes);
-            sync_src(ln, lo.want, lbody, now);
+            nh_source_sync(ln, lo.want, lbody, now);
         } catch (...) {
             LOGE("navhud client: exception swallowed");
             usleep(200 * 1000);
@@ -238,6 +186,7 @@ void da_client_start(void)
     bool exp = false;
     if (!g_started.compare_exchange_strong(exp, true)) return;
     pthread_t th;
+    nh_client_set_log(nh_log_cb);
     if (pthread_create(&th, nullptr, client_main, nullptr) == 0) {
         pthread_detach(th);
         LOGI("navhud: client thread started (-> 127.0.0.1:%d)", NH_PORT);

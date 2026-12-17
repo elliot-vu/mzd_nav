@@ -1230,6 +1230,12 @@ run_install() {
     done
     if [ -f "$APP/enable_snoop" ]; then
         : > "$BDIR/btle_snoop" && log "HCI snoop enabled (btle_snoop created)" || log "WARN: cannot create btle_snoop"
+    else
+        if [ -e "$BDIR/btle_snoop" ]; then
+            rm -f "$BDIR/btle_snoop"
+            log "HCI snoop disabled (btle_snoop removed)"
+        fi
+        rm -f /tmp/btle_snoop.btsnoop 2>/dev/null || :
     fi
     if [ -f "$APP/btle_addr.txt" ]; then
         _addr=$(head -n1 "$APP/btle_addr.txt" 2>/dev/null | tr -d ' \t\r\n')
