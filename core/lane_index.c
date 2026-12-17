@@ -173,7 +173,9 @@ int lane_hold(const LaneIndex *ix, int node, double lat, double lon, double head
     geom(n, lat, lon, &d, &al, &cr, &br);
     if (al < PASSED_M || d > DROP_DIST_M || cr > CROSS_DROP_M) return 0;
     if (have_heading && angdiff(heading_deg, n->bearing_d / 10.0) > DIVERGE_DEG) return 0;
-    fill(n, d, out);
+    /* The hold keeps the lanes visible briefly after passing the node.
+     * The unsigned geometric distance starts growing again behind the car. */
+    fill(n, al <= 0.0 ? 0.0 : d, out);
     return 1;
 }
 
@@ -218,7 +220,7 @@ int lane_lookup(const LaneIndex *ix, double lat, double lon, double heading_deg,
             if (have_heading && angdiff(heading_deg, n->bearing_d / 10.0) > DIVERGE_DEG) drop = 1;
             if (!have_heading && now - st->last_move_ms > STOP_HOLD_MS) drop = 1;
             if (drop) st->locked = -1;
-            else { fill(n, d, out); return 1; }
+            else { fill(n, al <= 0.0 ? 0.0 : d, out); return 1; }
         }
     }
     if (!have_heading) return 0;
@@ -344,7 +346,7 @@ int lane_lookup_way(const LaneIndex *ix, uint32_t way, double lat, double lon, d
             int drop = al < PASSED_M || d > DROP_DIST_M || cr > CROSS_DROP_M;
             if (have_heading && angdiff(heading_deg, n->bearing_d / 10.0) > DIVERGE_DEG) drop = 1;
             if (!have_heading && now - st->last_move_ms > STOP_HOLD_MS) drop = 1;
-            if (!drop){ fill(n, d, out); return 1; }
+            if (!drop){ fill(n, al <= 0.0 ? 0.0 : d, out); return 1; }
         }
         st->locked = -1;
     }

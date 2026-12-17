@@ -31,6 +31,7 @@ CONFS="/jci/sm/sm.conf /jci/sm/sm_WCP.conf"
 
 MOD_DIR=/data_persist/splimd
 SETROW="$MOD_DIR/settings-row.sh"
+ALERT_BACKUP=/data_persist/mazda-hud-speed-alert.backup
 AUTORUN_DIR=/data_persist/dev/bin
 AUTORUN="$AUTORUN_DIR/autorun"
 VEHJS=/jci/gui/apps/vehsettings/js/vehsettingsApp.js
@@ -161,6 +162,91 @@ bus_of() {
     done
     return 0
 }
+
+# These are the Mazda Settings keys exercised by the on-car HUD test.
+# Set may reply 236 (sent to VBS), so confirm the registry value separately.
+mazda_alert_read() (
+    dq "Mazda/$2" "$1" com.jci.settings /com/jci/settings com.jci.settings.Get_Settings_S16 \
+        string:com/jci/blm/settings string:SpeedLimitInformation "string:$2" uint32:0 "uint32:$3" |
+        awk '/int16 [1-3] uint32 0 uint32 100([[:space:]]|$)/ {
+            for (i=1; i<NF; i++) if ($i=="int16") { print $(i+1); exit }
+        }'
+)
+
+mazda_alert_set() (
+    bus=$1 key=$2 actions=$3 want=$4
+    [ "$(mazda_alert_read "$bus" "$key" "$actions")" != "$want" ] || exit 0
+    reply=$(dq "Mazda/$key" "$bus" com.jci.settings /com/jci/settings com.jci.settings.Set_Settings_S16 \
+        string:com/jci/blm/settings string:SpeedLimitInformation "string:$key" "int16:$want" uint32:0 "uint32:$actions")
+    log "$reply"
+    case "$reply" in
+        *"uint32 0 uint32 100"|*"uint32 0 uint32 100 "|*"uint32 0 uint32 236"|*"uint32 0 uint32 236 ") ;;
+        *) exit 1 ;;
+    esac
+    tries=0
+    while [ "$tries" -lt 5 ]; do
+        [ "$(mazda_alert_read "$bus" "$key" "$actions")" != "$want" ] || exit 0
+        tries=$((tries + 1))
+        sleep 1
+    done
+    log "Mazda/$key did not read back as $want"
+    exit 1
+)
+
+mazda_alert_restore() (
+    [ -f "$ALERT_BACKUP" ] || exit 0
+    bus=${1:-$(bus_of com.jci.settings)}
+    [ -n "$bus" ] || exit 1
+    read -r old_alert old_threshold < "$ALERT_BACKUP" || exit 1
+    case "$old_alert:$old_threshold" in [123]:[123]) ;; *) exit 1 ;; esac
+    alert=$(mazda_alert_read "$bus" SpeedLimitCaution "$((0x00690204))")
+    threshold=$(mazda_alert_read "$bus" CautionSpeed "$((0x006a0204))")
+    [ -n "$alert" ] && [ -n "$threshold" ] || exit 1
+    # Preserve preferences changed since installation.
+    restored=1
+    if [ "$alert" = 3 ]; then
+        mazda_alert_set "$bus" SpeedLimitCaution "$((0x00690204))" "$old_alert" || restored=0
+    fi
+    if [ "$threshold" = 1 ]; then
+        mazda_alert_set "$bus" CautionSpeed "$((0x006a0204))" "$old_threshold" || restored=0
+    fi
+    [ "$restored" = 1 ] && rm -f "$ALERT_BACKUP"
+)
+
+mazda_alert_install() (
+    # The backup is created during initial setup. Later updates preserve the vehicle preference.
+    if [ -f "$ALERT_BACKUP" ]; then
+        read -r old_alert old_threshold < "$ALERT_BACKUP" || exit 1
+        case "$old_alert:$old_threshold" in [123]:[123]) ;; *) exit 1 ;; esac
+        log "Mazda speed limit alert already initialized; preserving vehicle settings"
+        exit 0
+    fi
+    bus=$(bus_of com.jci.settings)
+    [ -n "$bus" ] || exit 1
+    alert=$(mazda_alert_read "$bus" SpeedLimitCaution "$((0x00690204))")
+    threshold=$(mazda_alert_read "$bus" CautionSpeed "$((0x006a0204))")
+    [ -n "$alert" ] && [ -n "$threshold" ] || exit 1
+    backup=$(mktemp "${ALERT_BACKUP}.XXXXXX") || exit 1
+    if ! printf '%s %s\n' "$alert" "$threshold" > "$backup" || ! mv -f "$backup" "$ALERT_BACKUP"; then
+        rm -f "$backup"
+        exit 1
+    fi
+    sync
+    if mazda_alert_set "$bus" CautionSpeed "$((0x006a0204))" 1 &&
+       mazda_alert_set "$bus" SpeedLimitCaution "$((0x00690204))" 3; then
+        log "Mazda speed limit alert: Audio & Visual / +0 verified"
+        exit 0
+    fi
+    restored=1
+    mazda_alert_set "$bus" SpeedLimitCaution "$((0x00690204))" "$alert" || restored=0
+    mazda_alert_set "$bus" CautionSpeed "$((0x006a0204))" "$threshold" || restored=0
+    if [ "$restored" = 1 ]; then
+        rm -f "$ALERT_BACKUP"
+    else
+        log "WARN: Mazda alert rollback incomplete; saved $ALERT_BACKUP"
+    fi
+    exit 1
+)
 
 # READ-ONLY dump of everything HUD-related (nothing is ever Set/Reset here).
 # Registry  com/jci/blm/settings/{HUD,SpeedLimitInformation}/<key>  (defaults in
@@ -294,8 +380,8 @@ if [ "$MODE" = logs ]; then
     [ -f "$MOD_DIR/boot.log" ] && cp -f "$MOD_DIR/boot.log" "$MYDIR/logs/boot.log" 2>/dev/null || :
     [ -f "$MOD_DIR/config" ] && cp -f "$MOD_DIR/config" "$MYDIR/logs/splimd_config.txt" 2>/dev/null || :
     [ -f "$MOD_DIR/autostreet.state" ] && cp -f "$MOD_DIR/autostreet.state" "$MYDIR/logs/autostreet_state.txt" 2>/dev/null || :
-    # Lane-match diagnostic log (dev opt-in via flag $MOD_DIR/lane_log; rotates to .1 at 256KB)
-    for f in "$MOD_DIR/lane_match.log" "$MOD_DIR/lane_match.log.1"; do
+    # Lane-loss GPS log (always on, rotates to .1 at 256KB) + lane-match diagnostic log (dev opt-in via flag $MOD_DIR/lane_log; rotates to .1 at 256KB)
+    for f in "$MOD_DIR/lane_match.log" "$MOD_DIR/lane_match.log.1" "$MOD_DIR/lane_loss.log" "$MOD_DIR/lane_loss.log.1"; do
         [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
     done
     ls -la "$MOD_DIR" > "$MYDIR/logs/splimd_dir.txt" 2>&1 || :
@@ -692,7 +778,7 @@ settings_row_install() {
     if [ -x /jci/tools/jci-dialog ]; then
         killall -q jci-dialog 2>/dev/null || :
         /jci/tools/jci-dialog --question --title="$MOD_NAME" \
-            --text="Add 'Speed data' (Waze/Vietmap/Off) row to\nSettings > AD-Disp?\n(Modifies GUI file; skipped safely if version differs; restored on uninstall.)" \
+            --text="Add HUD options, including Speed Limit Alert, to\nSettings > AD-Disp?\nRequires firmware 74.00.324A. Uninstall restores the original menu." \
             --ok-label="Add" --cancel-label="Skip" || return 0
     fi
     if ! sh "$SETROW" check "$VEHJS" >/dev/null 2>&1; then
@@ -789,6 +875,10 @@ run_install() {
 
     settings_row_install
     DONE_NOTE="\nA reboot is required to load the new HUD library."
+    if ! mazda_alert_install; then
+        log "WARN: Mazda speed limit alert setup could not be verified"
+        DONE_NOTE="$DONE_NOTE\nSet Mazda Speed Limit Alert to Audio & Visual and Alert Threshold to +0 if needed."
+    fi
     log "$MODE finished"
     dump_runtime_diag
 }
@@ -824,6 +914,10 @@ run_uninstall() {
     # sets it back via Settings > Display Information > Navigation.
     [ -d "$MOD_DIR" ] && rm -rf "$MOD_DIR"
     DONE_NOTE="\nCarPlay HUD and speed limit were removed."
+    if ! mazda_alert_restore; then
+        log "WARN: Mazda alert restore incomplete; saved $ALERT_BACKUP"
+        DONE_NOTE="$DONE_NOTE\nMazda alert settings could not be restored. Check Settings."
+    fi
     log "uninstall finished"
 }
 

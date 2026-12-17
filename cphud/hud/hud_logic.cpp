@@ -501,7 +501,7 @@ bool vm_diff_pred(bool vm_nav_mode, bool was_vm_nav_mode, const NaviSnapshot &cu
          std::strncmp(cur.road_name, prev.road_name, sizeof(cur.road_name)) != 0);
 }
 
-Msg1Fields build_msg1(const NaviSnapshot &cur, uint16_t splim, bool overspeed, bool tick_odd)
+Msg1Fields build_msg1(const NaviSnapshot &cur, uint16_t splim)
 {
     Msg1Fields f = {};
     f.icon = snap_icon(cur);   // same mapping as the original inline code in send_one
@@ -523,11 +523,9 @@ Msg1Fields build_msg1(const NaviSnapshot &cur, uint16_t splim, bool overspeed, b
         f.distanceValue = static_cast<uint16_t>(draw);
         f.distanceUnit  = cur.distance_unit ? cur.distance_unit : static_cast<uint8_t>(1);
     }
-    // Overspeed blink: khi vượt giới hạn, nháy biển ~1Hz bằng cách paint 0 ở tick lẻ.
-    uint16_t painted = splim;
-    if (splim && overspeed && tick_odd) painted = 0;
-    f.displaySpeedLimit = painted;                                // [VN-PATCH] km/h
-    f.displaySpeedUnit  = static_cast<uint8_t>(painted ? 1 : 0);  // [VN-PATCH] 1=km/h, 0=none
+    // Mazda uses this sign for its own overspeed ring and chime.
+    f.displaySpeedLimit = splim;
+    f.displaySpeedUnit  = splim ? 1 : 0;  // 1=km/h, 0=none
     return f;
 }
 

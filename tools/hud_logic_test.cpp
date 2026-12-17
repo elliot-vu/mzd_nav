@@ -408,48 +408,40 @@ static void t_diff()
 static void t_msg1()
 {
     Msg1Fields f;
-    f = build_msg1(mk(0, 0, 0, 0, 0), 0, false, false);
+    f = build_msg1(mk(0, 0, 0, 0, 0), 0);
     CHECK_EQ(f.icon, 0); CHECK_EQ(f.distanceValue, 0); CHECK_EQ(f.distanceUnit, 0);
     CHECK_EQ(f.displaySpeedLimit, 0); CHECK_EQ(f.displaySpeedUnit, 0);
     // blank frame hides the arrow even with a stale distance/unit
-    f = build_msg1(mk(0, 0, 0, 1500, 3), 0, false, false);
+    f = build_msg1(mk(0, 0, 0, 1500, 3), 0);
     CHECK_EQ(f.distanceValue, 0); CHECK_EQ(f.distanceUnit, 0);
     // live maneuver, unknown unit -> unit 1, value kept
-    f = build_msg1(mk(4, 2, 0, 0, 0), 0, false, false);
+    f = build_msg1(mk(4, 2, 0, 0, 0), 0);
     CHECK_EQ(f.icon, 3); CHECK_EQ(f.distanceValue, 0); CHECK_EQ(f.distanceUnit, 1);
-    f = build_msg1(mk(4, 1, 0, 1500, 0), 0, false, false);
+    f = build_msg1(mk(4, 1, 0, 1500, 0), 0);
     CHECK_EQ(f.icon, 2); CHECK_EQ(f.distanceValue, 1500); CHECK_EQ(f.distanceUnit, 1);
-    f = build_msg1(mk(14, 3, 0, 25, 3), 0, false, false);
+    f = build_msg1(mk(14, 3, 0, 25, 3), 0);
     CHECK_EQ(f.icon, 1); CHECK_EQ(f.distanceValue, 25); CHECK_EQ(f.distanceUnit, 3);
-    f = build_msg1(mk(19, 1, 0, 7, 5), 0, false, false);
+    f = build_msg1(mk(19, 1, 0, 7, 5), 0);
     CHECK_EQ(f.icon, 33); CHECK_EQ(f.distanceUnit, 5);
     // clamp
-    f = build_msg1(mk(4, 1, 0, 70000, 1), 0, false, false);
+    f = build_msg1(mk(4, 1, 0, 70000, 1), 0);
     CHECK_EQ(f.distanceValue, 0xFFFF);
-    f = build_msg1(mk(4, 1, 0, 0xFFFF, 1), 0, false, false);
+    f = build_msg1(mk(4, 1, 0, 0xFFFF, 1), 0);
     CHECK_EQ(f.distanceValue, 0xFFFF);
-    f = build_msg1(mk(4, 1, 0, 0x10000, 1), 0, false, false);
+    f = build_msg1(mk(4, 1, 0, 0x10000, 1), 0);
     CHECK_EQ(f.distanceValue, 0xFFFF);
-    f = build_msg1(mk(4, 1, 0, -300, 1), 0, false, false);
+    f = build_msg1(mk(4, 1, 0, -300, 1), 0);
     CHECK_EQ(f.distanceValue, 0); CHECK_EQ(f.distanceUnit, 1);
     // event with no glyph but live (>= 20): still unit 1, icon 0
-    f = build_msg1(mk(25, 1, 0, 10, 0), 0, false, false);
+    f = build_msg1(mk(25, 1, 0, 10, 0), 0);
     CHECK_EQ(f.icon, 0); CHECK_EQ(f.distanceUnit, 1); CHECK_EQ(f.distanceValue, 10);
     // roundabout icon
-    f = build_msg1(mk(13, 2, 90, 100, 1), 0, false, false);
+    f = build_msg1(mk(13, 2, 90, 100, 1), 0);
     CHECK_EQ(f.icon, 40);
     // speed limit
-    f = build_msg1(mk(0, 0, 0, 0, 0), 50, false, false);
+    f = build_msg1(mk(0, 0, 0, 0, 0), 50);
     CHECK_EQ(f.displaySpeedLimit, 50); CHECK_EQ(f.displaySpeedUnit, 1);
-    f = build_msg1(mk(0, 0, 0, 0, 0), 50, false, true);
-    CHECK_EQ(f.displaySpeedLimit, 50); CHECK_EQ(f.displaySpeedUnit, 1);     // odd tick but not overspeed
-    f = build_msg1(mk(0, 0, 0, 0, 0), 50, true, false);
-    CHECK_EQ(f.displaySpeedLimit, 50);                                       // overspeed, even tick: shown
-    f = build_msg1(mk(0, 0, 0, 0, 0), 50, true, true);
-    CHECK_EQ(f.displaySpeedLimit, 0); CHECK_EQ(f.displaySpeedUnit, 0);       // overspeed, odd tick: blink off
-    f = build_msg1(mk(0, 0, 0, 0, 0), 0, true, true);
-    CHECK_EQ(f.displaySpeedLimit, 0); CHECK_EQ(f.displaySpeedUnit, 0);
-    f = build_msg1(mk(4, 1, 0, 100, 1), 120, false, false);
+    f = build_msg1(mk(4, 1, 0, 100, 1), 120);
     CHECK_EQ(f.displaySpeedLimit, 120); CHECK_EQ(f.icon, 2);
 }
 

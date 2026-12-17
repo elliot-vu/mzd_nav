@@ -25,11 +25,6 @@ uint32_t splim_pack_value(int limit, long now_ms)
     return (splim_ts10(now_ms) << 8) | static_cast<uint32_t>(limit & 0xFF);
 }
 
-uint32_t splim_pack_over(bool over, long now_ms)
-{
-    return (splim_ts10(now_ms) << 8) | (over ? 1u : 0u);
-}
-
 unsigned splim_unpack_limit(bool present, uint32_t v, long now_ms)
 {
     if (!present) return 0;
@@ -39,12 +34,6 @@ unsigned splim_unpack_limit(bool present, uint32_t v, long now_ms)
     unsigned limit = v & 0xFFu;
     if (limit < 5 || limit > 200) return 0;
     return limit;
-}
-
-bool splim_over_fresh(uint32_t v, long now_ms)
-{
-    if (!(v & 1u)) return false;
-    return ((splim_ts10(now_ms) - (v >> 8)) & 0xFFFFFFu) < static_cast<uint32_t>(SPLIM_OVER_FRESH_TENTHS);
 }
 
 int splim_clamp_external(int limit) { return (limit < 0 || limit > 255) ? 0 : limit; }
@@ -106,11 +95,6 @@ bool splim_hold_allowed(bool trust, long now_ms, long hold_ok_ms)
 }
 
 const char *splim_hold_reason(bool trust) { return trust ? "chain" : "slow"; }
-
-bool splim_overspeed_decision(bool enabled, int shown, int can_kmh)
-{
-    return enabled && shown >= 5 && shown <= 200 && can_kmh > 0 && can_kmh > shown;
-}
 
 void splim_ctl_first_line(char *buf)
 {

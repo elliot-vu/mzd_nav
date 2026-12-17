@@ -110,6 +110,16 @@ static double norm360(double a){ while(a<0)a+=360; while(a>=360)a-=360; return a
 static double angdiff(double a,double b){ double d=fabs(norm360(a)-norm360(b));
     if(d>180)d=360-d; return d; }
 
+static double bearing_xy(double dx,double dy){ return norm360(atan2(dx,dy)*180.0/SPLIM_PI); }
+
+/* ngoại lệ topo: tối đa số đoạn nhớ trong 1 lần quét (tràn -> tắt ngoại lệ) */
+#define TOPO_MAX_CUR  64
+#define TOPO_MAX_CAND 128
+#define TOPO_END_TOL_M 3.0
+#define TOPO_TURN_TOL 55.0   /* = SPLIM_CHAIN_TURN_TOL */
+typedef struct { int32_t la1, lo1, la2, lo2; } TopoSeg;
+typedef struct { uint32_t way; TopoSeg s; } TopoCand;
+
 void splim_match(const SplimIndex *ix, SplimMatchState *ms,
                  double lat, double lon, double course, int have_hdg,
                  int *out_val, int *out_mode, uint32_t *out_way)
@@ -128,6 +138,11 @@ void splim_match(const SplimIndex *ix, SplimMatchState *ms,
 
     double best_score = 1e18; int64_t best_way=-1; int best_val=0, best_fl=0;
     double cur_score  = 1e18;                      int cur_val=0,  cur_fl=0;
+    /* dữ liệu cho ngoại lệ topo (đổi đường ngay khi xe qua mút way hiện tại) */
+    TopoSeg cur_segs[TOPO_MAX_CUR]; uint32_t cur_si[TOPO_MAX_CUR]; int ncur = 0, cur_ovf = 0;
+    TopoCand cands[TOPO_MAX_CAND]; int ncand = 0, cand_ovf = 0;
+    TopoSeg cur_best; int cur_best_fwd = 0; double cur_bax=0,cur_bay=0,cur_bbx=0,cur_bby=0;
+    memset(&cur_best, 0, sizeof cur_best);
 
     for (int dc=-1; dc<=1; dc++) for (int dr=-1; dr<=1; dr++){
         int c=col+dc, r=row+dr;
@@ -146,6 +161,15 @@ void splim_match(const SplimIndex *ix, SplimMatchState *ms,
             double la2=rd_i32(s+8) /1e7, lo2=rd_i32(s+12)/1e7;
             int val = s[16]; int fl = s[17];
             uint32_t way = rd_u32(s+18);
+            TopoSeg tsg; tsg.la1=rd_i32(s); tsg.lo1=rd_i32(s+4); tsg.la2=rd_i32(s+8); tsg.lo2=rd_i32(s+12);
+            if (ms->cur_way >= 0 && (int64_t)way == ms->cur_way){
+                int dup = 0;
+                for (int k=0;k<ncur;k++) if (cur_si[k]==si){ dup=1; break; }
+                if (!dup){
+                    if (ncur < TOPO_MAX_CUR){ cur_si[ncur]=si; cur_segs[ncur]=tsg; ncur++; }
+                    else cur_ovf = 1;
+                }
+            }
 
             double ax=(lo1-lon)*mlon, ay=(la1-lat)*mlat;
             double bx=(lo2-lon)*mlon, by=(la2-lat)*mlat;
@@ -164,13 +188,62 @@ void splim_match(const SplimIndex *ix, SplimMatchState *ms,
             double score = dist + (trusted ? ANGLE_W*ang : 0.0);
 
             if (score < best_score){ best_score=score; best_way=way; best_val=val; best_fl=fl; }
-            if ((int64_t)way == ms->cur_way && score < cur_score){ cur_score=score; cur_val=val; cur_fl=fl; }
+            if ((int64_t)way == ms->cur_way && score < cur_score){
+                cur_score=score; cur_val=val; cur_fl=fl;
+                if (trusted){
+                    double brg = norm360(atan2(bx-ax, by-ay) * 180.0/SPLIM_PI);
+                    cur_best = tsg; cur_bax=ax; cur_bay=ay; cur_bbx=bx; cur_bby=by;
+                    cur_best_fwd = (fl & 0x2) ? 1 : (angdiff(course,brg) <= angdiff(course,brg+180.0));
+                }
+            }
+            if (trusted && way != (uint32_t)ms->cur_way){
+                if (ncand < TOPO_MAX_CAND){ cands[ncand].way=way; cands[ncand].s=tsg; ncand++; }
+                else cand_ovf = 1;
+            }
         }
     }
 
     int val, fl;
     if (ms->cur_way >= 0 && cur_score < 1e17){
         /* đang bám được đường hiện tại -> chỉ đổi nếu đường khác thắng rõ, bền */
+        int topo = 0;
+        if (best_way != ms->cur_way && have_hdg && !cur_ovf && !cand_ovf && ncur > 0){
+            /* mút phía trước (theo hướng đi) của đoạn gần nhất của way hiện tại */
+            int32_t fla = cur_best_fwd ? cur_best.la2 : cur_best.la1;
+            int32_t flo = cur_best_fwd ? cur_best.lo2 : cur_best.lo1;
+            double fx = cur_best_fwd ? cur_bbx : cur_bax, fy = cur_best_fwd ? cur_bby : cur_bay;  /* xe = gốc */
+            double ox = cur_best_fwd ? cur_bax : cur_bbx, oy = cur_best_fwd ? cur_bay : cur_bby;
+            double dx = fx-ox, dy = fy-oy, L = hypot(dx,dy);
+            int occ = 0;
+            for (int k=0;k<ncur;k++){
+                if (cur_segs[k].la1==cur_segs[k].la2 && cur_segs[k].lo1==cur_segs[k].lo2) continue;
+                if (cur_segs[k].la1==fla && cur_segs[k].lo1==flo) occ++;
+                if (cur_segs[k].la2==fla && cur_segs[k].lo2==flo) occ++;
+            }
+            if (occ == 1 && L > 1e-6){
+                /* toạ độ dọc theo hướng đi của xe so với mút: s = (xe - F)·dir */
+                double sal = (-fx*dx - fy*dy)/L;
+                if (sal >= -TOPO_END_TOL_M){
+                    double tb = bearing_xy(dx,dy);
+                    for (int k=0;k<ncand && !topo;k++){
+                        if ((int64_t)cands[k].way != best_way) continue;
+                        const TopoSeg *q = &cands[k].s;
+                        int32_t ola, olo;
+                        if (q->la1==fla && q->lo1==flo){ ola=q->la2; olo=q->lo2; }
+                        else if (q->la2==fla && q->lo2==flo){ ola=q->la1; olo=q->lo1; }
+                        else continue;
+                        if (ola==fla && olo==flo) continue;
+                        double ey = (double)(ola-fla)/1e7*mlat;
+                        double ex = (double)(olo-flo)/1e7*mlon;
+                        if (angdiff(tb, bearing_xy(ex,ey)) <= TOPO_TURN_TOL) topo = 1;
+                    }
+                }
+            }
+        }
+        if (topo){
+            ms->cur_way = best_way; ms->pending_way=-1; ms->pending_cnt=0;
+            val=best_val; fl=best_fl;
+        } else
         if (best_way != ms->cur_way && best_score + SWITCH_MARGIN_M < cur_score){
             if (ms->pending_way == best_way) ms->pending_cnt++;
             else { ms->pending_way = best_way; ms->pending_cnt = 1; }
@@ -195,7 +268,6 @@ void splim_match(const SplimIndex *ix, SplimMatchState *ms,
     *out_mode = (fl & 0x1) ? SPLIM_MODE_STEADY : SPLIM_MODE_BLINK;   /* explicit vs suy luận */
 }
 
-static double bearing_xy(double dx,double dy){ return norm360(atan2(dx,dy)*180.0/SPLIM_PI); }
 
 int splim_way_forward(const SplimIndex *ix, uint32_t way,
                       double lat, double lon, double course, int have_hdg,
@@ -328,6 +400,15 @@ int splim_way_forward(const SplimIndex *ix, uint32_t way,
         double dy = (out->lat[out->n-1]-out->lat[out->n-2])*mlat;
         double el = hypot(dx, dy);
         if (el > 1e-6){ out->ext_dx = dx/el; out->ext_dy = dy/el; }
+        if (el < 0.5 && out->lat[out->n-1] == vlat[seq[ns-1]]/1e7 && out->lon[out->n-1] == vlon[seq[ns-1]]/1e7){
+            /* chân chiếu bị kẹp ở đỉnh cuối -> cạnh cuối suy biến: lấy hướng đoạn THẬT cuối của way */
+            for (i = ns-1; i >= 1; i--){
+                double rx = (vlon[seq[i]] - vlon[seq[i-1]])/1e7*mlon;
+                double ry = (vlat[seq[i]] - vlat[seq[i-1]])/1e7*mlat;
+                double rl = hypot(rx, ry);
+                if (rl >= 0.5){ out->ext_dx = rx/rl; out->ext_dy = ry/rl; break; }
+            }
+        }
     }
     return out->n >= 2 ? 0 : -1;
 }
@@ -363,6 +444,17 @@ int splim_way_chain(const SplimIndex *ix, uint32_t way0,
     int32_t prv_lon = (int32_t)llround(wp.lon[wp.n-2] * 1e7);
     double cur_brg = bearing_xy((wp.lon[wp.n-1] - wp.lon[wp.n-2]) * mlon,
                                 (wp.lat[wp.n-1] - wp.lat[wp.n-2]) * mlat);
+    int degen = 0;
+    {   /* cạnh cuối suy biến (xe đã vượt mút way, matcher còn giữ way cũ) */
+        double ldx = (wp.lon[wp.n-1] - wp.lon[wp.n-2]) * mlon, ldy = (wp.lat[wp.n-1] - wp.lat[wp.n-2]) * mlat;
+        if (wp.n == 2 && hypot(ldx, ldy) < 0.5 && (wp.ext_dx != 0.0 || wp.ext_dy != 0.0)){
+            degen = 1;
+            cur_brg = bearing_xy(wp.ext_dx, wp.ext_dy);
+            double ov = ((lon - wp.lon[0]) * mlon) * wp.ext_dx + ((lat - wp.lat[0]) * mlat) * wp.ext_dy;
+            if (!(ov > 0)) ov = 0; else if (ov > 40.0) ov = 40.0;
+            cum = -ov;
+        }
+    }
     out->way[0] = way0;
     out->end_lat[0] = wp.lat[wp.n-1]; out->end_lon[0] = wp.lon[wp.n-1];
     out->cum_m[0] = cum; out->n = 1;
@@ -396,7 +488,7 @@ int splim_way_chain(const SplimIndex *ix, uint32_t way0,
                 else if (b_lat == cur_lat && b_lon == cur_lon){ o_lat = a_lat; o_lon = a_lon; }
                 else continue;
                 if (o_lat == cur_lat && o_lon == cur_lon) continue;   /* 0 chiều dài */
-                if (o_lat == prv_lat && o_lon == prv_lon) continue;   /* quay lại */
+                if (!degen && o_lat == prv_lat && o_lon == prv_lon) continue;   /* quay lại */
                 double odx = (o_lon - cur_lon)/1e7*mlon, ody = (o_lat - cur_lat)/1e7*mlat;
                 double outb = bearing_xy(odx, ody);
                 double hd = angdiff(cur_brg, outb);
@@ -412,7 +504,7 @@ int splim_way_chain(const SplimIndex *ix, uint32_t way0,
             out->end_lat[out->n] = bo_lat/1e7; out->end_lon[out->n] = bo_lon/1e7;
             out->cum_m[out->n] = cum; out->n++;
         }
-        prv_lat = cur_lat; prv_lon = cur_lon;
+        prv_lat = cur_lat; prv_lon = cur_lon; degen = 0;
         cur_lat = bo_lat;  cur_lon = bo_lon;  cur_brg = b_brg;
     }
     return out->n >= 1 ? 0 : -1;

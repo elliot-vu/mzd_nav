@@ -28,7 +28,7 @@ BUILD   := build
 APP     := installer/app
 DRUN    := $(DOCKER) run --rm --platform linux/amd64 -v "$(CURDIR)":/work -w /work
 
-.PHONY: all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test btle_payload
+.PHONY: all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test btle_payload hudsigntest hudtest_payload
 all: so lanetest host
 
 # ---------------------------------------------------------------- .so (chạy trong container)
@@ -85,6 +85,24 @@ $(BUILD)/lanetest: tools/lanetest.c core/dbus_wire.c core/dbus_wire.h core/splim
 	  -Icore -o $(BUILD)/lanetest tools/lanetest.c core/dbus_wire.c && strip $(BUILD)/lanetest'
 	@file $(BUILD)/lanetest
 
+# ---------------------------------------------------------------- hudsigntest (musl tĩnh ARMv7, bộ thử biển tốc độ HUD)
+hudsigntest: $(BUILD)/hudsigntest
+
+$(BUILD)/hudsigntest: tools/hudsigntest.c core/dbus_wire.c core/dbus_wire.h core/splim_types.h
+	@mkdir -p $(BUILD)
+	$(DRUN) $(MUSL_IMAGE) sh -c 'cc -O2 -Wall -march=armv7-a -mtune=cortex-a9 -mfpu=neon -static \
+	  -Icore -o $(BUILD)/hudsigntest tools/hudsigntest.c core/dbus_wire.c && strip $(BUILD)/hudsigntest'
+	@file $(BUILD)/hudsigntest
+
+# chép vào installer_hudtest/app/ (bộ USB RIÊNG) + checksums.txt
+hudtest_payload: $(BUILD)/hudsigntest
+	@mkdir -p installer_hudtest/app
+	cp $(BUILD)/hudsigntest installer_hudtest/app/hudsigntest
+	@f=installer_hudtest/app/hudsigntest; \
+	 if command -v md5sum >/dev/null 2>&1; then m=$$(md5sum $$f | cut -d' ' -f1); else m=$$(md5 -q $$f); fi; \
+	 echo "$$m $$(wc -c < $$f | tr -d ' ') hudsigntest" > installer_hudtest/app/checksums.txt
+	@cat installer_hudtest/app/checksums.txt
+
 # ---------------------------------------------------------------- host (native, để test)
 host: $(BUILD)/splimd_host
 
@@ -114,7 +132,7 @@ $(BUILD)/splim_match_test: tools/splim_match_test.c core/splim_index.c core/spli
 	cc -std=gnu99 -O2 -Wall -Wextra -Icore -o $@ tools/splim_match_test.c core/splim_index.c -lm
 
 # ---------------------------------------------------------------- core_test (nmea, lds_gps, dbus_wire, config, util, vbs_bcm, lane_log, autostreet)
-CORE_TEST_SRCS := $(addprefix core/,nmea.c lds_gps.c dbus_wire.c splim_config.c splim_util.c vbs_bcm.c lane_log.c autostreet.c)
+CORE_TEST_SRCS := $(addprefix core/,nmea.c lds_gps.c dbus_wire.c splim_config.c splim_util.c vbs_bcm.c lane_log.c autostreet.c gps_filter.c lane_loss.c)
 
 core_test: $(BUILD)/core_test
 	$(BUILD)/core_test

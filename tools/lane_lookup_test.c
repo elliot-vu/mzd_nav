@@ -182,8 +182,8 @@ static void test_way(void){
     CHECK(lane_lookup_way(&ix, 10, LAT(100), LON(0), 0, 0, &st, &h) == 1 && near(h.distance_m, 100, 2),
           "da khoa: mat huong van giu nut, dist cap nhat ~100");
     CHECK(lane_lookup_way(&ix, 10, LAT(190), LON(0), 0, 1, &st, &h) == 1 && near(h.distance_m, 10, 2), "gan nut: dist ~10");
-    CHECK(lane_lookup_way(&ix, 10, LAT(210), LON(0), 0, 1, &st, &h) == 1 && h.distance_m <= 10,
-          "qua nut 10 m (>= -15) van giu");
+    CHECK(lane_lookup_way(&ix, 10, LAT(210), LON(0), 0, 1, &st, &h) == 1 && h.distance_m == 0,
+          "qua nut 10 m (>= -15) van giu khoang cach 0");
     CHECK(lane_lookup_way(&ix, 10, LAT(230), LON(0), 0, 1, &st, &h) == 0 && st.locked == -1,
           "qua nut 30 m (< -15) -> drop, tim lai khong thay");
     lane_state_init(&st);
@@ -279,7 +279,11 @@ static void test_hold(void){
     LaneHint h;
     CHECK(lane_hold(&ix, 0, LAT(0), LON(0), 0, 1, &h) == 1 && near(h.distance_m, 100, 2) && h.lane_count == 3,
           "o truoc nut 100 m, cung huong -> giu, dist ~100");
-    CHECK(lane_hold(&ix, 0, LAT(110), LON(0), 0, 1, &h) == 1, "qua nut 10 m (>= -15) -> van giu");
+    LaneIdleFrame frame;
+    CHECK(lane_hold(&ix, 0, LAT(97), LON(0), 0, 1, &h) == 1 &&
+          lane_idle_frame(&h, &frame) == 1 && frame.distance_dec == 0, "truoc nut 3 m -> HUD hien 0");
+    CHECK(lane_hold(&ix, 0, LAT(110), LON(0), 0, 1, &h) == 1 &&
+          lane_idle_frame(&h, &frame) == 1 && frame.distance_dec == 0, "qua nut 10 m -> HUD van hien 0");
     CHECK(lane_hold(&ix, 0, LAT(120), LON(0), 0, 1, &h) == 0, "qua nut 20 m (< -15) -> bo");
     CHECK(lane_hold(&ix, 0, LAT(-260), LON(0), 0, 1, &h) == 0, "xa 360 m (> 350) -> bo");
     CHECK(lane_hold(&ix, 0, LAT(-240), LON(0), 0, 1, &h) == 1, "xa 340 m (<= 350) -> giu");

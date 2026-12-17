@@ -125,8 +125,6 @@ static void test_engine()
     CHECK("pack ts+limit", splim_pack_value(50, 12345) == ((123u << 8) | 50u));
     CHECK("pack limit masked 0xFF", splim_pack_value(300, 0) == 44u);
     CHECK("pack ts wraps 24 bit", splim_ts10(static_cast<long>(0x1000000u) * 100) == 0u);
-    CHECK("pack over true", splim_pack_over(true, 1000) == ((10u << 8) | 1u));
-    CHECK("pack over false", splim_pack_over(false, 1000) == (10u << 8));
 
     // display rule / staleness
     const long T = 100000;
@@ -149,13 +147,6 @@ static void test_engine()
         CHECK("limit wrap-safe stale", splim_unpack_limit(true, v, near_wrap + 9000) == 0);
     }
     CHECK("limit stamped in future (age wraps huge) hidden", splim_unpack_limit(true, splim_pack_value(60, T + 5000), T) == 0);
-
-    // overspeed flag
-    uint32_t ov = splim_pack_over(true, T);
-    CHECK("over fresh", splim_over_fresh(ov, T));
-    CHECK("over 1.9 s fresh", splim_over_fresh(ov, T + 1900));
-    CHECK("over 2.0 s stale", !splim_over_fresh(ov, T + 2000));
-    CHECK("over flag clear", !splim_over_fresh(splim_pack_over(false, T), T));
 
     // external publish clamp
     CHECK("ext -1 -> 0", splim_clamp_external(-1) == 0);
@@ -231,25 +222,12 @@ static void test_engine()
     CHECK("lane publish lanes off", !splim_lane_publish_ok(false, true, 10000, 10000));
     CHECK("lane publish no fix", !splim_lane_publish_ok(true, false, 10000, 10000));
 
-    // lane hold: slow unlimited, chain 3 s grace
+    // lane hold: slow unlimited, chain 6 s grace
     CHECK("hold slow unlimited", splim_hold_allowed(false, 1000000, 0));
-    CHECK("hold chain 3.0 s ok", splim_hold_allowed(true, 13000, 10000));
-    CHECK("hold chain 3.001 s dropped", !splim_hold_allowed(true, 13001, 10000));
+    CHECK("hold chain 6.0 s ok", splim_hold_allowed(true, 16000, 10000));
+    CHECK("hold chain 6.001 s dropped", !splim_hold_allowed(true, 16001, 10000));
     CHECK("hold reason chain", strcmp(splim_hold_reason(true), "chain") == 0);
     CHECK("hold reason slow", strcmp(splim_hold_reason(false), "slow") == 0);
-
-    // overspeed decision
-    CHECK("overspeed yes", splim_overspeed_decision(true, 50, 51));
-    CHECK("overspeed equal no", !splim_overspeed_decision(true, 50, 50));
-    CHECK("overspeed below no", !splim_overspeed_decision(true, 50, 40));
-    CHECK("overspeed no CAN (-1)", !splim_overspeed_decision(true, 50, -1));
-    CHECK("overspeed CAN 0", !splim_overspeed_decision(true, 50, 0));
-    CHECK("overspeed shown 0 (hidden sign)", !splim_overspeed_decision(true, 0, 80));
-    CHECK("overspeed shown 4", !splim_overspeed_decision(true, 4, 80));
-    CHECK("overspeed shown 5", splim_overspeed_decision(true, 5, 6));
-    CHECK("overspeed shown 200", splim_overspeed_decision(true, 200, 201));
-    CHECK("overspeed shown 201", !splim_overspeed_decision(true, 201, 250));
-    CHECK("overspeed disabled", !splim_overspeed_decision(false, 50, 90));
 
     // ctl listener
     {

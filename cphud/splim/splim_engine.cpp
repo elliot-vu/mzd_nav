@@ -17,9 +17,9 @@
 #include "vmhud_rx.h"
 #include "lane_index.h"
 #include "lane_log.h"
+#include "lane_loss.h"
+#include "gps_filter.h"
 #include "lds_gps.h"
-#include "vbs_bcm.h"
-#include "splim_beep.h"
 #include "splim_config.h"
 #include "splim_index.h"
 #include "splim_types.h"
@@ -73,8 +73,6 @@ std::atomic<int>      g_enabled_a(1);
 std::atomic<int>      g_source_a(0);      // 0 waze, 1 vietmap (BLE: no idx, published by vmhud_rx)
 // Published value: bits 0..7 limit (0..200), bits 8..31 monotonic time in 100 ms units (wraps ~19 d).
 std::atomic<uint32_t> g_pub(0);
-// Overspeed flag: bit0 = over, bits 8..31 = time (100 ms units).
-std::atomic<uint32_t> g_over(0);
 
 // Lane guide. g_lane_index is engine-thread-private (reloaded when the source changes);
 // the sender thread only sees the published hint copy below (g_lane_mu).
@@ -139,11 +137,6 @@ void publish(int limit, long now_ms)
     g_pub.store(splim_pack_value(limit, now_ms), std::memory_order_release);
 }
 
-void publish_over(bool over, long now_ms)
-{
-    g_over.store(splim_pack_over(over, now_ms), std::memory_order_release);
-}
-
 // ---- core/ log -> cphud_log, de-duplicated (LDS retry loops would otherwise spam) ----
 struct LogDedup { char last[256]; long at; };
 LogDedup g_ld = { "", 0 };   // only touched from the engine thread
@@ -168,6 +161,102 @@ size_t build_reply(char *out, size_t cap, const SplimConfig &c)
 {
     // `ble=<age>` is extra diagnostics; the Settings JS (_splimdApply) ignores unknown keys.
     return splim_ctl_reply(out, cap, &c, vmhud_rx_age_s());
+}
+
+// Mazda's SpeedLimitCaution is vehicle state: 1 Off, 2 Visual, 3 Audio & Visual.
+enum { kAlertUnavailable = 0, kAlertOff = 1, kAlertVisual = 2, kAlertAudioVisual = 3 };
+
+size_t put_dbus_string(uint8_t *body, size_t off, const char *str)
+{
+    off = (off + 3) & ~size_t(3);
+    uint32_t len = strlen(str);
+    memcpy(body + off, &len, sizeof len);
+    memcpy(body + off + 4, str, len + 1);
+    return off + 4 + len + 1;
+}
+
+// Returns the confirmed registry mode for Get, or nonzero for an accepted Set.
+int mazda_alert_call(DbusConn *bus, int wanted)
+{
+    const char service[] = "com.jci.settings";
+    uint8_t body[128] = {}, reply[12] = {};
+    size_t off = put_dbus_string(body, 0, "com/jci/blm/settings");
+    off = put_dbus_string(body, off, "SpeedLimitInformation");
+    off = put_dbus_string(body, off, "SpeedLimitCaution");
+    if (wanted) {
+        off = (off + 1) & ~size_t(1);
+        int16_t value = wanted;
+        memcpy(body + off, &value, sizeof value);
+        off += sizeof value;
+    }
+    off = (off + 3) & ~size_t(3);
+    // The zero-filled user_fun precedes key_actions.
+    const uint32_t actions = 0x00690204;
+    memcpy(body + off + 4, &actions, sizeof actions);
+    uint32_t len = 0;
+    char error[128];
+    int rc = dbus_call_sync(bus, service, "/com/jci/settings", service,
+                           wanted ? "Set_Settings_S16" : "Get_Settings_S16",
+                           wanted ? "sssnuu" : "sssuu", body, off + 8,
+                           reply, sizeof reply, &len, error, sizeof error);
+    uint32_t status;
+    memcpy(&status, reply + 8, sizeof status);
+    if (rc != 0 || len != sizeof reply || (status != 100 && !(wanted && status == 236))) {
+        LOGW("splim: Mazda speed alert %s failed (rc=%d status=%u)", wanted ? "set" : "get", rc, status);
+        return kAlertUnavailable;
+    }
+    if (wanted) return wanted;
+    int16_t mode;
+    memcpy(&mode, reply, sizeof mode);
+    return mode >= kAlertOff && mode <= kAlertAudioVisual ? mode : kAlertUnavailable;
+}
+
+int mazda_alert_mode(bool toggle, bool *failed)
+{
+    DbusConn bus;
+    dbus_conn_init(&bus, {nullptr, nullptr});
+    int mode = kAlertUnavailable;
+    const char *sockets[] = {"/tmp/dbus_hmi_socket", "/tmp/dbus_service_socket"};
+    for (const char *socket : sockets) {
+        if (dbus_conn_open(&bus, socket, 1) == 0) mode = mazda_alert_call(&bus, 0);
+        if (mode) break;
+        dbus_conn_close(&bus);
+    }
+    if (toggle && mode) {
+        int wanted = mode == kAlertAudioVisual ? kAlertOff : mode + 1;
+        if (mazda_alert_call(&bus, wanted)) {
+            // 236 means sent to VBS. Show the new mode only after Get confirms it.
+            for (int attempt = 0; attempt < 10; ++attempt) {
+                mode = mazda_alert_call(&bus, 0);
+                if (!mode || mode == wanted) break;
+                if (attempt != 9) usleep(300000);
+            }
+        } else {
+            mode = mazda_alert_call(&bus, 0);
+        }
+        *failed = mode != wanted;
+    }
+    dbus_conn_close(&bus);
+    return mode;
+}
+
+// This query runs only from the Settings row and never changes the threshold.
+size_t alert_reply(const char *req, char *out, size_t cap)
+{
+    const char prefix[] = "GET /splimd?speedalert=";
+    if (strncmp(req, prefix, sizeof prefix - 1) != 0) return 0;
+    const char *value = req + sizeof prefix - 1;
+    size_t len = strcspn(value, "& ");
+    bool toggle = len == 6 && strncmp(value, "toggle", len) == 0;
+    bool read = len == 4 && strncmp(value, "read", len) == 0;
+    bool failed = false;
+    int mode = read || toggle ? mazda_alert_mode(toggle, &failed) : kAlertUnavailable;
+    char body[16];
+    int bl = snprintf(body, sizeof body, "%d,%d", mode, failed ? 1 : 0);
+    int n = snprintf(out, cap,
+        "HTTP/1.1 200 OK\r\nContent-Length: %d\r\nContent-Type: text/plain\r\n"
+        "Connection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n%s", bl, body);
+    return n > 0 && static_cast<size_t>(n) < cap ? static_cast<size_t>(n) : 0;
 }
 
 // Applies the request (if it changes anything) and returns the resulting config in *out.
@@ -239,16 +328,18 @@ void *ctl_main(void *)
             setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
             char buf[1024];
             ssize_t n = recv(c, buf, sizeof buf - 1, 0);
+            char rep[320];
+            size_t rl = 0;
             SplimConfig st;
             st.enabled = g_enabled_a.load(); st.source = g_source_a.load();
             st.lanes = g_lanes_a.load(); st.autostreet = g_autostreet_a.load();
             if (n > 0) {
                 buf[n] = 0;
                 splim_ctl_first_line(buf);
-                handle_request(buf, &st);
+                rl = alert_reply(buf, rep, sizeof rep);
+                if (!rl) handle_request(buf, &st);
             }
-            char rep[320];
-            size_t rl = build_reply(rep, sizeof rep, st);
+            if (!rl) rl = build_reply(rep, sizeof rep, st);
             if (rl) send(c, rep, rl, MSG_NOSIGNAL);
             close(c);
         }
@@ -367,14 +458,18 @@ void *engine_main(void *)
     uint32_t log_prev_way = 0xFFFFFFFFu;
     int log_prev_node = -2;
 
-    GpsFix fix;
+    GpsFix fix;                      // RAW fix from LDS
+    GpsFix ffix;                     // filtered fix (gps_filter) -> matcher + lane lookup
     memset(&fix, 0, sizeof fix);
+    memset(&ffix, 0, sizeof ffix);
+    GpsFilter gfilt;
+    gps_filter_init(&gfilt);
+    unsigned gf_flags = 0;
+    bool new_fix = false;            // set on a fresh LDS fix only (not on re-match)
+    LaneLoss loss;                   // always-on lane-loss GPS log
+    lane_loss_init(&loss, LANE_LOSS_PATH_DEFAULT);
     bool have_fix = false, dirty = false, was_disabled = false, fix_ok_logged = false, nofix_logged = false;
     long last_fix_ms = 0, last_poll = 0;
-    DbusConn bcm;
-    dbus_conn_init(&bcm, lg);
-    long bcm_last_try = 0, last_beep = 0, last_over_log = 0;
-    bool prev_over = false;
     int  cur_val = 0, cur_mode = SPLIM_MODE_NONE, prev_val = -1, prev_mode = -1;
 
     for (;;) {
@@ -387,7 +482,8 @@ void *engine_main(void *)
                 was_disabled = true;
                 lds_gps_close(&lds);
                 splim_match_init(&ms);
-                have_fix = dirty = false;
+                have_fix = dirty = false; new_fix = false;
+                gps_filter_init(&gfilt);
                 cur_val = 0; cur_mode = SPLIM_MODE_NONE;
                 prev_val = prev_mode = -1;
                 lane_state_init(&lst); lane_node = -1; have_lh = false; hold_node = -1; hold_active = false; lane_hold_guard_init(&hold_guard);
@@ -445,6 +541,8 @@ void *engine_main(void *)
             int gr = lds_gps_get(&lds, now, &f);
             if (gr == 1) {
                 fix = f; have_fix = true; dirty = true; last_fix_ms = now;
+                gf_flags = gps_filter_step(&gfilt, now, &f, &ffix);
+                new_fix = true;
                 if (!fix_ok_logged) {
                     fix_ok_logged = true; nofix_logged = false;
                     LOGI("splim: GPS fix (%.5f, %.5f, spd=%.1fm/s hdg=%.0f)", f.lat, f.lon, f.spd, f.crs);
@@ -494,16 +592,19 @@ void *engine_main(void *)
         uint32_t mway = 0;
         bool have_mway = false;
         if (dirty && have_fix && have_ix) {
-            int trust = fix.have_crs && fix.spd >= SPLIM_MIN_SPEED_HDG;
-            splim_match(&ix, &ms, fix.lat, fix.lon, fix.crs, trust, &cur_val, &cur_mode, &mway);
+            int trust = ffix.have_crs && ffix.spd >= SPLIM_MIN_SPEED_HDG;
+            splim_match(&ix, &ms, ffix.lat, ffix.lon, ffix.crs, trust, &cur_val, &cur_mode, &mway);
             have_mway = cur_mode != SPLIM_MODE_NONE;
             bool lane_ok = false;
+            int lres = LL_RES_NONE;
+            const char *loss_reason = nullptr;
+            int loss_node = -1;
             if (lanes_on && have_mway && trust) {
                 LaneHint lh;
                 SplimChain wc;
                 uint32_t lane_way = 0;
-                double look = lane_lookahead_m(fix.spd, 1);
-                if (splim_way_chain(&ix, mway, fix.lat, fix.lon, fix.crs, trust, look + 20.0, &wc) == 0 &&
+                double look = lane_lookahead_m(ffix.spd, 1);
+                if (splim_way_chain(&ix, mway, ffix.lat, ffix.lon, ffix.crs, trust, look + 20.0, &wc) == 0 &&
                     lane_lookup_chain(&g_lane_index, wc.way, wc.end_lat, wc.end_lon, wc.cum_m, wc.n,
                                       trust, look, &lst, &lh, &lane_way) && lst.locked >= 0) {
                     lane_node = lst.locked; lane_dist = lh.distance_m;
@@ -516,7 +617,7 @@ void *engine_main(void *)
                         for (int q = 0; q < k; q++) if (wc.way[q] == lane_way) { cnt = q + 1; break; }
                         lane_hold_guard_set_chain(&hold_guard, wc.way, cnt);
                     }
-                    lane_ok = true;
+                    lane_ok = true; lres = LL_RES_OK;
                 }
             }
             if (!lane_ok) {
@@ -527,11 +628,12 @@ void *engine_main(void *)
                     
                     LaneHint hh;
                     if (splim_hold_allowed(trust != 0, now, hold_ok_ms) &&
-                        lane_hold(&g_lane_index, hold_node, fix.lat, fix.lon, fix.crs, trust ? 1 : 0, &hh)) {
+                        lane_hold(&g_lane_index, hold_node, ffix.lat, ffix.lon, ffix.crs, trust ? 1 : 0, &hh)) {
                         saved_lh = hh; lane_dist = hh.distance_m; held = true;
-                        if (!hold_active) lane_hold_guard_start(&hold_guard, fix.lat, fix.lon);
-                        if (!lane_hold_guard_step(&hold_guard, have_mway ? 1 : 0, mway, fix.lat, fix.lon)) {
+                        if (!hold_active) lane_hold_guard_start(&hold_guard, ffix.lat, ffix.lon);
+                        if (!lane_hold_guard_step(&hold_guard, have_mway ? 1 : 0, mway, ffix.lat, ffix.lon)) {
                             held = false;
+                            loss_reason = "offchain"; loss_node = hold_node;
                             LOGI("splim: lanes hold drop node=%d reason=offchain way=%u", hold_node, mway);
                         }
                     }
@@ -539,11 +641,14 @@ void *engine_main(void *)
                         if (!trust) hold_ok_ms = now;   // grace for the first chain miss on resume counts from here
                         if (!hold_active) {
                             hold_active = true;
+                            if (trust) { loss_reason = "chain"; loss_node = hold_node; }
                             LOGI("splim: lanes hold node=%d reason=%s", hold_node, splim_hold_reason(trust != 0));
                         }
                     }
                 }
+                if (held) lres = LL_RES_HOLD;
                 if (!held) {
+                    if (!loss_reason && have_lh) { loss_reason = "none"; loss_node = hold_node >= 0 ? hold_node : lane_node; }
                     lane_node = -1; have_lh = false; lane_way_cur = 0;
                     hold_node = -1; hold_active = false; lane_hold_guard_init(&hold_guard);
                 }
@@ -566,8 +671,8 @@ void *engine_main(void *)
                 memset(&rec, 0, sizeof rec);
                 rec.epoch = static_cast<long>(time(nullptr));
                 rec.src = splim_source_name(g_source_a.load());
-                rec.lat = fix.lat; rec.lon = fix.lon;
-                rec.hdg = trust ? static_cast<int>(fix.crs + 0.5) : -1;
+                rec.lat = ffix.lat; rec.lon = ffix.lon;
+                rec.hdg = trust ? static_cast<int>(ffix.crs + 0.5) : -1;
                 rec.seg = mway; rec.lim = cur_val; rec.mode = cur_mode;
                 if (have_lh && lane_node >= 0 && static_cast<uint32_t>(lane_node) < g_lane_index.count
                     && g_lane_index.nodes) {
@@ -585,6 +690,19 @@ void *engine_main(void *)
                 lane_log_format(lbuf, sizeof lbuf, &rec);
                 lane_log_append(kLaneLogPath, lbuf, 256u * 1024u);
             }
+            if (new_fix && lanes_on) {
+                LaneLossRec lr;
+                memset(&lr, 0, sizeof lr);
+                lr.t_ms = now; lr.lat = fix.lat; lr.lon = fix.lon; lr.spd = fix.spd;
+                lr.crs = fix.have_crs ? fix.crs : -1.0;
+                lr.flat = ffix.lat; lr.flon = ffix.lon; lr.fcrs = ffix.crs; lr.fflags = gf_flags;
+                lr.trust = trust; lr.mway = have_mway ? mway : 0; lr.res = lres;
+                lr.node = lane_node; lr.dist = (lres != LL_RES_NONE) ? lane_dist : -1;
+                long ep = static_cast<long>(time(nullptr));
+                lane_loss_push(&loss, ep, &lr);
+                if (loss_reason) lane_loss_event(&loss, ep, loss_reason, loss_node, mway);
+            }
+            new_fix = false;
             dirty = false;
         }
         if (splim_fix_lost(have_fix, now, last_fix_ms)) {
@@ -605,33 +723,6 @@ void *engine_main(void *)
             publish_lane_hint(have_lh ? &saved_lh : nullptr, now);
         else
             publish_lane_hint(nullptr, now);
-
-        // ---- overspeed: CAN speed > published limit (no margin) -> chime + HUD blink ----
-        {
-            int can = -1;
-            if (g_enabled_a.load()) {
-                if (bcm.fd < 0 && (bcm_last_try == 0 || now - bcm_last_try >= 5000)) {
-                    bcm_last_try = now ? now : 1;
-                    dbus_conn_open(&bcm, SPLIM_LDS_SOCK, 2);
-                }
-                if (bcm.fd >= 0) {
-                    can = vbs_bcm_get_speed_kmh(&bcm);
-                    if (can < 0) dbus_conn_close(&bcm);
-                }
-            }
-            int shown = static_cast<int>(splim_engine_limit());
-            bool over = splim_overspeed_decision(g_enabled_a.load() != 0, shown, can);
-            publish_over(over, now);
-            if (over && (!prev_over || now - last_beep >= 2000)) {
-                splim_beep_overspeed(lg);
-                last_beep = now;
-            }
-            if (over != prev_over || (over && now - last_over_log >= 5000)) {
-                last_over_log = now;
-                LOGI("splim: overspeed can=%d gps=%.0f shown=%d -> %d", can, fix.spd * 3.6, shown, static_cast<int>(over));
-            }
-            prev_over = over;
-        }
 
         splim_sleep_ms(kTickMs);
     }
@@ -669,11 +760,6 @@ uint16_t splim_engine_limit(void)
 {
     return static_cast<uint16_t>(splim_unpack_limit(splim_engine_present(),
                                  g_pub.load(std::memory_order_acquire), splim_now_ms()));
-}
-
-bool splim_engine_overspeed(void)
-{
-    return splim_over_fresh(g_over.load(std::memory_order_acquire), splim_now_ms());
 }
 
 int splim_engine_autostreet(void) { return g_autostreet_a.load(std::memory_order_relaxed); }

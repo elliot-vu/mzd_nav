@@ -97,7 +97,8 @@ int lane_lookup_poly(const LaneIndex *ix, const double *plat, const double *plon
                      double heading_deg, int have_heading, LaneState *st, LaneHint *out);
 
 /* Giữ (hold) nút `node` đang dùng khi lookup hỏng tạm thời (dừng xe, mất chain). Trả 0 (bỏ) nếu nút
- * không hợp lệ, đã qua (along < -15 m), xa > 350 m, lệch ngang > 40 m, hoặc (có heading) hướng lệch > 60°. */
+ * không hợp lệ, đã qua (along < -15 m), xa > 350 m, lệch ngang > 40 m, hoặc (có heading) hướng lệch > 60°.
+ * Khi nút đã ở sau xe nhưng còn trong đoạn giữ, trả khoảng cách còn lại bằng 0. */
 int lane_hold(const LaneIndex *ix, int node, double lat, double lon, double heading_deg,
               int have_heading, LaneHint *out);
 

@@ -19,6 +19,16 @@ libpatch-blmjcicarplay.so (đã gộp làm một), được nạp vào dịch v�
 Vì vậy một lần Install/Update là cài đủ cả CarPlay HUD (.so + hook) lẫn Speed Limit.
 Cài xong xe tự khởi động lại để nạp thư viện mới.
 
+CẢNH BÁO QUÁ TỐC ĐỘ VÀ HƯỚNG DẪN LÀN
+-------------------------------------
+  - Lần cài đầu đặt Speed Limit Alert của Mazda thành Audio & Visual
+    với ngưỡng +0 km/h. Các lần cập nhật sau giữ cài đặt của xe.
+  - Settings > AD-Disp > Speed Limit Alert đọc lại chế độ Mazda mỗi khi
+    mở tab HUD. Bấm để chuyển vòng Off → Visual → Audio & Visual → Off.
+    Visual dùng viền cảnh báo của HUD. Audio & Visual thêm ba tiếng bíp.
+  - Khi qua nút dẫn làn, khoảng cách trên HUD giữ ở 0 m cho tới khi hướng
+    dẫn làn tắt.
+
 Cách USB tự chạy: file có tên dạng $(...).up chính là LỆNH mà firmware MZD thực
 thi khi quét USB (tên file dò ra /tmp/mnt/sdX/run.sh và chạy); jci-autoupdate là
 cờ kích auto-update. run.sh hiện menu cài/gỡ.

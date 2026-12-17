@@ -381,11 +381,87 @@ static void test_way_forward_chain(void){
     splim_index_close(&ix);
 }
 
+static void test_chain_past_end(void){
+    printf("[way_chain: xe vuot mut way]\n");
+    SplimIndex ix; SplimChain ch; SplimWayPath wp;
+    /* A (-300..0), B (0..300), C (300..600), thang hang, mut chung chinh xac */
+    TSeg a[] = {{0, -300, 0, 0, 50, 1, 1}, {0, 0, 0, 300, 50, 1, 2}, {0, 300, 0, 600, 50, 1, 3}};
+    if (build_open(&ix, a, 3)){ fails++; return; }
+    /* xe 15 m qua mut A, matcher con giu A */
+    CHECK(splim_way_forward(&ix, 1, LAT(0), LON(15), 90, 1, 550, &wp) == 0 && wp.n == 2 &&
+          near(wp.ext_dx, 1.0, 1e-3) && near(wp.ext_dy, 0.0, 1e-3), "way_forward vuot mut: ext = huong doan that cuoi (1,0)");
+    int rc = splim_way_chain(&ix, 1, LAT(0), LON(15), 90, 1, 550, &ch);
+    CHECK(rc == 0 && ch.n == 3 && ch.way[1] == 2 && ch.way[2] == 3, "vuot mut A 15 m: chuoi van co B, C");
+    CHECK(ch.n == 3 && near(ch.cum_m[0], -15, 1.5) && near(ch.cum_m[1], 285, 2.0) && near(ch.cum_m[2], 585, 2.5),
+          "cum: A=-15, B=len(B)-15=285, C=585");
+    rc = splim_way_chain(&ix, 1, LAT(0), LON(25), 90, 1, 550, &ch);
+    CHECK(rc == 0 && ch.n >= 2 && near(ch.cum_m[1], 275, 2.0), "vuot 25 m: cum B = 275");
+    /* xe tren way (khong suy bien): khong doi */
+    rc = splim_way_chain(&ix, 1, LAT(0), LON(-100), 90, 1, 550, &ch);
+    CHECK(rc == 0 && ch.n == 3 && near(ch.cum_m[0], 100, 1.0) && near(ch.cum_m[1], 400, 1.5), "tren way: cum = 100, 400 (khong doi)");
+    splim_index_close(&ix);
+}
+
+static void test_topo_switch(void){
+    printf("[match: doi way ngay tai mut noi]\n");
+    SplimIndex ix; SplimMatchState ms; R r;
+    /* a) A (-300..0, 50) noi B (0..300, 70) thang hang */
+    TSeg a[] = {{0, -300, 0, 0, 50, 1, 1}, {0, 0, 0, 300, 70, 1, 2}};
+    if (build_open(&ix, a, 2)){ fails++; return; }
+    splim_match_init(&ms);
+    int first_b = -1;
+    for (int i = 0; i < 20; i++){
+        double e = -60 + 10.0*i;   /* 10 m/s, 1 Hz */
+        r = fix(&ix, &ms, 0, e, 90, 1);
+        if (e < -3.5) CHECK(r.way == 1 && r.val == 50, "a) truoc mut: van A");
+        if (first_b < 0 && r.way == 2) first_b = i;
+    }
+    CHECK(first_b >= 6 && first_b <= 7, "a) doi sang B ngay fix dau tien qua mut");
+    splim_index_close(&ix);
+
+    /* b) duong song song P 10 m, khong noi: van can margin+streak */
+    TSeg b[] = {{0, -300, 0, 300, 50, 1, 1}, {10, -300, 10, 300, 70, 1, 2}};
+    if (build_open(&ix, b, 2)){ fails++; return; }
+    splim_match_init(&ms); r = fix(&ix, &ms, 0, 0, 90, 1);
+    for (int i = 0; i < 5; i++){ r = fix(&ix, &ms, 9, 10.0*i, 90, 1); }
+    CHECK(r.way == 1, "b) song song khong noi: khong doi ngay");
+    splim_index_close(&ix);
+    TSeg b2[] = {{0, -300, 0, 0, 50, 1, 1}, {8, -5, 8, 300, 70, 1, 2}};
+    if (build_open(&ix, b2, 2)){ fails++; return; }
+    splim_match_init(&ms); r = fix(&ix, &ms, 0, -10, 90, 1);
+    r = fix(&ix, &ms, 6, 2, 90, 1);   /* qua mut A nhung B khong chung mut */
+    CHECK(r.way == 1, "b) B khong chung mut chinh xac: khong doi ngay");
+    splim_index_close(&ix);
+
+    /* c) nga re: B thang, R re 90 do */
+    TSeg c[] = {{0, -300, 0, 0, 50, 1, 1}, {0, 0, 0, 300, 70, 1, 2}, {0, 0, 300, 0, 30, 1, 3}};
+    if (build_open(&ix, c, 3)){ fails++; return; }
+    splim_match_init(&ms); r = fix(&ix, &ms, 0, -20, 90, 1);
+    int sawR = 0; r = fix(&ix, &ms, 0, -10, 90, 1);
+    for (int i = 0; i < 6; i++){ r = fix(&ix, &ms, 0, 0.0 + 10*i, 90, 1); if (r.way == 3) sawR = 1; }
+    CHECK(!sawR && r.way == 2 && r.val == 70, "c) nga re: di thang -> B, khong bao gio R");
+    splim_match_init(&ms); r = fix(&ix, &ms, 0, -20, 90, 1);
+    for (int i = 0; i < 6; i++) r = fix(&ix, &ms, 10.0*i, 0.0, 0, 1);
+    CHECK(r.way == 3, "c) re trai/Bac -> R");
+    splim_index_close(&ix);
+
+    /* d) giua A, B bat dau o mut A: khong doi truoc mut */
+    if (build_open(&ix, a, 2)){ fails++; return; }
+    splim_match_init(&ms); r = fix(&ix, &ms, 0, -40, 90, 1);
+    r = fix(&ix, &ms, 0, -20, 90, 1);
+    CHECK(r.way == 1 && r.val == 50, "d) cach mut 20 m: van A");
+    r = fix(&ix, &ms, 0, -6, 90, 1);
+    CHECK(r.way == 1, "d) cach mut 6 m: van A");
+    splim_index_close(&ix);
+}
+
 int main(void){
     test_open();
     test_match_basic();
     test_match_parallel();
     test_way_forward_chain();
+    test_chain_past_end();
+    test_topo_switch();
     printf(fails ? "\n%d FAIL\n" : "\nAll pass\n", fails);
     return fails ? 1 : 0;
 }

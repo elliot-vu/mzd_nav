@@ -21,6 +21,8 @@
 
 #include "autostreet.h"
 #include "dbus_wire.h"
+#include "gps_filter.h"
+#include "lane_loss.h"
 #include "lane_log.h"
 #include "lds_gps.h"
 #include "nmea.h"
@@ -506,6 +508,102 @@ static void test_util(void) {
     CHECK(dt >= 1450 && dt < 2500, "util sleep_ms spanning >1 s (sec+nsec split)");
 }
 
+
+/* --------------------------------------------------------------- gps_filter / lane_loss */
+#define GF_LAT0 21.046
+#define GF_LON0 105.8
+static GpsFix gf_raw(double x_east, double y_north, double spd, double crs, int have_crs) {
+    GpsFix g; g.lat = GF_LAT0 + y_north / 111320.0;
+    g.lon = GF_LON0 + x_east / (111320.0 * cos(GF_LAT0 * M_PI / 180.0));
+    g.spd = spd; g.crs = crs; g.have_crs = have_crs; return g;
+}
+static void gf_xy(const GpsFix *g, double *x, double *y) {
+    *x = (g->lon - GF_LON0) * 111320.0 * cos(GF_LAT0 * M_PI / 180.0);
+    *y = (g->lat - GF_LAT0) * 111320.0;
+}
+/* chạy thẳng hướng Đông 14 m/s, 1 Hz, n fix; trả t cuối */
+static long gf_warm(GpsFilter *f, int n) {
+    GpsFix r, o; long t = 0;
+    for (int i = 0; i < n; i++) { t = 1000L * i; r = gf_raw(14.0 * i, 0, 14, 90, 1); gps_filter_step(f, t, &r, &o); }
+    return t;
+}
+static void test_gps_filter(const char *dir) {
+    GpsFilter f; GpsFix r, o; unsigned fl; double x, y;
+    /* lệch ngang 15 m đơn lẻ -> bị loại */
+    gps_filter_init(&f); long t = gf_warm(&f, 5);
+    r = gf_raw(14.0 * 5, 15, 14, 90, 1); fl = gps_filter_step(&f, t + 1000, &r, &o);
+    gf_xy(&o, &x, &y);
+    CHECK((fl & GPSF_LAT_LIMIT) && fabs(y) < 0.5, "gps_filter: single lateral spike rejected");
+    r = gf_raw(14.0 * 6, 0, 14, 90, 1); gps_filter_step(&f, t + 2000, &r, &o); gf_xy(&o, &x, &y);
+    CHECK(fabs(y) < 1.0 && fabs(x - 84) < 2.0, "gps_filter: recovers after spike");
+    /* lệch ngang bền 8 m >= 3 s -> chấp nhận */
+    gps_filter_init(&f); t = gf_warm(&f, 5); int snapped = 0;
+    for (int i = 1; i <= 6; i++) {
+        r = gf_raw(14.0 * (4 + i), 8, 14, 90, 1); fl = gps_filter_step(&f, t + 1000L * i, &r, &o);
+        if (fl & GPSF_SNAP) snapped = 1;
+    }
+    gf_xy(&o, &x, &y);
+    CHECK(snapped && fabs(y - 8) < 1.5, "gps_filter: persistent lateral shift accepted");
+    /* đổi làn từ từ 3.5 m / 3 s -> bám mượt (sai lệch < 1.6 m, không cờ giới hạn) */
+    gps_filter_init(&f); t = gf_warm(&f, 5); double maxerr = 0; unsigned any = 0;
+    for (int i = 1; i <= 8; i++) {
+        double yy = i <= 3 ? 3.5 * i / 3.0 : 3.5;
+        r = gf_raw(14.0 * (4 + i), yy, 14, 90, 1); any |= gps_filter_step(&f, t + 1000L * i, &r, &o);
+        gf_xy(&o, &x, &y); if (fabs(y - yy) > maxerr) maxerr = fabs(y - yy);
+    }
+    CHECK(maxerr < 1.6 && !(any & (GPSF_LAT_LIMIT | GPSF_SNAP)), "gps_filter: gradual lane change followed");
+    /* nhảy lùi 20 m đơn lẻ -> không đi lùi */
+    gps_filter_init(&f); t = gf_warm(&f, 5);
+    r = gf_raw(14.0 * 5 - 20, 0, 14, 90, 1); fl = gps_filter_step(&f, t + 1000, &r, &o); gf_xy(&o, &x, &y);
+    CHECK((fl & GPSF_REJ_BACK) && x > 56.0 + 10.0, "gps_filter: backward jump rejected");
+    /* heading spike 180° 1 fix -> giữ heading, rồi nhận lại */
+    gps_filter_init(&f); t = gf_warm(&f, 5);
+    r = gf_raw(14.0 * 5, 0, 14, 270, 1); fl = gps_filter_step(&f, t + 1000, &r, &o);
+    CHECK((fl & GPSF_HDG_HOLD) && fabs(o.crs - 90) < 1.0, "gps_filter: heading spike held");
+    r = gf_raw(14.0 * 6, 0, 14, 91, 1); fl = gps_filter_step(&f, t + 2000, &r, &o);
+    CHECK(!(fl & GPSF_HDG_HOLD) && fabs(o.crs - 90.5) < 1.5, "gps_filter: heading resumes");
+    /* khoảng trống > 3 s -> reset (pass-through) */
+    gps_filter_init(&f); t = gf_warm(&f, 5);
+    r = gf_raw(500, 30, 14, 90, 1); fl = gps_filter_step(&f, t + 5000, &r, &o);
+    CHECK((fl & GPSF_RESET) && o.lat == r.lat && o.lon == r.lon, "gps_filter: gap resets");
+    gps_filter_init(&f); r = gf_raw(0, 0, 14, 90, 1); fl = gps_filter_step(&f, 100, &r, &o);
+    CHECK((fl & GPSF_RESET) && o.lat == r.lat, "gps_filter: first fix passes through");
+    /* đứng yên: raw đi qua nguyên vẹn */
+    gps_filter_init(&f); gf_warm(&f, 3);
+    r = gf_raw(30, 0, 0, 0, 0); gps_filter_step(&f, 3000, &r, &o);
+    r = gf_raw(28, 2, 0.2, 0, 0); fl = gps_filter_step(&f, 4000, &r, &o);
+    CHECK(fl == 0 && o.lat == r.lat && o.lon == r.lon && o.have_crs == 0, "gps_filter: stationary passes raw");
+    /* vòng 359 -> 0: không bị coi là nhảy 359° */
+    gps_filter_init(&f); long tt = 0; double hmin = 999, hmax = -999; int held = 0;
+    for (int i = 0; i < 6; i++) {
+        double h = (i % 2) ? 1.0 : 359.0;
+        r = gf_raw(0, 14.0 * i, 14, h, 1); fl = gps_filter_step(&f, tt, &r, &o); tt += 1000;
+        if (fl & GPSF_HDG_HOLD) held = 1;
+        double hh = o.crs > 180 ? o.crs - 360 : o.crs;
+        if (hh < hmin) hmin = hh; if (hh > hmax) hmax = hh;
+    }
+    CHECK(!held && hmin > -3 && hmax < 3, "gps_filter: 359/0 wrap smooth");
+    /* lane_loss: ring + EVENT + REACQ */
+    char path[300]; snprintf(path, sizeof path, "%s/ll.log", dir);
+    LaneLoss ll; lane_loss_init(&ll, path);
+    LaneLossRec rec; memset(&rec, 0, sizeof rec);
+    for (int i = 0; i < 25; i++) {
+        rec.t_ms = 1000L * i; rec.lat = 21.0 + i * 1e-5; rec.lon = 105.8; rec.spd = 14; rec.crs = 90;
+        rec.flat = rec.lat; rec.flon = rec.lon; rec.fcrs = 90; rec.trust = 1; rec.mway = 7;
+        rec.res = (i == 24) ? LL_RES_HOLD : LL_RES_OK; rec.node = 3;
+        lane_loss_push(&ll, 1700000000, &rec);
+    }
+    lane_loss_event(&ll, 1700000000, "chain", 3, 7);
+    rec.t_ms = 25000; rec.res = LL_RES_NONE; lane_loss_push(&ll, 1700000001, &rec);
+    rec.t_ms = 26000; rec.res = LL_RES_OK; lane_loss_push(&ll, 1700000002, &rec);
+    FILE *fp = fopen(path, "r"); int nev = 0, nf = 0, nre = 0; char ln[512];
+    while (fp && fgets(ln, sizeof ln, fp)) {
+        if (!strncmp(ln, "EVENT ", 6)) nev++; else if (!strncmp(ln, "F ", 2)) nf++; else if (!strncmp(ln, "REACQ ", 6)) nre++;
+    }
+    if (fp) fclose(fp);
+    CHECK(nev == 1 && nf == 22 && nre == 1 && !ll.active, "lane_loss: EVENT + 20 ring + tail + REACQ");
+}
+
 /* --------------------------------------------------------------- lane_log */
 static long fsize(const char *p) { struct stat st; return stat(p, &st) == 0 ? (long)st.st_size : -1; }
 static void test_lane_log(const char *dir) {
@@ -709,6 +807,7 @@ int main(void) {
     test_util();
     test_lane_log(dir);
     test_autostreet();
+    test_gps_filter(dir);
     char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir); (void)!system(cmd);
     printf("\n%d passed, %d failed (%d checks)\n", g_pass, g_fail, g_pass + g_fail);
     return g_fail ? 1 : 0;

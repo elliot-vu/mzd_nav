@@ -29,12 +29,15 @@
 #include <time.h>
 
 #include <math.h>
+#include <ctype.h>
 #include "splim_index.h"
 #include "lds_gps.h"
 #include "nmea.h"
 #include "splim_util.h"
 #include "lane_index.h"
 #include "autostreet.h"
+#include "gps_filter.h"
+#include "lane_loss.h"
 
 #define FIX_TIMEOUT_MS 5000
 #define LDS_POLL_MS    500
@@ -326,6 +329,32 @@ static int run_query(const SplimIndex *ix, const LaneIndex *tix){
     return 0;
 }
 
+
+/* GPS filter (giống engine). --nofilter: pass-through. t_ms: đồng hồ ảo lấy từ trường giờ RMC. */
+static int g_nofilter = 0;
+static GpsFilter g_gf;
+static unsigned g_gf_flags = 0;
+static GpsFix g_rawfix;
+static long rmc_time_ms(const char *line, long prev)
+{
+    const char *p = strchr(line, ',');
+    if (p && isdigit((unsigned char)p[1]) && isdigit((unsigned char)p[2]) && isdigit((unsigned char)p[3]) &&
+        isdigit((unsigned char)p[4]) && isdigit((unsigned char)p[5]) && isdigit((unsigned char)p[6])) {
+        int hh = (p[1]-'0')*10 + (p[2]-'0'), mm = (p[3]-'0')*10 + (p[4]-'0');
+        double ss = atof(p + 5);
+        return (long)((hh * 3600.0 + mm * 60.0 + ss) * 1000.0 + 0.5);
+    }
+    return prev + 1000;
+}
+static void filter_fix(GpsFix *f, long t_ms)
+{
+    g_rawfix = *f;
+    if (g_nofilter) { g_gf_flags = 0; return; }
+    GpsFix o;
+    g_gf_flags = gps_filter_step(&g_gf, t_ms, f, &o);
+    *f = o;
+}
+
 int main(int argc, char **argv){
     if (argc > 1 && !strcmp(argv[1], "--marks-selftest")){   /* test lane_marks_for: man<0 -> làn thẳng */
         LaneHint h; memset(&h, 0, sizeof h);
@@ -388,7 +417,7 @@ int main(int argc, char **argv){
     const char *idx_path = NULL, *lds_sock = "/tmp/dbus_service_socket";
     int query = 0, lanes_check = 0, have_way = 0; unsigned long way_id = 0;
     int use_stdin = 0, use_lds = 0, check = 0, verbose = 0, demo = 0, as_sim = 0;
-    const char *lanes_path = NULL; const char *track_path = NULL; const char *lane_log_path = NULL; const char *src_name = "hkt"; int man = -1, mdist = -1, mdist_set = 0;
+    const char *lanes_path = NULL; const char *track_path = NULL; const char *lane_log_path = NULL; const char *loss_log_path = NULL; long vt_ms = 0; const char *src_name = "hkt"; int man = -1, mdist = -1, mdist_set = 0;
     for (int i = 1; i < argc; i++){
         if (!strcmp(argv[i], "--stdin")) use_stdin = 1;
         else if (!strcmp(argv[i], "--lds")){
@@ -405,6 +434,8 @@ int main(int argc, char **argv){
         else if (!strcmp(argv[i], "--lanes") && i + 1 < argc) lanes_path = argv[++i];
         else if (!strcmp(argv[i], "--lanes-track") && i + 1 < argc) track_path = argv[++i];
         else if (!strcmp(argv[i], "--lane-log") && i + 1 < argc) lane_log_path = argv[++i];
+        else if (!strcmp(argv[i], "--loss-log") && i + 1 < argc) loss_log_path = argv[++i];
+        else if (!strcmp(argv[i], "--nofilter")) g_nofilter = 1;
         else if (!strcmp(argv[i], "--src") && i + 1 < argc) src_name = argv[++i];
         else if (!strcmp(argv[i], "--maneuver") && i + 1 < argc){
             man = man_parse(argv[++i]);
@@ -474,7 +505,7 @@ int main(int argc, char **argv){
     }
     if ((!idx_path && !lanes_path && !track_path) || (!check && !use_stdin && !use_lds)){
         fprintf(stderr, "dung: %s [<idx>] [--lanes <lanes.idx>] (--stdin | --lds [sock] | --check) [-v]\n"
-                        "      [--lanes-track <lanes.idx> --lane-log <file> --src <name>]\n"
+                        "      [--lanes-track <lanes.idx> --lane-log <file> --loss-log <file> --src <name>] [--nofilter]\n"
                         "      %s <speed.idx> --lanes-track <lanes_v3.idx> --query [--src <nhan>] --stdin   (dong \"lat lon [hdg]\" -> JSON)\n"
                         "      %s --demo [--maneuver M --mdist N]\n", argv[0], argv[0], argv[0]);
         return 2;
@@ -523,6 +554,9 @@ int main(int argc, char **argv){
     SplimMatchState ms; splim_match_init(&ms);
     uint32_t mway = 0;
 
+    gps_filter_init(&g_gf);
+    LaneLoss loss; lane_loss_init(&loss, loss_log_path ? loss_log_path : "/dev/null");
+    int loss_prev_ok = 0;
     GpsFix fix; memset(&fix, 0, sizeof fix);
     int have_fix = 0, dirty = 0, cur_val = 0, cur_mode = SPLIM_MODE_NONE;
     int pv = -1, pm = -1, eof = 0, nfix = 0;
@@ -537,7 +571,7 @@ int main(int argc, char **argv){
             if (last_poll == 0 || now - last_poll >= LDS_POLL_MS){
                 last_poll = now;
                 GpsFix f;
-                if (lds_gps_get(&lds, now, &f) == 1){ fix = f; have_fix = 1; dirty = 1; last_fix = now; nfix++; }
+                if (lds_gps_get(&lds, now, &f) == 1){ filter_fix(&f, now); fix = f; have_fix = 1; dirty = 1; last_fix = now; nfix++; }
             }
         } else {
             struct timeval tv = { 0, TICK_MS * 1000 };
@@ -558,7 +592,9 @@ int main(int argc, char **argv){
                         if (acclen){
                             acc[acclen] = 0;
                             GpsFix f;
+                            long ft = rmc_time_ms(acc, vt_ms);
                             if (nmea_parse_rmc(acc, &f)){
+                                vt_ms = ft; filter_fix(&f, ft);
                                 fix = f; have_fix = 1; dirty = 1; last_fix = splim_now_ms(); nfix++;
                                 if (track_path && idx_path){   /* xử lý TỪNG fix (không gộp theo lần read) */
                                     int tr = fix.have_crs && fix.spd >= SPLIM_MIN_SPEED_HDG;
@@ -567,9 +603,21 @@ int main(int argc, char **argv){
                                     uint32_t lane_way = 0;
                                     int got = (cur_mode != SPLIM_MODE_NONE) ?
                                         ({ SplimChain wc; double look = lane_lookahead_m(fix.spd, tr); (splim_way_chain(&ix, mway, fix.lat, fix.lon, fix.crs, tr, look+20.0, &wc)==0 && lane_lookup_chain(&tix, wc.way, wc.end_lat, wc.end_lon, wc.cum_m, wc.n, tr, look, &tst, &lh, &lane_way)); }) : 0;
-                                    printf("TRACK lat=%.6f lon=%.6f crs=%.1f way=%u lane=%d dist=%d count=%d\n",
+                                    printf("TRACK lat=%.6f lon=%.6f crs=%.1f way=%u lane=%d dist=%d count=%d rawlat=%.6f rawlon=%.6f rawcrs=%.1f fl=%02x\n",
                                            fix.lat, fix.lon, fix.crs, mway, got ? 1 : 0,
-                                           got ? lh.distance_m : -1, got ? lh.lane_count : 0);
+                                           got ? lh.distance_m : -1, got ? lh.lane_count : 0,
+                                           g_rawfix.lat, g_rawfix.lon, g_rawfix.crs, g_gf_flags);
+                                    if (loss_log_path){
+                                        LaneLossRec lr; memset(&lr, 0, sizeof lr);
+                                        lr.t_ms = ft; lr.lat = g_rawfix.lat; lr.lon = g_rawfix.lon; lr.spd = g_rawfix.spd;
+                                        lr.crs = g_rawfix.have_crs ? g_rawfix.crs : -1.0;
+                                        lr.flat = fix.lat; lr.flon = fix.lon; lr.fcrs = fix.crs; lr.fflags = g_gf_flags;
+                                        lr.trust = tr; lr.mway = mway; lr.res = got ? LL_RES_OK : LL_RES_NONE;
+                                        lr.node = got ? tst.locked : -1; lr.dist = got ? lh.distance_m : -1;
+                                        lane_loss_push(&loss, (long)time(NULL), &lr);
+                                        if (loss_prev_ok && !got) lane_loss_event(&loss, (long)time(NULL), "none", lr.node, mway);
+                                        loss_prev_ok = got;
+                                    }
                                     if (lane_log_path){
                                         LaneLogRec rec; memset(&rec, 0, sizeof rec);
                                         rec.epoch = (long)time(NULL); rec.src = src_name;

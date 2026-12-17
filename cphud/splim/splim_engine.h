@@ -24,9 +24,6 @@ void splim_engine_publish_external(int limit);
 // Current limit to paint in km/h: 0 if disabled / no fix / stale (> 8 s) / outside 5..200.
 uint16_t splim_engine_limit(void);
 
-// True if the car (CAN) exceeds the shown limit and the flag is fresh (< 2 s).
-bool splim_engine_overspeed(void);
-
 // Lane guide hint published by the engine (node ahead with lane data, matching heading).
 // Returns true (and fills *out) only if fresh (<= 3 s), the "lanes" setting is on and the idx loaded.
 bool lane_engine_get(LaneHint *out);

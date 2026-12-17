@@ -70,6 +70,19 @@ t=... mode=<..> ahead=lane dist=<m> seg300=<gid speed tại nút> node=<idx> npo
 
 ## Giữ nút làn (lane hold)
 
-Khi xe dừng/bò hàng (không có heading tin cậy) hoặc một fix làm hỏng chain, engine KHÔNG bỏ hint ngay mà giữ nút làn cuối cùng (`lane_hold`): khoảng cách tính lại từ vị trí xe; bỏ khi đã qua nút >15 m, xa >350 m, lệch ngang >40 m hoặc hướng lệch >60°. Xe chậm/đỗ: giữ không giới hạn thời gian, chỉ bỏ theo hình học. Lỗi chain/match khi đang chạy: ân hạn 3 s tính từ fix giữ/thành công cuối. Hết hạn thì về `lanes none` như cũ.
+Khi xe dừng/bò hàng (không có heading tin cậy) hoặc một fix làm hỏng chain, engine KHÔNG bỏ hint ngay mà giữ nút làn cuối cùng (`lane_hold`): khoảng cách tính lại từ vị trí xe; bỏ khi đã qua nút >15 m, xa >350 m, lệch ngang >40 m hoặc hướng lệch >60°. Xe chậm/đỗ: giữ không giới hạn thời gian, chỉ bỏ theo hình học. Lỗi chain/match khi đang chạy: ân hạn 6 s tính từ fix giữ/thành công cuối. Hết hạn thì về `lanes none` như cũ.
 
 Bảo vệ đường song song: lúc lookup thành công engine nhớ các way của chuỗi tới (và gồm) way mang nút. Trong lúc hold, nếu way khớp nằm ngoài tập đó >= 3 fix liên tiếp và xe đã dịch >= 10 m so với điểm bắt đầu hold thì bỏ hold (log `reason=offchain`); way trong chuỗi đặt lại bộ đếm, không có way thì giữ bộ đếm; GPS nhảy tại chỗ (< 10 m) không làm bỏ.
+
+## GPS filter + lane_loss.log
+
+**Lọc GPS** (`core/gps_filter.c`, trước `splim_match`): dự đoán vị trí bằng dead-reckoning (tốc độ, heading đã lọc, dt), tách sai khác raw-dự đoán thành dọc `s` / ngang `c` (mét cục bộ, nhân cos(lat)).
+- Lùi: đang chạy (>=2,5 m/s) và `s < -max(6 m, 0,5·v·dt)` -> dùng vị trí dự đoán (`REJ_BACK`); tiến vượt >15 m cũng vậy (`REJ_FWD`). Nhất quán >=3 s -> `SNAP` về raw. Bình thường trộn alpha 0,5.
+- Ngang: `|c|>4 m` -> đầu ra chỉ dịch ngang <=1,5 m/s về phía raw (fix đầu tiên của đợt: không dịch) (`LAT_LIMIT`); cùng phía >=3 s -> `SNAP`. `|c|<=4 m` -> theo raw (alpha 0,5) nên đổi làn thật được bám mượt.
+- Heading: raw lệch >30° so với heading đã lọc mà vị trí không xác nhận (bearing đường đi) -> giữ heading cũ tối đa 3 s (`HDG_HOLD`); còn lại low-pass 0,5, xử lý vòng 359/0.
+- Reset (`RESET`, đi thẳng raw): fix đầu, gap >3 s, lệch >50 m kéo dài >=3 s. Tốc độ <1 m/s: pass-through raw.
+- `fl` trong log là hex của các cờ: 01 REJ_BACK, 02 LAT_LIMIT, 04 HDG_HOLD, 08 SNAP, 10 RESET, 20 REJ_FWD.
+
+**lane_loss.log** (luôn bật; `core/lane_loss.c`): mỗi fix mới (khi lanes bật) vào vòng đệm 20 ô. Sự kiện mất làn: `EVENT t=<epoch> ms=<ms> reason=<chain|offchain|none> node=<n> way=<gid>` rồi 20 dòng vòng đệm, sau đó mỗi fix ghi tiếp tới 15 s (`END`) hoặc khi lấy lại làn (`REACQ t= ms= node=`). Sự kiện mới khi đang ghi bị bỏ qua. Dòng fix:
+`F ms=<monotonic ms> raw=<lat>,<lon> spd=<m/s> crs=<deg|-1> flt=<lat>,<lon> fcrs=<deg> fl=<hex> trust=<0|1> mway=<gid> res=<ok|hold|none> node=<n> dist=<m>`
+Replay: `python3 -I tools/lane_loss_to_nmea.py <log> --event N` in `$GPRMC` (giá trị raw, giờ RMC = ms) cho `splimd_host <speed.idx> --lanes-track <lanes.idx> --stdin` (thêm `--nofilter` để so sánh).

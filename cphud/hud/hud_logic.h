@@ -96,11 +96,10 @@ struct Msg1Fields {
     uint32_t icon;               // MazdaIcon (0 = no glyph)
     uint16_t distanceValue;
     uint8_t  distanceUnit;
-    uint16_t displaySpeedLimit;  // km/h painted (0 when blinked off)
+    uint16_t displaySpeedLimit;  // km/h painted (0 hides the sign)
     uint8_t  displaySpeedUnit;   // 1=km/h, 0=none
 };
-// overspeed = splim != 0 && engine overspeed; tick_odd = (g_splim_tick & 1).
-Msg1Fields build_msg1(const NaviSnapshot &cur, uint16_t splim, bool overspeed, bool tick_odd);
+Msg1Fields build_msg1(const NaviSnapshot &cur, uint16_t splim);
 
 } // namespace hudlogic
 

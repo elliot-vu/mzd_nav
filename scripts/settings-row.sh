@@ -1,5 +1,5 @@
 #!/bin/sh
-# settings-row.sh — thêm/gỡ 1 row splimd trong Settings > AD-Disp (HUD) của MZD.
+# settings-row.sh — thêm/gỡ các row splimd trong Settings > AD-Disp (HUD) của MZD.
 #
 # KHOÁ theo firmware 74.00.324A (version.ini + md5 file gốc), rồi VÁ TẠI CHỖ theo
 # "mỏ neo" (anchor); KHÔNG thay cả file. Nguyên tắc AN TOÀN: fail-closed — nếu không khớp đủ
@@ -11,7 +11,7 @@
 #   sh settings-row.sh current   <vehsettingsApp.js>   # exit 0 nếu đã vá bản hiện tại
 #
 # Hai điểm chèn:
-#   1) 1 item (style01) vào CUỐI cả 3 list tab HUD, mỗi list bump itemCount +1:
+#   1) 4 item vào CUỐI cả 3 list tab HUD, mỗi list bump itemCount +4:
 #        _HUDTabCtxtDataListBrightnessControlOn      (context "HUDTab")
 #        _HUDJ78TabCtxtDataListBrightnessControlOn   (context "HUDTabJ78", WHUD)
 #        _CHUDJ36CtxtDataListBrightnessControlOn     (context "HUDTabJ36", CHUD — Mazda 2)
@@ -24,7 +24,7 @@
 #      Row 3 "Auto Street/Lane": chạm để xoay Off -> Settings -> HUD direct (v7; mặc định Off;
 #      query autostreet=0|1|2) — tự chuyển CHudNavigation 4->3 khi có gợi ý làn rồi về 4 (logic nằm trong .so;
 #      1 = ghi registry qua Settings, 2 = gửi thẳng HUD).
-#      Mỗi list +3 item (itemCount +3), cả ba chèn CUỐI.
+#      Row 4 "Speed Limit Alert": đọc chế độ Mazda, bấm để chuyển Off → Visual → Audio & Visual → Off.
 #   2) 1 case vào switch(appData) của _menuItemSelectCallback -> gọi listener
 #      localhost 127.0.0.1:47653 bằng XHR GET (tận dụng header CORS *), đồng
 #      thời tự đổi nhãn row cho khớp trạng thái.
@@ -44,7 +44,7 @@
 PORT=47653
 MARKER="SplimdSource"
 # Dau hieu ban va HIEN TAI (v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
-CUR_SIG="splimd-v10-hkt"
+CUR_SIG="splimd-v11-speed-alert"
 
 
 # KHOA THEO FIRMWARE: chi va dung vehsettingsApp.js GOC cua MAZ_CMU-150_74.00.324A
@@ -112,7 +112,7 @@ do_install() {
         # Ban va cu (v1, sai list) -> khoi phuc tu backup (phai dung ban goc) roi va lai.
         if [ -f "$BAK" ] && ! grep -q "$MARKER" "$BAK" && version_locked_ok "$BAK"; then
             cat "$BAK" > "$F" || { echo "LOI: khong khoi phuc duoc tu $BAK"; return 1; }
-            echo "Nang cap: da go ban va cu tu backup, va lai (3 row) vao ca 3 list HUD."
+            echo "Nang cap: da go ban va cu tu backup, va lai (4 row) vao ca 3 list HUD."
         else
             echo "LOI: co ban va cu nhung khong co backup goc hop le -> KHONG sua gi."
             return 1
@@ -143,7 +143,7 @@ do_install() {
         if (cur != "" && !bumped && line ~ /itemCount[ \t]*:[ \t]*[0-9]+/) {
             match(line, /itemCount[ \t]*:[ \t]*[0-9]+/)
             seg=substr(line, RSTART, RLENGTH)
-            n=seg; sub(/.*:[ \t]*/, "", n); n=n+3
+            n=seg; sub(/.*:[ \t]*/, "", n); n=n+4
             pre=substr(line,1,RSTART-1); post=substr(line,RSTART+RLENGTH)
             print pre "itemCount : " n post
             bumped=1; nbump++
@@ -155,6 +155,7 @@ do_install() {
             print "            { appData : '\''SplimdSource'\'', text1 : '\''Speed data: Waze'\'', hasCaret : false, itemStyle : '\''style01'\'' },"
             print "            { appData : '\''SplimdLanes'\'', text1 : '\''Lane guide: On'\'', hasCaret : false, itemStyle : '\''style01'\'' },"
             print "            { appData : '\''SplimdAutoStreet'\'', text1 : '\''Auto Street/Lane: Off'\'', hasCaret : false, itemStyle : '\''style01'\'' },"
+            print "            { appData : '\''SplimdSpeedAlert'\'', text1 : '\''Speed Limit Alert'\'', label1 : '\''Unavailable'\'', hasCaret : false, itemStyle : '\''style06'\'' },"
             print line
             done[cur]=1; nrows++; cur=""; bumped=0; inItems=0
             next
@@ -207,6 +208,9 @@ do_install() {
         print line
     }
     function printSwitchCases() {
+        print "        case '\''SplimdSpeedAlert'\'':"
+        print "            this._splimdSpeedAlert(this._splimdAlertKnown);"
+        print "            break;"
         # 1 row gop: xoay vong Waze -> Vietmap -> Off (mac dinh Waze). Nhan tu cap nhat.
         print "        case '\''SplimdSource'\'':"
         print "            try {"
@@ -248,20 +252,57 @@ do_install() {
         print "            break;"
     }
     function printHelpers() {
-        print "//splimd-v10-hkt (v10): dong bo nhan 3 row splimd voi trang thai that trong .so (XHR status)."
-        print "vehsettingsApp.prototype._splimdReq = function(q)"
+        print "//splimd-v11-speed-alert (v11): them Speed Limit Alert cua Mazda."
+        print "vehsettingsApp.prototype._splimdReq = function(q, done)"
         print "{"
         print "    var t = this;"
         print "    try {"
         print "        var x = new XMLHttpRequest();"
         print "        x.open('\''GET'\'', '\''http://127.0.0.1:" port "/splimd?'\'' + q + '\''&t='\'' + (new Date()).getTime(), true);"
-        print "        x.onreadystatechange = function() { try { if (x.readyState === 4 && x.status === 200) { t._splimdApply(x.responseText); } } catch(e){} };"
+        print "        x.onreadystatechange = function() {"
+        print "            if (x.readyState !== 4) return;"
+        print "            var body = x.status === 200 ? x.responseText : '\'''\'';"
+        print "            if (done) done(body);"
+        print "            else if (body) t._splimdApply(body);"
+        print "        };"
         print "        x.send();"
-        print "    } catch(e){}"
+        print "    } catch(e){ if (done) done('\'''\''); }"
         print "};"
         print "vehsettingsApp.prototype._splimdSync = function()"
         print "{"
         print "    this._splimdReq('\''status=1'\'');"
+        print "    this._splimdSpeedAlert(false);"
+        print "};"
+        print "vehsettingsApp.prototype._splimdSpeedAlert = function(toggle)"
+        print "{"
+        print "    if (this._splimdAlertBusy) return;"
+        print "    this._splimdAlertBusy = true;"
+        print "    this._splimdAlertLabel(toggle ? '\''Applying...'\'' : '\''Checking...'\'');"
+        print "    var t = this;"
+        print "    this._splimdReq(toggle ? '\''speedalert=toggle'\'' : '\''speedalert=read'\'', function(body) {"
+        print "        t._splimdAlertBusy = false;"
+        print "        var state = String(body).split('\'','\'');"
+        print "        var modes = {1: '\''Off'\'', 2: '\''Visual'\'', 3: '\''Audio & Visual'\''};"
+        print "        var mode = modes[state[0]];"
+        print "        t._splimdAlertKnown = !!mode;"
+        print "        t._splimdAlertLabel(mode ? mode + (state[1] === '\''1'\'' ? '\'' (unchanged)'\'' : '\'''\'') : '\''Unavailable'\'');"
+        print "    });"
+        print "};"
+        print "vehsettingsApp.prototype._splimdAlertLabel = function(label)"
+        print "{"
+        print "    var lists = [this._HUDTabCtxtDataListBrightnessControlOn, this._HUDJ78TabCtxtDataListBrightnessControlOn, this._CHUDJ36CtxtDataListBrightnessControlOn];"
+        print "    var ctrl = this._currentContextTemplate && this._currentContextTemplate.list2Ctrl;"
+        print "    if (ctrl) lists.push(ctrl.dataList);"
+        print "    for (var i = 0; i < lists.length; i++) {"
+        print "        var items = lists[i] && lists[i].items;"
+        print "        if (!items) continue;"
+        print "        for (var j = 0; j < items.length; j++) {"
+        print "            if (items[j].appData !== '\''SplimdSpeedAlert'\'') continue;"
+        print "            items[j].label1 = label;"
+        print "            if (ctrl && lists[i] === ctrl.dataList && i === lists.length - 1) ctrl.updateItems(j, j);"
+        print "            break;"
+        print "        }"
+        print "    }"
         print "};"
         print "vehsettingsApp.prototype._splimdApply = function(body)"
         print "{"
@@ -307,14 +348,16 @@ do_install() {
     ncasel=$(grep -c "case 'SplimdLanes'" "$TMP")
     narow=$(grep -c "SplimdAutoStreet', text1" "$TMP")
     nacase=$(grep -c "case 'SplimdAutoStreet'" "$TMP")
+    nsarow=$(grep -c "SplimdSpeedAlert', text1" "$TMP")
+    nsacase=$(grep -c "case 'SplimdSpeedAlert'" "$TMP")
     nurl=$(grep -c "127.0.0.1:$PORT/splimd" "$TMP")
     nnav=$(grep -c "splimd-navunlock" "$TMP")
     nsync=$(grep -c "this._splimdSync(); /\*splimd-sync\*/" "$TMP")
     napply=$(grep -c "_splimdApply = function" "$TMP")
     nsig=$(grep -cF "$CUR_SIG" "$TMP")
     nreq=$(grep -c "this._splimdReq(" "$TMP")
-    if [ "$nrow" -ne 3 ] || [ "$nrowl" -ne 3 ] || [ "$ncase" -ne 1 ] || [ "$ncasel" -ne 1 ] || [ "$narow" -ne 3 ] || [ "$nacase" -ne 1 ] || [ "$nurl" -ne 1 ] || [ "$nnav" -ne 2 ] || [ "$nsync" -ne 3 ] || [ "$napply" -ne 1 ] || [ "$nreq" -ne 4 ] || [ "$nsig" -ne 1 ]; then
-        echo "LOI: so lan chen bat thuong (row=$nrow lrow=$nrowl case=$ncase lcase=$ncasel arow=$narow acase=$nacase url=$nurl nav=$nnav sync=$nsync apply=$napply req=$nreq sig=$nsig), huy."
+    if [ "$nrow" -ne 3 ] || [ "$nrowl" -ne 3 ] || [ "$ncase" -ne 1 ] || [ "$ncasel" -ne 1 ] || [ "$narow" -ne 3 ] || [ "$nacase" -ne 1 ] || [ "$nurl" -ne 1 ] || [ "$nnav" -ne 2 ] || [ "$nsync" -ne 3 ] || [ "$napply" -ne 1 ] || [ "$nsarow" -ne 3 ] || [ "$nsacase" -ne 1 ] || [ "$nreq" -ne 5 ] || [ "$nsig" -ne 1 ]; then
+        echo "LOI: so lan chen bat thuong (row=$nrow lrow=$nrowl case=$ncase lcase=$ncasel arow=$narow acase=$nacase sarow=$nsarow sacase=$nsacase url=$nurl nav=$nnav sync=$nsync apply=$napply req=$nreq sig=$nsig), huy."
         rm -f "$TMP" "$TMP.err"; return 1
     fi
 
@@ -329,7 +372,7 @@ do_install() {
 
     cat "$TMP" > "$F"
     rm -f "$TMP" "$TMP.err"
-    echo "OK: da chen row nguon (Waze/Vietmap/Off) + row Lane guide (Off/On/Demo) + row Auto Street/Lane (Off/Settings/HUD direct) + mo khoa AD-Disp > Display Information > Navigation (backup: $BAK)."
+    echo "OK: da chen row nguon (Waze/Vietmap/Off) + row Lane guide (Off/On/Demo) + row Auto Street/Lane (Off/Settings/HUD direct) + row Speed Limit Alert + mo khoa AD-Disp > Display Information > Navigation (backup: $BAK)."
     return 0
 }
 

@@ -465,8 +465,7 @@ bool send_one(const NaviSnapshot &cur,
 
     if (distance_changed || splim_changed || force) {
         // Msg1 field computation is pure: see build_msg1 (hud_logic.cpp).
-        const Msg1Fields m1 = build_msg1(cur, splim,
-            splim && splim_engine_overspeed(), (g_splim_tick.load(std::memory_order_relaxed) & 1u) != 0);
+        const Msg1Fields m1 = build_msg1(cur, splim);
         uint32_t icon = m1.icon;
 
 #ifdef DEBUG
