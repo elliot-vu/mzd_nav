@@ -85,7 +85,7 @@ usercfg: $(BUILD)/usercfg
 $(BUILD)/usercfg: $(USERCFG_SRCS) $(wildcard usercfg/*.h core/*.h)
 	@mkdir -p $(BUILD)
 	$(DRUN) $(MUSL_IMAGE) sh -c 'cc -std=gnu99 -O2 -Wall -Wextra -march=armv7-a -mtune=cortex-a9 -mfpu=neon -static \
-	  -Icore -Iusercfg -o $(BUILD)/usercfg $(USERCFG_SRCS) -lpthread && strip $(BUILD)/usercfg'
+	  -Icore -Iusercfg -o $(BUILD)/usercfg $(USERCFG_SRCS) -lpthread && cp $(BUILD)/usercfg $(BUILD)/usercfg.debug && strip $(BUILD)/usercfg'
 	@file $(BUILD)/usercfg
 
 # host: bản có D-Bus GIẢ (UC_HOST_STUB, độ trễ $$UC_STUB_DELAY_MS) cho smoke test
@@ -257,8 +257,13 @@ $(BUILD)/splim_match_test: tools/splim_match_test.c core/splim_index.c core/spli
 # ---------------------------------------------------------------- core_test (nmea, lds_gps, dbus_wire, config, util, vbs_bcm, lane_log, autostreet)
 CORE_TEST_SRCS := $(addprefix core/,nmea.c lds_gps.c dbus_wire.c splim_config.c splim_util.c vbs_bcm.c lane_log.c autostreet.c gps_filter.c lane_loss.c)
 
-core_test: $(BUILD)/core_test
+core_test: $(BUILD)/core_test $(BUILD)/crash_log_test
 	$(BUILD)/core_test
+	$(BUILD)/crash_log_test
+
+$(BUILD)/crash_log_test: tools/crash_log_test.c core/crash_log.h
+	@mkdir -p $(BUILD)
+	cc -std=gnu99 -D_GNU_SOURCE -O0 -g -Wall -Wextra -Icore -o $@ tools/crash_log_test.c
 
 $(BUILD)/core_test: tools/core_test.c $(CORE_TEST_SRCS) $(wildcard core/*.h)
 	@mkdir -p $(BUILD)

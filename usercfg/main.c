@@ -12,6 +12,7 @@
  * C99/POSIX + pthread. Build xe: musl tĩnh ARMv7 (make usercfg). Host: xem Makefile. */
 #define _GNU_SOURCE
 #include "single_inst.h"
+#include "crash_log.h"
 #include "dbus_wire.h"
 #include "splim_config.h"
 #include "splim_util.h"
@@ -478,12 +479,35 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
     snprintf(g_cfgpath, sizeof g_cfgpath, "%s/config", g_dir);
     mkdir(g_dir, 0755);
+    {   /* crash/kill-signal log: /tmp log + persistent <dir>/crash.log (capped, survives reboot) */
+        char cp[320], cp1[330];
+        struct stat cs;
+        const char *paths[2];
+        snprintf(cp, sizeof cp, "%s/crash.log", g_dir);
+        if (stat(cp, &cs) == 0 && cs.st_size > 64 * 1024) {
+            snprintf(cp1, sizeof cp1, "%s.1", cp);
+            rename(cp, cp1);
+        }
+        paths[0] = g_logpath; paths[1] = cp;
+        crash_log_install(paths, 2, "usercfg");
+        if (stat(cp, &cs) == 0 && cs.st_size > 0)
+            ulog("crash.log present: %ld bytes, mtime=%ld (%s)", (long)cs.st_size, (long)cs.st_mtime, cp);
+    }
     if (uc_config_migrate(g_cfgpath, g_legacy)) ulog("config migrated from %s", g_legacy);
     had = splim_config_read(g_cfgpath, &cfg);
     if (!had && splim_config_write(g_cfgpath, &cfg) != 0) ulog("cannot create %s (%s)", g_cfgpath, strerror(errno));
     memset(&g_set, 0, sizeof g_set);
     g_set.cfg = cfg;
     uc_subs_init(&g_subs);
+    {
+        char pst[256]; long long st = 0; long hz = sysconf(_SC_CLK_TCK);
+        FILE *pf = fopen("/proc/self/stat", "r");
+        if (pf) {
+            if (fgets(pst, sizeof pst, pf)) { char *rp = strrchr(pst, ')'); if (rp) { long long dummy; (void)dummy; sscanf(rp + 2, "%*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %lld", &st); } }
+            fclose(pf);
+        }
+        ulog("usercfg pid=%d proc_start=%llds (clk %ld)", (int)getpid(), hz > 0 ? st / hz : 0, hz);
+    }
     ulog("usercfg start: config %s enabled=%d source=%s lanes=%d autostreet=%d port=%d", had ? "loaded" : "defaulted",
          cfg.enabled, splim_source_name(cfg.source), cfg.lanes, cfg.autostreet, g_port);
     if (pthread_create(&t1, NULL, push_main, NULL) != 0 || pthread_create(&t2, NULL, alert_main, NULL) != 0) {

@@ -379,7 +379,7 @@ run_logs() { # Save Logs (MODE=logs); ends with exit 0
     [ -f "$MOD_DIR/boot.log" ] && cp -f "$MOD_DIR/boot.log" "$MYDIR/logs/boot.log" 2>/dev/null || :
     [ -f "$MOD_DIR/config" ] && cp -f "$MOD_DIR/config" "$MYDIR/logs/splimd_config.txt" 2>/dev/null || :
     [ -f "$UCDIR/config" ] && cp -f "$UCDIR/config" "$MYDIR/logs/usercfg_config.txt" 2>/dev/null || :
-    for f in /tmp/usercfg.log /tmp/usercfg.log.1; do
+    for f in /tmp/usercfg.log /tmp/usercfg.log.1 "$UCDIR"/crash.log "$UCDIR"/crash.log.1; do
         [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
     done
     ls -la "$UCDIR" "$UCBAK" > "$MYDIR/logs/usercfg_dir.txt" 2>&1 || :
