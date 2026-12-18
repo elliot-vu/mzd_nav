@@ -127,6 +127,17 @@ bool api_open(Api *a)
         LOGI("autostreet: opening settings client...");
         static const char *const kLibs[] = { "libjcisettings_client.so", "/jci/lib/libjcisettings_client.so",
                                              "/usr/lib/libjcisettings_client.so" };
+        // libjcisettings_client uses JCIDBUS_* (libjcidbus) without DT_NEEDED; inside jciCARPLAY
+        // they are already global. Standalone process: load libjcidbus GLOBAL first.
+        {
+            static const char *const kDeps[] = { "libjcidbus.so", "/jci/lib/libjcidbus.so", "/usr/lib/libjcidbus.so", "/lib/libjcidbus.so" };
+            void *d = nullptr;
+            for (size_t i = 0; i < sizeof kDeps / sizeof kDeps[0] && !d; i++) {
+                d = dlopen(kDeps[i], RTLD_NOW | RTLD_GLOBAL);
+                if (!d) { const char *e = dlerror(); LOGW("autostreet: preload dep %s failed: %s", kDeps[i], e ? e : "?"); }
+                else LOGI("autostreet: preload dep libjcidbus ok (%s, RTLD_GLOBAL)", kDeps[i]);
+            }
+        }
         void *h = nullptr;
         for (size_t i = 0; i < sizeof kLibs / sizeof kLibs[0] && !h; i++) {
             h = dlopen(kLibs[i], RTLD_NOW | RTLD_GLOBAL);
