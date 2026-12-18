@@ -207,4 +207,21 @@ bool vm_build_snap(const VmhudNav &vn, NaviSnapshot *out)
 }
 
 
+VmPlan vm_plan(bool nav_ok, bool limit_gate, bool demo, int ble_limit)
+{
+    VmPlan p;
+    p.send_limit = limit_gate;
+    p.limit = limit_gate ? (demo ? 10u : (ble_limit > 0 ? (unsigned)ble_limit : 0u)) : 0u;
+    p.want = nav_ok || (limit_gate && p.limit != 0);
+    return p;
+}
+
+std::string vm_limit_part(const VmPlan &p)
+{
+    if (!p.send_limit) return "&clear=limit";
+    char lb[24];
+    snprintf(lb, sizeof lb, "&limit=%u", p.limit);
+    return lb;
+}
+
 } // namespace hudlogic

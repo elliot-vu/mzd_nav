@@ -39,25 +39,21 @@ void *client_main(void *)
         usleep(250 * 1000);
         try {  // [STABILITY] no exception may escape this thread
             const long long now = splim_now_ms();
-            // Only while enabled && source=vietmap (settings fed by usercfg). Demo: the HUD speed-alert demo
-            // (10 km/h) also wins over the BLE limit.
-            const bool vm_src = settings_vietmap_active();
-            vmhud_rx_tick(true);   // always receive: link/health state must not depend on the speed source; publishing stays gated by vm_src
+            // NAV (icon/turn/dist/street) is published whenever the BLE link is up, independent of the speed
+            // source (also Off). The LIMIT only while enabled && source=vietmap (alertdemo -> 10 km/h); otherwise
+            // clear=limit so the splim limit of drive_assist_svc shows.
+            const bool gate = settings_vietmap_active();
+            vmhud_rx_tick(true);   // always receive: link/health state must not depend on the speed source
+            VmhudNav vn = {};
+            NaviSnapshot vs = {};
+            const bool nav = vmhud_rx_get_nav(&vn) && vm_build_snap(vn, &vs);
+            const VmPlan plan = vm_plan(nav, gate, settings_alertdemo(), gate ? vmhud_rx_limit() : 0);
             std::string vb;
-            bool vm_want = false;
-            if (vm_src) {
-                const int bl = vmhud_rx_limit();
-                const unsigned limit = settings_alertdemo() ? 10u : (unsigned)bl;
-                VmhudNav vn = {};
-                NaviSnapshot vs = {};
-                const bool nav = vmhud_rx_get_nav(&vn) && vm_build_snap(vn, &vs);
-                vm_want = limit != 0 || nav;
-                char lb[24];
-                snprintf(lb, sizeof lb, "&limit=%u", limit);
-                vb = lb;
+            if (plan.want) {
+                vb = vm_limit_part(plan);
                 if (nav) nh_body_add_nav(vb, vs); else vb += "&clear=nav";
             }
-            nh_source_sync(vm, vm_want, vb, now);
+            nh_source_sync(vm, plan.want, vb, now);
         } catch (...) {
             LOGE("navhud client: exception swallowed");
             usleep(200 * 1000);

@@ -39,6 +39,33 @@ static void test_http()
     CK(nh_form_next(body, &pos, k, sizeof k, v, sizeof v) == 0);
 }
 
+static void test_vietmap_nav_only()
+{
+    // vietmap nav without a limit (clear=limit) must NOT hide splim limit; nav priority carplay > vietmap > lane
+    nh::State s; nh::init(&s, 10000);
+    nh::Frame f;
+    CK(call(&s, "POST", "/hud/active", "source=splim", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=splim&limit=50", 0) == 200);
+    CK(call(&s, "POST", "/hud/active", "source=vietmap", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&clear=limit&turn_event=3&dist=100&unit=1", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.nav_owner == nh::S_VIETMAP && f.limit_owner == nh::S_SPLIM && f.limit == 50);
+    CK(call(&s, "POST", "/hud/active", "source=lane", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=lane&turn_event=9&dist=300&unit=1&lanes=0102030405060708", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.nav_owner == nh::S_VIETMAP && f.nav.turn_event == 3 && f.lanes_owner == nh::S_LANE && f.limit_owner == nh::S_SPLIM);
+    CK(call(&s, "POST", "/hud/active", "source=carplay", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=carplay&turn_event=5&dist=900&unit=1", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.nav_owner == nh::S_CARPLAY && f.limit_owner == nh::S_SPLIM);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&limit=40", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.limit_owner == nh::S_VIETMAP && f.limit == 40);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&clear=limit", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.limit_owner == nh::S_SPLIM && f.limit == 50);
+}
+
 static void test_merge()
 {
     nh::State s; nh::init(&s, 10000);
@@ -275,7 +302,7 @@ static void test_hud_status()
 
 int main()
 {
-    test_http(); test_merge(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status();
+    test_http(); test_merge(); test_vietmap_nav_only(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status();
     printf("navhud_logic_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -81,9 +81,33 @@ curl -s -o /dev/null -X PUT -d 'enabled=1' http://127.0.0.1:$UCP/settings
 udp_for "VMHUD1 link=1 lim=70" 8
 ck "re-enabled -> limit 70" "$(wait_snap limit 70 6)" 70
 
-# doi sang source khac -> deactive
-curl -s -o /dev/null -X PUT -d 'source=waze' http://127.0.0.1:$UCP/settings
-ck "source=waze -> owner none" "$(wait_snap limit_owner none 8)" none
+# doi sang source khac (hkt): NAV van duoc day, LIMIT thi khong (khong che limit splim)
+curl -s -o /dev/null -X PUT -d 'source=hkt' http://127.0.0.1:$UCP/settings
+udp_for "VMHUD1 link=1 lim=70 cam=100000 spd=0 icon=254 ndist=300 st=Le Loi" 8
+ck "source=hkt -> limit owner none" "$(wait_snap limit_owner none 8)" none
+ck "source=hkt -> nav owner vietmap" "$(wait_snap nav_owner vietmap 8)" vietmap
+ck "source=hkt -> street" "$(snap street)" "Le Loi"
+ck "source=hkt -> vietmap limit not published" "$(snap limit)" 0
+# splim (drive_assist gia) dat limit 55: hien, nav van la vietmap
+curl -s -o /dev/null -X POST -d 'source=splim' http://127.0.0.1:$NHP/hud/active
+curl -s -o /dev/null -X PUT -d 'source=splim&limit=55' http://127.0.0.1:$NHP/hud/data
+udp_for "VMHUD1 link=1 lim=70 cam=100000 spd=0 icon=254 ndist=300 st=Le Loi" 4
+ck "hkt: splim limit shown" "$(wait_snap limit 55 4)" 55
+ck "hkt: limit owner splim" "$(snap limit_owner)" splim
+ck "hkt: nav owner still vietmap" "$(snap nav_owner)" vietmap
+# demo khong ap dung khi source != vietmap
+curl -s -o /dev/null -X PUT -d 'alert=4' http://127.0.0.1:$UCP/speedalert
+udp_for "VMHUD1 link=1 lim=70 st=Le Loi" 4
+ck "hkt + demo: limit stays splim 55" "$(snap limit)" 55
+curl -s -o /dev/null -X PUT -d 'alert=1' http://127.0.0.1:$UCP/speedalert
+# Speed data = Off (enabled=0): nav van hien
+curl -s -o /dev/null -X PUT -d 'enabled=0' http://127.0.0.1:$UCP/settings
+udp_for "VMHUD1 link=1 lim=70 icon=254 ndist=300 st=Le Loi" 6
+ck "enabled=0 -> nav owner vietmap" "$(wait_snap nav_owner vietmap 6)" vietmap
+curl -s -o /dev/null -X PUT -d 'enabled=1' http://127.0.0.1:$UCP/settings
+# link=0 -> nav ve none
+udp_for "VMHUD1 link=0 lim=0" 6
+ck "link=0 -> nav owner none" "$(wait_snap nav_owner none 6)" none
 
 [ $fail -eq 0 ] && echo "btle_svc smoke: ok" || { echo "btle_svc smoke: $fail FAIL"; tail -20 "$T/bt.log"; }
 [ $fail -eq 0 ]

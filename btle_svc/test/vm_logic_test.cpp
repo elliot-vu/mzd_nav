@@ -169,9 +169,30 @@ static void t_vm_build()
     CHECK(!vm_build_snap(mkvn(1, 0x20, 0xFFFFFFFFu, "", ""), &s), "no text and no distance");
 }
 
+static void t_vm_plan()
+{
+    // gate off (source != vietmap or disabled): nav only, never a limit; demo ignored
+    VmPlan p = vm_plan(true, false, false, 50);
+    CHECK(p.want && !p.send_limit && p.limit == 0, "gate off + nav");
+    CHECK_STR(vm_limit_part(p).c_str(), "&clear=limit");
+    p = vm_plan(true, false, true, 50);
+    CHECK(p.want && !p.send_limit, "demo does not apply without gate");
+    p = vm_plan(false, false, false, 50);
+    CHECK(!p.want, "gate off + no nav -> inactive even with BLE limit");
+    p = vm_plan(false, true, false, 50);
+    CHECK(p.want && p.send_limit && p.limit == 50, "gate on limit only");
+    CHECK_STR(vm_limit_part(p).c_str(), "&limit=50");
+    p = vm_plan(true, true, false, 0);
+    CHECK(p.want && p.send_limit && p.limit == 0, "gate on nav, limit 0");
+    p = vm_plan(false, true, true, 0);
+    CHECK(p.want && p.limit == 10, "demo -> 10");
+    p = vm_plan(false, true, false, 0);
+    CHECK(!p.want, "gate on, nothing");
+}
+
 int main()
 {
-    t_tolower(); t_vm_turn(); t_vm_h50(); t_vm_build();
+    t_tolower(); t_vm_turn(); t_vm_h50(); t_vm_build(); t_vm_plan();
     printf("\n%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
