@@ -1,7 +1,7 @@
 // nh_merge.cpp - xem nh_merge.h.
 #include "nh_merge.h"
 #include "nh_http.h"
-#include "lane_index.h"
+#include "h50_lanes.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,30 +38,11 @@ void init(State *st, long long lease_ms)
 
 static bool build_h50_lanes(const SrcData &vm, uint8_t out[8])
 {
-    static const uint8_t directions[] = {
-        0, LANE_D_LEFT, LANE_D_LEFT | LANE_D_RIGHT, LANE_D_LEFT | LANE_D_UTURN,
-        LANE_D_RIGHT, LANE_D_STRAIGHT, LANE_D_STRAIGHT | LANE_D_LEFT,
-        LANE_D_STRAIGHT | LANE_D_LEFT | LANE_D_RIGHT,
-        LANE_D_STRAIGHT | LANE_D_LEFT | LANE_D_RIGHT | LANE_D_UTURN,
-        LANE_D_STRAIGHT | LANE_D_LEFT | LANE_D_UTURN,
-        LANE_D_STRAIGHT | LANE_D_RIGHT, LANE_D_STRAIGHT | LANE_D_RIGHT | LANE_D_UTURN,
-        LANE_D_STRAIGHT | LANE_D_UTURN, LANE_D_STRAIGHT | LANE_D_UTURN, LANE_D_UTURN
-    };
     const NaviSnapshot &nav = vm.nav;
-    const size_t slots = sizeof vm.h50_lanes;
-    size_t first = 0, end = slots;
-    memset(out, 0, 8);
-    while (first < end && vm.h50_lanes[first] == 0) first++;
-    while (end > first && vm.h50_lanes[end - 1] == 0) end--;
-    const int count = static_cast<int>(end - first);
-    if (count < 2) return false;
-
     uint8_t dirs[LANE_MAX_LANES] = {};
-    for (int i = 0; i < count; i++) {
-        const uint8_t code = vm.h50_lanes[first + i];
-        if (code >= sizeof directions) return false;
-        dirs[i] = directions[code];
-    }
+    const int count = static_cast<int>(h50_lane_directions(vm.h50_lanes, sizeof vm.h50_lanes, dirs));
+    memset(out, 0, 8);
+    if (count < 2) return false;
     int maneuver = -1;
     switch (nav.turn_event) {
     case 1: case 3: case 4: case 5: case 9: case 10:

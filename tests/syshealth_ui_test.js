@@ -163,13 +163,31 @@ if (rl.mousedown) {
         ck(!/sign_ar_[A-Za-z0-9]+_\d+\.png/.test(all + h), 'arrow filenames carry bg variant');
         ck(/sign_ar_[A-Za-z0-9]+_88_c\.png/.test(c[0].innerHTML + c[3].innerHTML), 'unfocused card arrow uses bg c');
     })();
-    SVCS[3].mode = { link: 0 };
+    SVCS[3].mode = { link: 1, lane_dirs: '0x03030105' }; timers[0]();
     if (process.env.HS_SERVICES) {   /* whole chain: real health_svc /services JSON (btle /health -> health_svc) -> JS card + detail */
         var real = JSON.parse(fs.readFileSync(process.env.HS_SERVICES, 'utf8')).services.filter(function (s) { return s.name === 'btle_svc'; })[0];
         SVCS[3] = real; timers[0]();
         ck(real && real.mode.limit === 60, 'chain: /services btle mode.limit=60');
         ck(/>60</.test(c[3].innerHTML), 'chain: BLE card shows 60 from real /services');
     }
+    function laneIcons(html) { return (html.match(/sign_ln_\d+_off_[0-9a-f]{2}/g) || []).map(function (s) { return s.slice(-2); }).join(' '); }
+    ck(laneIcons(c[3].innerHTML) === '03 03 01 05', 'BLE card renders each H50 direction in order');
+    SVCS[3].mode = { link: 1, lane_dirs: '0x202020200020202020' }; timers[0]();
+    ck(laneIcons(c[3].innerHTML) === '20 20 20 20 00 20 20 20 20', 'BLE card renders nine lanes including an unknown middle slot');
+    ck((c[3].innerHTML.match(/width:16px;height:16px;background:url\(apps\/syshealth\/img\/sign_ln_/g) || []).length === 9, 'all nine lanes fit the card');
+    SVCS[3].mode = { link: 0, lane_dirs: '0x03030105' }; timers[0]();
+    ck(!laneIcons(c[3].innerHTML), 'BLE card hides lane icons when disconnected');
+    SVCS[3].mode = { link: 1, lane_dirs: '0x03030105' }; timers[0]();
+    for (k = 0; k < 4 && T.st().focus !== 3; k++) { T.key('rotateRight'); }
+    T.key('select');
+    function bleLaneRow() {
+        return rt.getElementsByClassName('sh-row').filter(function (r) { return /Lane guidance/.test(r.innerHTML); })[0];
+    }
+    var lane = bleLaneRow();
+    ck(lane && laneIcons(lane.innerHTML) === '03 03 01 05', 'BLE detail shows lane guidance without an active turn');
+    SVCS[3].mode.lane_dirs = '0x'; timers[0]();
+    lane = bleLaneRow();
+    ck(lane && /None/.test(lane.innerHTML) && !laneIcons(lane.innerHTML), 'BLE detail clears lane guidance on empty payload');
     (function () {
         var re = /url\(apps\/syshealth\/img\/([A-Za-z0-9_]+\.png)\)/g, m, n = 0, G = ctx.SysHealth._t.laneGlyph, mk, i, OK = ' 00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23 ', cur = {}, want = { 5: '05', 3: '03', 0: '00', 1: '01', 0x23: '23', 0x41: '03', 0x81: '05', 0x0A: '02', 0x18: '06', 0x11: '11', 0x09: '09', 0x25: '05', 0x24: '04', 0x28: '22', 0x0B: '03', 0xFF: '07', 0xC0: '06', 0x60: '22' };
         while ((m = re.exec(all))) { n++; ck(fs.existsSync(path.join(__dirname, '..', 'apps/syshealth/img', m[1])), 'rendered image exists on disk: ' + m[1]); }

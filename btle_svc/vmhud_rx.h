@@ -32,7 +32,7 @@ struct VmhudNav {
 // Copies the latest nav fields (mutex protected). Returns true iff valid != 0 and age <= 5000 ms.
 bool vmhud_rx_get_nav(VmhudNav *out);
 
-// Appends `;link=..;nav_valid=..;icon=..;ndist=..;street=..;nav_age_s=..;turn_event=..;turn_side=..;turn_angle=..` (mapped like the HUD) to a health text (no ';'/newline inside values).
+// Appends BLE status, HUD turn fields, and lane direction masks as `lane_dirs=0x<hex>` to /health.
 void vmhud_rx_health(char *buf, size_t cap);
 
 #endif

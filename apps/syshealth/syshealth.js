@@ -42,10 +42,11 @@
             : sh === 'lanes' ? 'sign_ln_' + p[0] + '_' + p[1] + '_' + name : 'sign_sg_' + name + '_' + key;
     }
     function spr(sh, key, name, extra, inner) {
-        var T = IMGS[sh], z;
+        var T = IMGS[sh], z, size;
         if (!T || !T[key] || (' ' + T[key] + ' ').indexOf(' ' + name + ' ') < 0) { return ''; }
         z = Number(key.split('|')[0]);
-        return '<span class="sh-i' + (extra && extra.cls ? ' ' + extra.cls : '') + '" style="width:' + z + 'px;height:' + z + 'px;background:url(' + IMGDIR + imgFile(sh, key, name) + '.png) no-repeat 0 0' + (extra && extra.css ? ';' + extra.css : '') + '">' + (inner || '') + '</span>';
+        size = extra && extra.size ? extra.size : z;
+        return '<span class="sh-i' + (extra && extra.cls ? ' ' + extra.cls : '') + '" style="width:' + size + 'px;height:' + size + 'px;background:url(' + IMGDIR + imgFile(sh, key, name) + '.png) no-repeat 0 0' + (size !== z ? ';background-size:' + size + 'px ' + size + 'px' : '') + (extra && extra.css ? ';' + extra.css : '') + '">' + (inner || '') + '</span>';
     }
     /* nen hien tai khi dung HTML (c card, f card focus, t tile, p trang, b/bf/bw/bwf/bo nut, ch chip); icon/bien toc do chon bien the theo nen */
     var BGC = 'c', IXD = null;
@@ -103,13 +104,17 @@
         return laneKey(m & 0xDF);
     }
     /* o lan = 1 PNG dac (nen xanh neu duoc chon + cac mui ten theo bitmask); z=28 hoac 20 */
-    function laneCells(dirs, rec, z) {
+    function laneCells(dirs, rec, z, size) {
         var i, o = '';
-        for (i = 0; i < dirs.length; i++) { o += spr('lanes', z + '|' + ((rec & (1 << i)) !== 0 ? 'on' : 'off'), laneGlyph(dirs[i]), { css: 'margin-right:2px' }); }
+        for (i = 0; i < dirs.length; i++) { o += spr('lanes', z + '|' + ((rec & (1 << i)) !== 0 ? 'on' : 'off'), laneGlyph(dirs[i]), { css: 'margin-right:2px', size: size }); }
         return o;
     }
     function laneStrip(dirs, rec) { return laneCells(dirs, rec, dirs.length <= 5 ? 28 : 24); }
     function laneRow(dirs, rec) { return laneCells(dirs, rec, 24); }
+    function vietmapLanes(m) {
+        var hex = String(m.lane_dirs || '');
+        return num(m.link) && /^0x(?:[0-9a-f]{2}){1,9}$/i.test(hex) ? laneDecode(hex.substr(2), 9) : [];
+    }
     function navLanes(m) {
         var hex = String(m.lanes || ''), marks = [], i, b, da = null, l = services(), dirs = [], rec = 0, d;
         for (i = 0; i + 1 < hex.length && marks.length < 8; i += 2) { b = parseInt(hex.substr(i, 2), 16) || 0; if (!b) { break; } marks.push(b); }
@@ -163,7 +168,9 @@
             o.sub = (m.source ? String(m.source).toUpperCase() : '') + (has(m.speed_kmh) ? ' \u00b7 ' + m.speed_kmh + ' km/h' : '');
         } else if (n === 'btle_svc') {
             o.icon = 'bt'; up = num(m.link) ? 1 : 0;
-            o.vis = rr(100, arrow(num(m.turn_event), num(m.turn_side), m.turn_angle, 88, '#e6edf3')) + rr(66, icon('bt', 43, up ? '#58a6ff' : '#6e7681', 2.2) + '<span style="display:inline-block;width:10px"></span>' + sign(m.limit));
+            lanes = vietmapLanes(m);
+            o.vis = rr(100, arrow(num(m.turn_event), num(m.turn_side), m.turn_angle, 88, '#e6edf3')) + rr(lanes.length ? 62 : 66, icon('bt', 43, up ? '#58a6ff' : '#6e7681', 2.2) + '<span style="display:inline-block;width:10px"></span>' + sign(m.limit));
+            if (lanes.length) { o.vis += rr(28, laneCells(lanes, 0, 24, lanes.length > 6 ? 16 : 24)); }
             d = num(m.ndist); if (m.ndist === undefined || d >= 4294967295) { o.num = '--'; } else if (d >= 1000) { o.num = String(Math.round(d / 100) / 10); o.unit = 'km'; } else { o.num = String(d); o.unit = 'm'; }
             o.status = up ? 'Link up' : 'Link down'; o.sub = m.street ? m.street : (has(m.nav_age_s) ? 'Packet ' + m.nav_age_s + ' s ago' : '');
         } else if (n === 'carplay') {
@@ -303,6 +310,8 @@
             if (def('nav_age_s')) { row('clock', 'Last packet', esc(agoS(m.nav_age_s)), ['nav_age_s']); }
             row('car', 'Speed limit', function () { return sign(m.limit, 32); }, ['limit']);
             ev = num(m.turn_event); sd = num(m.turn_side); row('nav', 'Next turn', arrow(ev, sd, m.turn_angle, 34, '#e6edf3') + '<span style="display:inline-block;width:8px"></span>' + esc(ev ? turnName(ev, sd) : 'None'), ['turn_event', 'turn_side', 'turn_angle', 'icon']);
+            lanes = vietmapLanes(m);
+            if (def('lane_dirs')) { row('lane', 'Lane guidance', lanes.length ? laneRow(lanes, 0) : esc('None'), ['lane_dirs']); }
             if (def('ndist')) { row('gps', 'Distance', esc(num(m.ndist) >= 4294967295 ? '-' : fmtM(m.ndist)), ['ndist']); }
             row('road', 'Street', esc(m.street || '-'), ['street']);
             if (def('vietmap_active')) { row('sw', 'Sending to HUD', chip(yn(m.vietmap_active), num(m.vietmap_active) ? 'green' : ''), ['vietmap_active']); }

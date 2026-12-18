@@ -53,13 +53,16 @@ ck "SPLIM lane bytes without H50 lanes" "$(snap lanes)" 0116000000000000
 udp_for "VMHUD1 link=1 lim=50 icon=32 ndist=300 lanes=00000606050a000000 st=Nguyen Trai" 4
 ck "H50 overrides SPLIM lanes" "$(wait_snap lanes_owner vietmap 4)" vietmap
 ck "H50 right lane" "$(snap lanes)" 1616160100000000
+ck "health H50 directions in lane order" "$(hl lane_dirs)" 0x03030105
 ck "H50 lanes sent to HUD" "$(grep -c 'STUB lanes 1616160100000000' "$T/nh.log" | awk '{print ($1 > 0)}')" 1
 udp_for "VMHUD1 link=1 lim=50 icon=32 ndist=300 lanes=000000000000000000 st=Nguyen Trai" 4
 ck "H50 clear restores SPLIM lanes" "$(wait_snap lanes_owner lane 4)" lane
 ck "restored SPLIM lane bytes" "$(snap lanes)" 0116000000000000
+ck "health H50 lanes cleared" "$(hl lane_dirs)" 0x
 udp_for "VMHUD1 link=1 lim=50 icon=0 ndist=4294967295 lanes=00000606050a000000 st=" 4
 ck "H50 lanes without a maneuver" "$(wait_snap lanes_owner vietmap 4)" vietmap
 ck "H50 lanes without direction are neutral" "$(snap lanes)" 1616161600000000
+ck "health H50 directions without a route" "$(hl lane_dirs)" 0x03030105
 
 # UDP sai: bi bo, gia tri cu khong doi
 udp_for "GARBAGE link=1 lim=99" 4
@@ -79,8 +82,11 @@ udp_for "VMHUD1 link=1 lim=60" 6
 ck "demo off -> BLE limit 60" "$(wait_snap limit 60 6)" 60
 
 # link=0 -> deactive
+udp_for "VMHUD1 link=1 lim=60 lanes=000000000500000000" 4
+ck "health can show a single H50 lane" "$(hl lane_dirs)" 0x01
 udp_for "VMHUD1 link=0 lim=0" 6
 ck "link=0 -> owner none" "$(wait_snap limit_owner none 6)" none
+ck "health H50 lanes gone after disconnect" "$(hl lane_dirs)" 0x
 
 # tai kich hoat sau khi navhud khoi dong lai
 udp_for "VMHUD1 link=1 lim=40" 6

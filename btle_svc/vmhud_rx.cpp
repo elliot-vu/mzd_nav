@@ -10,6 +10,7 @@
 #include "vm_logic.h"
 #include "splim_pack.h"
 #include "bt_log.h"
+#include "h50_lanes.h"
 
 #include "splim_util.h"
 
@@ -210,16 +211,25 @@ void vmhud_rx_health(char *buf, size_t cap)
     VmhudNav n;
     hudlogic::NaviSnapshot sn;
     char street[160];
+    char lane_dirs[2 * sizeof n.lanes + 1] = "";
     size_t l = strlen(buf);
     pthread_mutex_lock(&g_mu);
     n = g_nav;
     pthread_mutex_unlock(&g_mu);
     clean_copy(street, sizeof street, n.street);
     if (l + 1 >= cap) return;
+    const long now = splim_now_ms();
+    const int link = g_link.load();
+    if (link && vmhud_nav_fresh(n.valid, n.at_ms, now)) {
+        uint8_t dirs[sizeof n.lanes];
+        const size_t count = h50_lane_directions(n.lanes, sizeof n.lanes, dirs);
+        for (size_t i = 0; i < count; i++)
+            snprintf(lane_dirs + 2 * i, 3, "%02x", static_cast<unsigned>(dirs[i]));
+    }
     // Same mapping the HUD gets (vm_build_snap): the health UI must not re-derive arrows from the raw icon.
     if (!n.valid || !hudlogic::vm_build_snap(n, &sn)) { sn.turn_event = 0; sn.turn_side = 0; sn.turn_angle = 0; }
-    snprintf(buf + l, cap - l, ";link=%d;nav_valid=%d;icon=%d;ndist=%ld;street=%s;nav_age_s=%ld;turn_event=%u;turn_side=%u;turn_angle=%d",
-             g_link.load(), n.valid, n.icon, n.ndist == 0xFFFFFFFFu ? -1L : (long)n.ndist, street,
-             n.valid && n.at_ms ? (splim_now_ms() - n.at_ms) / 1000 : -1L,
-             (unsigned)sn.turn_event, (unsigned)sn.turn_side, (int)sn.turn_angle);
+    snprintf(buf + l, cap - l, ";link=%d;nav_valid=%d;icon=%d;ndist=%ld;street=%s;nav_age_s=%ld;turn_event=%u;turn_side=%u;turn_angle=%d;lane_dirs=0x%s",
+             link, n.valid, n.icon, n.ndist == 0xFFFFFFFFu ? -1L : (long)n.ndist, street,
+             n.valid && n.at_ms ? (now - n.at_ms) / 1000 : -1L,
+             (unsigned)sn.turn_event, (unsigned)sn.turn_side, (int)sn.turn_angle, lane_dirs);
 }
