@@ -60,10 +60,8 @@ static int64_t hlg_mono_ms(void) {
 static int64_t (*g_clock)(void);
 void hlg_set_clock(int64_t (*fn)(void)) { g_clock = fn; }
 static int64_t hlg_wall_sec(void) {
-  struct timeval tv;
   if (g_clock) return g_clock();
-  if (gettimeofday(&tv, NULL) != 0) return 0;
-  return (int64_t)tv.tv_sec;
+  return log_time_wall_sec();
 }
 
 void hlg_set_io(int (*open_fn)(const char *, int, ...), int (*close_fn)(int)) {
@@ -168,6 +166,7 @@ static void hlg_close_fd(HudLog *h) {
 }
 
 /* open (or continue) the current part for `date`; eviction happens here only */
+static void hlg_log_clock(HudLog *h);
 static void hlg_open_part(HudLog *h, uint32_t date) {
   HlFile *f;
   int n, i;
@@ -198,6 +197,24 @@ static void hlg_open_part(HudLog *h, uint32_t date) {
   h->date = date; h->part = part; h->bytes = psize;
 }
 
+/* once per opened file: which wall-clock source stamps this log (system / rtc(...) / none) */
+static void hlg_log_clock(HudLog *h) {
+  char m[128], t[LOG_TIME_LEN + 1];
+  int64_t off = 0;
+  const char *src;
+  int k;
+  if (g_clock) return;
+  log_time_now(t);
+  src = log_time_src_name(&off);
+  if (off) k = snprintf(m, sizeof m, "%s clock: %s offset=%lld %s\n", t, src, (long long)off, h->prefix);
+  else k = snprintf(m, sizeof m, "%s clock: %s %s\n", t, src, h->prefix);
+  if (k > 0 && k < (int)sizeof m && h->n + (size_t)k <= HLG_BUF) {
+    memmove(h->buf + k, h->buf, h->n);
+    memcpy(h->buf, m, (size_t)k);
+    h->n += (size_t)k;
+  }
+}
+
 static void hlg_flush_locked(HudLog *h, int sync) {
   int64_t now = hlg_mono_ms();
   uint32_t date;
@@ -213,7 +230,7 @@ static void hlg_flush_locked(HudLog *h, int sync) {
     if (stat(p, &st) != 0 || st.st_ino != h->ino || st.st_dev != h->dev) hlg_close_fd(h);
   }
   if (h->fd >= 0 && (date != h->date || h->bytes >= HLG_PART_MAX)) hlg_close_fd(h);
-  if (h->fd < 0) hlg_open_part(h, date);
+  if (h->fd < 0) { hlg_open_part(h, date); if (h->fd >= 0) hlg_log_clock(h); }
   if (h->fd < 0) { h->have_retry = 1; h->t_retry = now + HLG_RETRY_MS; return; }
   if (h->drops) {
     char m[96], t[LOG_TIME_LEN + 1];

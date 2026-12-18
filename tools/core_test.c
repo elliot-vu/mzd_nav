@@ -7,6 +7,7 @@
  *      core/lane_log.c core/autostreet.c -lm && build/core_test
  * Trả 0 nếu mọi check pass, 1 nếu có FAIL. */
 #define _GNU_SOURCE
+#define LOG_TIME_HOST_TEST 1   /* log_time.h: env hooks for the RTC fallback test */
 #include <errno.h>
 #include <math.h>
 #include <signal.h>
@@ -25,6 +26,7 @@
 #include "lane_loss.h"
 #include "lane_log.h"
 #include "hudlog.h"
+#include "log_time.h"
 #include "lds_gps.h"
 #include "nmea.h"
 #include "splim_config.h"
@@ -796,6 +798,59 @@ static void test_autostreet(void) {
     CHECK(st(&a, 5500, 1, 0, 3) == AS_STREET, "as hold expires 2s after last hint");
 }
 
+/* ---- log_time.h RTC fallback (env LOG_TIME_RTC_ROOT / LOG_TIME_SYS_SEC, host test only) ---- */
+static void lt_put(const char *root, const char *rel, const char *txt) {
+    char p[300], c[400]; FILE *f; char *sl;
+    snprintf(p, sizeof p, "%s%s", root, rel);
+    snprintf(c, sizeof c, "mkdir -p '%s'", p);
+    sl = strrchr(c, '/'); *sl = '\''; sl[1] = 0;
+    (void)!system(c);
+    f = fopen(p, "w"); if (f) { fputs(txt, f); fclose(f); }
+}
+static void lt_clean(const char *root) { char c[300]; snprintf(c, sizeof c, "rm -rf '%s/sys' '%s/proc'", root, root); (void)!system(c); }
+static void test_log_time(const char *dir) {
+    char root[300], b[LOG_TIME_LEN + 1]; int64_t s, off; int ms;
+    snprintf(root, sizeof root, "%s/lt", dir);
+    setenv("LOG_TIME_RTC_ROOT", root, 1); setenv("LOG_TIME_SYS_SEC", "0", 1);
+    log_time_reset_(); log_time_now(b);
+    CHECK(!strncmp(b, "????", 4) && !strcmp(log_time_src_name(NULL), "none"), "log_time: no RTC -> none");
+    lt_put(root, "/sys/class/rtc/rtc0/since_epoch", "1797588303\n");
+    log_time_reset_(); log_time_wall_(&s, &ms, 1);
+    CHECK(s >= 1797588303LL && s <= 1797588305LL && !strcmp(log_time_src_name(&off), "rtc(sysfs)") && off > 0, "log_time: sysfs since_epoch");
+    log_time_now_nofile(b);
+    CHECK(!strncmp(b, "2026-12-18 17:05:", 17) && b[23] == '+', "log_time: nofile uses cached offset (+07)");
+    lt_clean(root);
+    lt_put(root, "/sys/class/rtc/rtc0/since_epoch", "1797588303\n");
+    log_time_reset_(); log_time_now_nofile(b);
+    CHECK(!strncmp(b, "????", 4), "log_time: nofile never reads files");
+    lt_clean(root);
+    lt_put(root, "/proc/driver/rtc", "rtc_time\t: 10:05:03\nrtc_date\t: 2026-12-18\nalrm_time\t: 00:00:00\n");
+    log_time_reset_(); log_time_wall_(&s, &ms, 1);
+    CHECK(s >= 1797588303LL && s <= 1797588305LL && !strcmp(log_time_src_name(NULL), "rtc(proc)"), "log_time: /proc/driver/rtc");
+    lt_clean(root);
+    CHECK(log_time_parse_proc_("rtc_time : 00:00:00\nrtc_date : 2028-02-29\n") == 1835395200LL, "log_time: parse leap day");
+    CHECK(log_time_parse_proc_("rtc_time : 25:00:00\nrtc_date : 2028-02-29\n") == 0 && log_time_parse_proc_("junk") == 0, "log_time: parse invalid");
+    lt_put(root, "/sys/class/rtc/rtc0/since_epoch", "946684800\n");
+    log_time_reset_(); log_time_now(b); CHECK(!strncmp(b, "????", 4), "log_time: RTC year 2000 invalid");
+    lt_put(root, "/sys/class/rtc/rtc0/since_epoch", "9999999999\n");
+    log_time_reset_(); log_time_now(b); CHECK(!strncmp(b, "????", 4), "log_time: RTC >= 2100 invalid");
+    lt_clean(root);
+    lt_put(root, "/proc/driver/rtc", "rtc_time : 00:00:00\nrtc_date : 1970-01-01\n");
+    log_time_reset_(); log_time_now(b); CHECK(!strncmp(b, "????", 4), "log_time: proc RTC 1970 invalid");
+    lt_put(root, "/sys/class/rtc/rtc0/since_epoch", "1797588303\n");
+    log_time_now(b); CHECK(!strncmp(b, "????", 4), "log_time: retry limited to every 30 s");
+    lt_clean(root);
+    lt_put(root, "/sys/class/rtc/rtc0/since_epoch", "1797588303\n");
+    setenv("LOG_TIME_SYS_SEC", "1800000000", 1); log_time_reset_(); log_time_wall_(&s, &ms, 1);
+    CHECK(s == 1800000000LL && !strcmp(log_time_src_name(NULL), "system"), "log_time: valid system clock wins over RTC");
+    setenv("LOG_TIME_SYS_SEC", "0", 1); log_time_reset_(); log_time_wall_(&s, &ms, 1);
+    CHECK(!strcmp(log_time_src_name(NULL), "rtc(sysfs)"), "log_time: system 1970 -> rtc");
+    setenv("LOG_TIME_SYS_SEC", "1800000100", 1); log_time_wall_(&s, &ms, 1);
+    CHECK(s == 1800000100LL && !strcmp(log_time_src_name(NULL), "system"), "log_time: system takes over once valid");
+    lt_clean(root);
+    unsetenv("LOG_TIME_RTC_ROOT"); unsetenv("LOG_TIME_SYS_SEC"); log_time_reset_();
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     char dir[] = "/tmp/coretestXXXXXX";
@@ -812,6 +867,7 @@ int main(void) {
     test_lane_log(dir);
     test_autostreet();
     test_gps_filter(dir);
+    test_log_time(dir);
     char cmd[300]; snprintf(cmd, sizeof cmd, "rm -rf '%s'", dir); (void)!system(cmd);
     printf("\n%d passed, %d failed (%d checks)\n", g_pass, g_fail, g_pass + g_fail);
     return g_fail ? 1 : 0;

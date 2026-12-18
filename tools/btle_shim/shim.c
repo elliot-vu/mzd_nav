@@ -448,9 +448,8 @@ static unsigned g_bl_pings;
 static int g_bl_link = -1;
 
 static void bl_stamp(char *ts, uint32_t *up_ds) {
-  struct timespec w, m;
-  if (syscall(SYS_clock_gettime, CLOCK_REALTIME, &w) != 0) { w.tv_sec = 0; w.tv_nsec = 0; }
-  log_time_fmt_at(ts, (int64_t)w.tv_sec, (int)(w.tv_nsec / 1000000));
+  struct timespec m;
+  log_time_now(ts);
   if (syscall(SYS_clock_gettime, CLOCK_MONOTONIC, &m) != 0) { m.tv_sec = 0; m.tv_nsec = 0; }
   *up_ds = (uint32_t)((uint64_t)m.tv_sec * 10u + (uint64_t)(m.tv_nsec / 100000000));
 }

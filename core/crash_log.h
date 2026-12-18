@@ -128,7 +128,7 @@ static void crash_log_handler_(int sig, siginfo_t *si, void *uc)
     (void)uc;
     {   /* UTC+7 wall time (log_time.h: own civil conversion, no gmtime_r) */
         char ts[LOG_TIME_LEN + 1];
-        log_time_now(ts);
+        log_time_now_nofile(ts);
         n = crash_log_str_(b, n, cap, ts); n = crash_log_str_(b, n, cap, " ");
     }
     n = crash_log_str_(b, n, cap, fatal ? "CRASH " : "SIGNAL ");
@@ -227,6 +227,7 @@ static inline int crash_log_install(const char *const *paths, int npaths, const 
     stack_t ss;
     size_t i;
     int k;
+    { char prime_[LOG_TIME_LEN + 1]; log_time_now(prime_); }   /* cache RTC offset now: the handler never opens files */
     crash_log_np_ = 0;
     for (k = 0; k < npaths && k < CRASH_LOG_MAXP; k++) {
         size_t l = strlen(paths[k]);
