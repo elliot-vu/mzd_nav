@@ -139,32 +139,43 @@ async def on_write(connection, value):
             road = ""
             if len(payload) > 4:
                 road_len = payload[4]
-                if road_len:
+                if 5 + road_len == len(payload):
                     road = payload[5 : 5 + road_len].decode("utf-8", "replace")
             log(f'h50: CMD02 speed limit={limit} road="{road}"')
         else:
             log("h50: CMD02 empty payload")
+    elif cmd == 0x03 and len(payload) == 10:
+        for offset in (0, 5):
+            code = payload[offset]
+            distance = int.from_bytes(payload[offset + 1 : offset + 4], "big")
+            limit = payload[offset + 4]
+            log(f"h50: CMD03 alert={code} dist={distance}m limit={limit}")
+    elif cmd == 0x04 and len(payload) == 6:
+        distance = int.from_bytes(payload[:3], "big")
+        log(f"h50: CMD04 remaining={distance}m {payload[3]}h{payload[4]:02d}m progress={payload[5]}%")
+    elif cmd == 0x05 and len(payload) == 11 and payload[1] <= 9:
+        count = payload[1] if payload[0] else 0
+        start = 2 + (9 - count) // 2
+        log(f"h50: CMD05 lanes={count} codes={payload[start:start + count].hex(' ')}")
     elif cmd == 0x06:
         if len(payload) >= 6:
             direction = payload[0]
             distance = (payload[1] << 16) | (payload[2] << 8) | payload[3]
-            unit_code = payload[4]
             road_len = payload[5]
-            if len(payload) < 6 + road_len:
-                log(f"h50: CMD06 short frame ({len(payload)} < {6 + road_len})")
+            if len(payload) != 6 + road_len:
+                log(f"h50: CMD06 bad text length ({len(payload)} != {6 + road_len})")
                 return
             road = payload[6 : 6 + road_len].decode("utf-8", "replace") if road_len else ""
             names = {0: "none/clear", 6: "right_junction", 0x1F: "left", 0x20: "right"}
             dirname = names.get(direction, f"code0x{direction:02X}")
-            unit = "m" if unit_code == 1 else "km"
-            if direction == 0 and distance == 0 and road == "":
+            if direction == 0:
                 log("h50: CMD06 ROUTE_CLEAR")
             else:
-                log(f'h50: CMD06 route dir={dirname}(0x{direction:02X}) dist={distance}{unit} road="{road}"')
+                log(f'h50: CMD06 route dir={dirname}(0x{direction:02X}) dist={distance}m text="{road}"')
         else:
             log(f"h50: CMD06 short frame ({len(payload)})")
     else:
-        log(f"h50: ignored cmd 0x{cmd:02X} (firmware no-op)")
+        log(f"h50: unhandled cmd 0x{cmd:02X} payload={payload.hex()}")
 
 
 def build_adv_data(name):

@@ -1,5 +1,41 @@
 # Ghi chú RE giao thức H50 & DJBT trên Vietmap Live (`tools/vmhud_mac/`)
 
+## Wire format iOS đã đối chiếu (2026-12-18)
+
+Nguồn là `Runner.app/Frameworks/App.framework/App` trong bundle người dùng cung cấp, Vietmap Live 3.4.5 build 179397397. SHA-256 của Mach-O là `d20cc8a75e31657da54899f0ae8f5f8188e99503e3f974e26ada922783aca3da`. Các địa chỉ dưới đây là địa chỉ tĩnh trong Mach-O. Đối chiếu thêm với dữ liệu BLE app gửi trên `9ABC` từ [vmhud_log.txt](vmhud_log.txt).
+
+Khung **app → HUD** sau giải mã AES-128-CBC có dạng `A6 6A | timestamp BE32 | padded_length BE16 | cmd | payload | 0D 0A | 00…`. Trường length tính toàn bộ khung đã làm tròn lên bội số 16. Hàm đóng khung `0x4babd4` ghi phần đệm bằng byte 0. Các ghi chú PKCS7 và handshake plaintext bên dưới thuộc lần điều tra trước. Trong capture, app gửi `FB → FC → 24` và chấp nhận phản hồi mã hóa từ bộ giả lập.
+
+| CMD | Payload theo thứ tự byte | Serializer iOS |
+|---|---|---|
+| `02` | `limit_kmh, sticky_code_1, sticky_code_2, 01, utf8_byte_count, road_name_utf8…` | `0x4c6030` |
+| `03` | Hai bản ghi cảnh báo sắp tới, mỗi bản ghi gồm `alert_code, distance_BE24, speed_limit`. Khi không có cảnh báo, capture ghi 10 byte 0. App chọn bảng mã theo model/firmware. | `0x4c528c` → `0x4c5374` |
+| `04` | `remaining_distance_BE24, remaining_hours_mod_24, remaining_minutes_mod_60, progress_percent` | `0x4c4b20`, tên trường percent trong pool `0x43008` |
+| `05` | `has_lanes, count, slots[9]`. Khi có làn, mã làn liên tiếp bắt đầu tại `slots[(9-count)/2]` (chia lấy phần nguyên). Mẫu trống là `00 09` và 9 byte 0. | `0x4c4850` |
+| `06` | `maneuver_code, distance_to_maneuver_BE24, 01, utf8_byte_count, instruction_utf8…`. Khoảng cách tính bằng mét. Mẫu xóa chỉ đường là `00 00 00 00 01 00`. | `0x4c4f04` |
+| `08` | Một byte chế độ hiển thị. Khi có điều hướng, app gửi `03`. Khi xóa điều hướng, app gửi giá trị `H50LeftType` hiện tại. Capture ghi `01` lúc chờ và `03` trước các gói rẽ phải. | `0x4c3f58`, đặt trạng thái ở `0x12b3f48` và `0x12b4938` |
+
+Ở `0x12b4938`, app lấy câu chỉ đường và enum thao tác từ hai đầu vào riêng rồi mới đóng gói. Capture có `20 00 00 C8 01 18 …`, tức icon `turnRight`, 200 m, và 24 byte UTF-8 “Chếch sang bên phải”. CMU chọn glyph theo enum `0x20` (rẽ phải) và dùng chuỗi UTF-8 để hiển thị. Tên đường hiện tại nằm ở `02`.
+
+`06` kết thúc ngay sau chuỗi UTF-8. Không có byte số lối ra, góc rẽ hoặc hướng ra vòng xuyến riêng. Enum iOS xác nhận `0x17` / `0x18` là `roundaboutLeft` / `roundaboutRight`. Với hai mã này, log trên xe đã ghi nhận hướng lối ra thực tế có thể khác tên enum. Mã hiển thị dùng glyph vòng xuyến trung tính cho hai mã này.
+
+### Mã làn H50
+
+Hàm `0x12b6020` đổi mask làn của app thành mã H50. Các tên dưới đây lấy từ bộ chọn SVG cho cùng mask ở `0xc41278–0xc413d4`.
+
+| Mã H50 (thập phân) | Hướng |
+|---|---|
+| 0 | Trống hoặc không có mã tương ứng |
+| 1 / 2 / 3 | Trái / trái + phải / trái + quay đầu trái |
+| 4 / 5 / 6 | Phải / thẳng / thẳng + trái |
+| 7 / 8 / 9 | Thẳng + trái + phải / thẳng + trái + phải + quay đầu trái / thẳng + trái + quay đầu trái |
+| 10 / 11 | Thẳng + phải / thẳng + phải + quay đầu trái |
+| 12 / 13 / 14 | Thẳng + quay đầu trái / thẳng + quay đầu phải / quay đầu trái |
+
+Mỗi byte là một mã enum hướng của cả làn. Serializer này không gắn bit chọn làn. Công cụ macOS và USB in các mã làn của `05` và số liệu hành trình của `04` để đối chiếu capture.
+
+## Ghi chú điều tra trước
+
 ## Key đã xác nhận (từ mzd_map_hud_full)
 
 Nguồn: `H50WireParameters.bin` (32 bytes) trong `/Users/elliotvu/Downloads/mzd_map_hud_full/vietmap-ble-radio/`

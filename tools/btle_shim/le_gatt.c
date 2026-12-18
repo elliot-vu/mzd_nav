@@ -277,7 +277,7 @@ static void h50_copy_utf8(char *dst, size_t cap, const uint8_t *src, size_t len)
 static void h50_on_speed(le_gatt *g, const uint8_t *payload, size_t plen) {
   char l[160];
   int lim;
-  char ns[sizeof g->h50_spd_street];
+  char ns[sizeof g->h50_spd_street] = {0};
   if (plen < 1) return;
   lim = payload[0];
   if (lim != g->vm.st.limit) {
@@ -285,15 +285,15 @@ static void h50_on_speed(le_gatt *g, const uint8_t *payload, size_t plen) {
     glog(g, l);
   }
   g->vm.st.limit = lim;
-  ns[0] = 0;
-  if (plen >= 5 && 5 + (size_t)payload[4] <= plen)
+  if (plen >= 5 && 5 + (size_t)payload[4] == plen) {
     h50_copy_utf8(ns, sizeof ns, payload + 5, payload[4]);
-  if (strcmp(ns, g->h50_spd_street) != 0) {
-    memcpy(g->h50_spd_street, ns, sizeof ns);
-    snprintf(l, sizeof l, "h50: speed street=%s", ns);
-    glog(g, l);
-    if (!g->h50_nav_street)
-      h50_copy_utf8(g->vm.st.street, sizeof g->vm.st.street, (const uint8_t *)ns, strlen(ns));
+    if (strcmp(ns, g->h50_spd_street) != 0) {
+      memcpy(g->h50_spd_street, ns, sizeof ns);
+      snprintf(l, sizeof l, "h50: speed street=%s", ns);
+      glog(g, l);
+      if (!g->h50_nav_street && g->vm.st.icon != 0)
+        h50_copy_utf8(g->vm.st.street, sizeof g->vm.st.street, (const uint8_t *)ns, strlen(ns));
+    }
   }
   if (g->io.vm_state) g->io.vm_state(g->io.u, &g->vm.st);
 }
@@ -301,20 +301,22 @@ static void h50_on_speed(le_gatt *g, const uint8_t *payload, size_t plen) {
 static void h50_on_nav(le_gatt *g, const uint8_t *p, size_t plen) {
   char l[320], hx[130];
   size_t nlen, hi, hn = plen < 48 ? plen : 48;
-  if (plen < 6) return;
+  /* iOS _sendDirectionInfo: icon, BE24 metres, literal 1, UTF-8 byte count, text. */
+  if (plen < 6 || 6 + (size_t)p[5] != plen) return;
   g->vm.st.icon = p[0];
-  g->vm.st.nav_dist = ((unsigned)p[1] << 16) | ((unsigned)p[2] << 8) | p[3];
+  unsigned distance = ((unsigned)p[1] << 16) | ((unsigned)p[2] << 8) | p[3];
+  g->vm.st.nav_dist = p[0] == 0 ? UINT32_MAX : distance;
   nlen = p[5];
   g->vm.st.turn[0] = 0;
   g->vm.st.street[0] = 0;
   g->h50_nav_street = 0;
-  if (nlen > 0 && 6 + nlen <= plen) {
+  if (p[0] != 0 && nlen > 0) {
     h50_copy_utf8(g->vm.st.street, sizeof g->vm.st.street, p + 6, nlen);
     g->h50_nav_street = g->vm.st.street[0] != 0;
   }
-  if (!g->h50_nav_street)
+  if (p[0] != 0 && !g->h50_nav_street)
     h50_copy_utf8(g->vm.st.street, sizeof g->vm.st.street, (const uint8_t *)g->h50_spd_street, strlen(g->h50_spd_street));
-  /* diagnostic: full CMD 0x06 payload (icon,dist24,unit,len,text...) to find roundabout exit info */
+  /* Log the original payload so the transmitted text and icon can be compared. */
   for (hi = 0; hi < hn; hi++) snprintf(hx + hi * 2, 3, "%02X", p[hi]);
   hx[hn * 2] = 0;
   snprintf(l, sizeof l, "h50: nav icon=%d dist=%u street=%s plen=%u raw=%s", g->vm.st.icon, g->vm.st.nav_dist, g->vm.st.street, (unsigned)plen, hx);

@@ -144,6 +144,8 @@ static void t_vm_build()
     CHECK(vm_build_snap(mkvn(1, 0x20, 300, "", "Nguy\xE1\xBB\x85n Tr\xC3\xA3i"), &s), "H50 turnRight");
     CHECK_EQ(s.turn_event, 4); CHECK_EQ(s.turn_side, 2); CHECK_EQ(s.distance_unit, 1); CHECK_EQ(s.distance_dec, 3000);
     CHECK_STR(s.road_name, "Nguy\xE1\xBB\x85n Tr\xC3\xA3i");
+    CHECK(vm_build_snap(mkvn(1, 0x20, 200, "", "Chếch sang bên phải"), &s), "H50 captured turn with slight-right text");
+    CHECK_EQ(s.turn_event, 4); CHECK_EQ(s.turn_side, 2); CHECK_EQ(s.distance_dec, 2000);
     CHECK(vm_build_snap(mkvn(1, 0xFE, 300, "", ""), &s), "unknown nonzero H50 -> straight");
     CHECK_EQ(s.turn_event, 14); CHECK_EQ(s.turn_side, 3); CHECK_STR(s.road_name, "");
     CHECK(vm_build_snap(mkvn(1, 0, 300, "Turn left", ""), &s), "text turn; road falls back to turn text");

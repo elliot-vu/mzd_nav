@@ -323,6 +323,8 @@ static void test_flow(void) {
     CHECK(g_vm_calls == c0 + 1 && g_vm_limit == 60);
     CHECK(strcmp(C.gatt.vm.st.street, "X\xC3\xB4n T\xE1\xBA\xA3o") == 0);
     memset(pl, 0, 6);
+    pl[0] = 0x20;
+    pl[4] = 1;
     write_h50(0x40, 0x06, pl, 6);
     CHECK(strcmp(C.gatt.vm.st.street, "X\xC3\xB4n T\xE1\xBA\xA3o") == 0);
     pl[5] = 3; memcpy(pl + 6, "Nav", 3);
@@ -333,8 +335,15 @@ static void test_flow(void) {
     { static const uint8_t B[] = {0x3C,0,0,1,0x14,'a','b','c','d'};
       write_h50(0x40, 0x02, B, sizeof B);
       CHECK(g_vm_limit == 60);
-      memset(pl, 0, 6); write_h50(0x40, 0x06, pl, 6);
-      CHECK(C.gatt.vm.st.street[0] == 0); }
+      pl[5] = 0;
+      write_h50(0x40, 0x06, pl, 6);
+      CHECK(strcmp(C.gatt.vm.st.street, "Pho!") == 0); }
+    /* A route clear may precede later speed-limit updates on the same link. */
+    write_h50(0x40, 0x06, (uint8_t[]){0, 0, 0, 0, 1, 0}, 6);
+    CHECK(C.gatt.vm.st.icon == 0 && C.gatt.vm.st.nav_dist == UINT32_MAX);
+    write_h50(0x40, 0x02, S1, sizeof S1);
+    CHECK(C.gatt.vm.st.street[0] == 0);
+    write_h50(0x40, 0x02, (uint8_t[]){60, 0, 0, 1, 0}, 5);
   }
   /* H50 CMD 0x06 NAV: direction + distance + unit + road name */
   {
@@ -348,6 +357,10 @@ static void test_flow(void) {
     pl[5] = (uint8_t)l2; memcpy(pl + 6, STREET, l2);
     pn = 6 + l2;
     write_h50(0x40, 0x06, pl, pn);
+    CHECK(g_vm_calls == c0 + 1);
+    CHECK(C.gatt.vm.st.icon == 5 && C.gatt.vm.st.nav_dist == 100);
+    CHECK(strcmp(C.gatt.vm.st.street, STREET) == 0);
+    write_h50(0x40, 0x06, pl, pn - 1);
     CHECK(g_vm_calls == c0 + 1);
     CHECK(C.gatt.vm.st.icon == 5 && C.gatt.vm.st.nav_dist == 100);
     CHECK(strcmp(C.gatt.vm.st.street, STREET) == 0);

@@ -411,7 +411,8 @@ func hexdump(_ d: [UInt8]) -> String {
 // MARK: - H50 frame parse / response
 
 func parseH50Frame(_ data: [UInt8]) -> (cmd: UInt8, payload: [UInt8])? {
-    guard data.count >= 16, data[0] == 0xA6, data[1] == 0x6A else { return nil }
+    guard data.count >= 16, data.count % 16 == 0, data[0] == 0xA6, data[1] == 0x6A,
+          (Int(data[6]) << 8 | Int(data[7])) == data.count else { return nil }
     var end = data.count
     while end > 9 && data[end - 1] == 0 { end -= 1 }
     guard end >= 11, data[end - 2] == 0x0D, data[end - 1] == 0x0A else { return nil }
@@ -984,7 +985,7 @@ final class HudPeripheral: NSObject, CBPeripheralManagerDelegate {
                 log.log("H50 decrypted \(dec.count)B: \(hex(Array(dec.prefix(64))))")
             }
             guard let (cmd, payload) = parseH50Frame(dec) else {
-                log.log("H50 bad frame (no A6 6A or CRLF)")
+                log.log("H50 bad frame header, length or terminator")
                 return
             }
             if cmd == 0xFB || cmd == 0xFC || cmd == 0x24 {
@@ -1015,15 +1016,20 @@ final class HudPeripheral: NSObject, CBPeripheralManagerDelegate {
                 log.log("H50 SPEED limit=\(limit)")
                 if changed { log.log("*** LIMIT CHANGED: \(old) -> \(limit) ***") }
             }
-            else if cmd == 0x06 && payload.count >= 6 {
+            else if cmd == 0x04 && payload.count == 6 {
+                let dist = Int(payload[0]) << 16 | Int(payload[1]) << 8 | Int(payload[2])
+                log.log("H50 REMAIN dist=\(dist)m time=\(payload[3])h\(payload[4])m progress=\(payload[5])%")
+            }
+            else if cmd == 0x05 && payload.count == 11 && payload[1] <= 9 {
+                let count = payload[0] == 0 ? 0 : Int(payload[1])
+                let start = 2 + (9 - count) / 2
+                log.log("H50 LANES count=\(count) codes=\(hex(Array(payload[start..<(start + count)])))")
+            }
+            else if cmd == 0x06 && payload.count >= 6 && payload.count == 6 + Int(payload[5]) {
                 let dir = payload[0]
                 let dist = Int(payload[1]) << 16 | Int(payload[2]) << 8 | Int(payload[3])
-                let nameLen = Int(payload[5])
-                var name = ""
-                if 6 + nameLen <= payload.count && nameLen > 0 {
-                    name = String(decoding: payload[6..<(6 + nameLen)], as: UTF8.self)
-                }
-                log.log("H50 NAV dir=\(dir) dist=\(dist) road=\"\(name)\"")
+                let text = String(decoding: payload[6...], as: UTF8.self)
+                log.log(dir == 0 ? "H50 NAV clear" : "H50 NAV dir=\(dir) dist=\(dist)m text=\"\(text)\"")
             }
             else {
                 log.log("H50 CMD 0x\(String(format: "%02X", cmd)) payload(\(payload.count)B)")
