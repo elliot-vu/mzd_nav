@@ -1,6 +1,7 @@
 /* Host test for btle_core (native cc). Fake clock, synthetic H4 streams, fuzz. */
 #include "btle_core.h"
 #include "aes128.h"
+#include "h50_capture.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +16,8 @@ static int g_vm_calls, g_vm_link = -1, g_vm_limit = -1;
 static int g_verbose;
 static size_t g_obs_bytes[2], g_obs_pkts[2], g_ctrl_in;
 static int g_obs_shim_cmd, g_obs_bad;
+static h50_capture_last g_capture_last[256];
+static unsigned g_captured[256];
 
 /* H50 crypto constants */
 static const uint8_t H50K[16] = {'W','a','l','k','i','z','5','2','8','3','2','i','L','o','c','k'};
@@ -35,6 +38,14 @@ static void io_log(void *u, const char *l) { (void)u; if (g_verbose) printf("  l
 static void io_vm(void *u, const vmhud_state *st) {
   (void)u; g_vm_calls++; g_vm_link = st->link; g_vm_limit = st->limit;
 }
+static void io_capture(void *u, uint8_t cmd, const uint8_t *p, size_t n) {
+  h50_capture_last *last = &g_capture_last[cmd];
+  (void)u;
+  if (g_vm_link == 1 && n <= H50_PAYLOAD_MAX && !h50_capture_repeated(last, p, n)) {
+    h50_capture_remember(last, p, n);
+    g_captured[cmd]++;
+  }
+}
 static void io_pkt(void *u, int dir, const uint8_t *p, size_t n) {
   (void)u;
   g_obs_pkts[dir]++; g_obs_bytes[dir] += n;
@@ -48,9 +59,12 @@ static void setup(void) {
   btle_io io;
   memset(&io, 0, sizeof io);
   io.to_ctrl = io_ctrl; io.to_host = io_host; io.log = io_log; io.on_vmhud = io_vm;
+  io.on_cap = io_capture;
   io.now_ms = io_now; io.on_pkt = io_pkt;
   g_now = 1000; g_ctrl_n = g_host_n = g_ctrl_rd = g_host_rd = 0;
   g_vm_calls = 0; g_vm_link = -1; g_vm_limit = -1;
+  memset(g_capture_last, 0, sizeof g_capture_last);
+  memset(g_captured, 0, sizeof g_captured);
   btle_core_init(&C, &io, NULL);
 }
 
@@ -293,7 +307,15 @@ static void test_flow(void) {
     k = pop_h50_resp(resp, 0x40);
     CHECK(k >= 16 && resp[8] == 0x24);
     CHECK(C.gatt.h50_done == 3);
+    CHECK(g_captured[0xFB] == 1 && g_captured[0xFC] == 1 && g_captured[0x24] == 1);
   }
+  /* Unknown commands, including empty payloads, survive capture and dedup. */
+  write_h50(0x40, 0x23, NULL, 0);
+  write_h50(0x40, 0x9B, (uint8_t[]){1, 2}, 2);
+  write_h50(0x40, 0x23, NULL, 0);
+  write_h50(0x40, 0x9B, (uint8_t[]){1, 2}, 2);
+  CHECK(g_captured[0x23] == 1 && g_captured[0x9B] == 1);
+  CHECK(g_capture_last[0x9B].size_plus_one == 3 && g_capture_last[0x9B].payload[1] == 2);
 
   /* H50 CMD 0x02 speed limit */
   { int c0 = g_vm_calls;
@@ -379,13 +401,25 @@ static void test_flow(void) {
     int c0 = g_vm_calls;
     write_h50(0x40, 0x05, lanes, sizeof lanes);
     CHECK(g_vm_calls == c0 + 1 && memcmp(C.gatt.vm.lanes, lanes + 2, 9) == 0);
+    write_h50(0x40, 0x05, lanes, sizeof lanes);
+    CHECK(g_captured[0x05] == 1 && g_vm_calls == c0 + 1);
     write_h50(0x40, 0x05, clear, sizeof clear - 1);
     CHECK(g_vm_calls == c0 + 1 && memcmp(C.gatt.vm.lanes, lanes + 2, 9) == 0);
     write_h50(0x40, 0x05, clear, sizeof clear);
     CHECK(g_vm_calls == c0 + 2 && memcmp(C.gatt.vm.lanes, clear + 2, 9) == 0);
     write_h50(0x40, 0x05, lanes, sizeof lanes);
+    CHECK(g_captured[0x05] == 4);
     write_h50(0x40, 0x06, (uint8_t[]){0, 0, 0, 0, 1, 0}, 6);
     CHECK(memcmp(C.gatt.vm.lanes, clear + 2, 9) == 0);
+  }
+  {
+    unsigned n06 = g_captured[0x06];
+    uint8_t nav[] = {0x18, 0, 1, 0xF4, 1, 0};
+    write_h50(0x40, 0x06, nav, sizeof nav);
+    write_h50(0x40, 0x06, nav, sizeof nav);
+    nav[3]--;
+    write_h50(0x40, 0x06, nav, sizeof nav);
+    CHECK(g_captured[0x06] == n06 + 2);
   }
   /* SMP -> pairing failed, signaling -> reject */
   { uint8_t a[40], q[8] = {0x01, 3, 0, 0, 0, 0, 0, 0}; size_t m = mk_acl(a, 0x40, 2, 6, q, 7); ctrl_send(a, m);

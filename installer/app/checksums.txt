@@ -1,5 +1,5 @@
 474c973eee07c73e1a3ae633db2fc587 34891 bin/libpatch-blmjcicarplay.so
-e7a45045998126ebf33ca0200c9019f6 39063 bin/libbtle_shim.so
+a4c2634d2d3d2ebcef8696ef88a5febc 38915 bin/libbtle_shim.so
 9abaf2ed5bdb068c8fcfebb8284da7ed 99804 bin/usercfg
 02d0b2fd533f1be251b259ff996fcdcc 51383 bin/navigation_hud_svc
 a40aa340fbb151dc230e70329d895c4f 87787 bin/drive_assist_svc
