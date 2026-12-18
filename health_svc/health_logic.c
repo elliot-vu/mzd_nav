@@ -10,8 +10,8 @@
 
 const HlSvc HL_SVCS[HL_NSVC] = {
     { "usercfg",            "User settings",      "usercfg",            NULL,                       1, HL_PROBE_SETTINGS, "usercfg",            0, "/data_persist/usercfg/usercfg" },
-    { "navigation_hud_svc", "HUD sender",         "navigation_hud_svc", NULL,                       1, HL_PROBE_SNAPSHOT, "navigation_hud_svc", 0, "/data_persist/navigation_hud_svc/navigation_hud_svc" },
-    { "drive_assist_svc",   "Speed and lanes",    "drive_assist_svc",   NULL,                       1, HL_PROBE_HEALTH,   "drive_assist_svc",   0, "/data_persist/drive_assist_svc/drive_assist_svc" },
+    { "navigation_hud_svc", "HUD",                "navigation_hud_svc", NULL,                       1, HL_PROBE_SNAPSHOT, "navigation_hud_svc", 0, "/data_persist/navigation_hud_svc/navigation_hud_svc" },
+    { "drive_assist_svc",   "S&L",              "drive_assist_svc",   NULL,                       1, HL_PROBE_HEALTH,   "drive_assist_svc",   0, "/data_persist/drive_assist_svc/drive_assist_svc" },
     { "btle_svc",           "Vietmap BLE",        "btle_svc",           NULL,                       1, HL_PROBE_HEALTH,   "btle_svc",           0, "/data_persist/btle_svc/btle_svc" },
     { "carplay",            "CarPlay HUD",        "jciCARPLAY",         "libpatch-blmjcicarplay",   0, HL_PROBE_NONE,     "carplay_bridge",     0, NULL },
     { "btle_shim",          "Bluetooth shim",     "bds",                "libbtle_shim",             0, HL_PROBE_NONE,     "btle_persist",            1, NULL },
