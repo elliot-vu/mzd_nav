@@ -15,7 +15,7 @@ ck() { if [ "$2" != "$3" ]; then fail=$((fail+1)); echo "FAIL: $1 (got '$2' want
 snap() { curl -s http://127.0.0.1:$NHP/hud/snapshot | grep "^$1=" | cut -d= -f2-; }
 wait_snap() { i=0; while [ $i -lt $(($3 * 5)) ]; do v=$(snap "$1"); [ "$v" = "$2" ] && { echo "$v"; return; }; sleep 0.2; i=$((i+1)); done; echo "$v"; }
 udp() { python3 -I -c 'import socket,sys; s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.sendto(sys.argv[2].encode(),("127.0.0.1",int(sys.argv[1])))' $UDP "$1"; }
-# gui lien tuc 1 dong trong N giay (shim ~1/s; bind cua btle_svc chi mo khi source=vietmap)
+# gui lien tuc 1 dong trong N giay (shim ~1/s; btle_svc luon bind)
 udp_for() { i=0; while [ $i -lt $2 ]; do udp "$1"; sleep 0.25; i=$((i+1)); done; }
 
 start_nh() { "$NH" --port $NHP --log "$T/nh.log" --lease 10000 --keepalive 500 & NHPID=$!; }
@@ -28,6 +28,10 @@ sleep 1
 # source mac dinh != vietmap -> bt khong bind, khong activate
 udp "VMHUD1 link=1 lim=50"; sleep 1
 ck "default source: vietmap inactive" "$(snap limit_owner)" none
+# /health bao link that du source != vietmap (System Health khong duoc hien BLE down khi source=waze)
+hl() { curl -s http://127.0.0.1:47701/health | tr ';' '\n' | grep "^$1=" | cut -d= -f2-; }
+ck "health link=1 with source!=vietmap" "$(hl link)" 1
+ck "health vietmap_active=0" "$(hl vietmap_active)" 0
 
 curl -s -o /dev/null -X PUT -d 'source=vietmap' http://127.0.0.1:$UCP/settings
 sleep 1.5

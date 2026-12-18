@@ -11,15 +11,6 @@ native_surface() { # 9 = normal GUI, 10 = secondary (our page)
         --reply-timeout=2000 --dest=com.jci.nativeguictrl /com/jci/nativeguictrl \
         com.jci.nativeguictrl.SetRequiredSurfaces "string:$1" int16:0
 }
-ui_sum_ok() { # $1 = file in $APP: must have a checksums.txt entry and match it
-    _us=$(awk -v f="$1" '$3==f {print $1, $2; exit}' "$APP/checksums.txt" 2>/dev/null)
-    [ -n "$_us" ] || return 1
-    [ "$(fsize "$APP/$1")" = "${_us#* }" ] || return 1
-    if command -v md5sum >/dev/null 2>&1; then
-        [ "$($NICE md5sum "$APP/$1" 2>/dev/null | awk '{print $1}')" = "${_us%% *}" ] || return 1
-    fi
-    return 0
-}
 ui_guard_stop() { # FIRST thing in ui_stop: kill guard subshell + its dbus-monitor (no orphans)
     [ -z "$UI_GUARD" ] || kill "$UI_GUARD" 2>/dev/null || :
     if [ -n "$UI_DIR" ] && [ -f "$UI_DIR/mon.pid" ]; then
@@ -172,8 +163,9 @@ ui_start() {
     [ -x /jci/opera/opera ] && [ -d /jci/opera/opera_home ] && [ -x /usr/bin/dbus-send ] || return 1
     [ -S "/tmp/${WAYLAND_DISPLAY:-wayland-0}" ] || return 1
     for _uf in bin/installer_ui ui/ui_index.html ui/ui.css ui/ui.js; do
-        [ -f "$APP/$_uf" ] && [ -s "$APP/$_uf" ] && ui_sum_ok "$_uf" || { log "UI: payload ${_uf##*/} missing/corrupt -> classic menu"; return 1; }
+        [ -f "$APP/$_uf" ] && [ -s "$APP/$_uf" ] || { log "UI: payload ${_uf##*/} missing/corrupt -> classic menu"; return 1; }
     done
+    ( SV_STRICT=1; sums_verify bin/installer_ui ui/ui_index.html ui/ui.css ui/ui.js ) >/dev/null || { log "UI: payload checksum mismatch -> classic menu"; return 1; }
     UI_DIR=$(mktemp -d /tmp/hudui.XXXXXX 2>/dev/null) || return 1
     UI_STATUS="$UI_DIR/status"; UI_REQ="$UI_DIR/req"; UI_LOG="$UI_DIR/tail.log"
     mkdir "$UI_DIR/www" && cp "$APP/bin/installer_ui" "$UI_DIR/installer_ui" && chmod 755 "$UI_DIR/installer_ui" &&

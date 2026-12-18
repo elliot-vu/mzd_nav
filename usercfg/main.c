@@ -357,7 +357,9 @@ static int handle(int c, const UcHttpReq *rq)
         return 1;
     case UC_A_ALERT_PUT: {
         int alert = 0;
-        if (uc_form_alert(rq->body, &alert) != 1) { reply(c, 400, "bad alert"); return 0; }
+        char form[UC_BODY_MAX + 2];
+        uc_req_form(rq, form, sizeof form);
+        if (uc_form_alert(form, &alert) != 1) { reply(c, 400, "bad alert"); return 0; }
         if (!alert_dispatch(c, 1, alert)) { reply(c, 409, "busy"); return 0; }
         return 1;
     }
@@ -370,9 +372,11 @@ static int handle(int c, const UcHttpReq *rq)
         return 0;
     case UC_A_SETTINGS_PUT: {
         int changed;
+        char form[UC_BODY_MAX + 2];
+        uc_req_form(rq, form, sizeof form);
         pthread_mutex_lock(&g_mu);
         cur = g_set;
-        changed = uc_apply_update(rq->body, &cur, &nxt);
+        changed = uc_apply_update(form, &cur, &nxt);
         if (changed > 0) g_set = nxt;
         pthread_mutex_unlock(&g_mu);
         if (changed < 0) { reply(c, 400, "bad key"); return 0; }

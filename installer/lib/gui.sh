@@ -28,6 +28,46 @@ settings_row_install() {
     OUT=$(sh "$SETROW" install "$VEHJS" 2>&1)
     log "settings-row: $OUT"
 }
+gui_tar_install() { # GUI files from ONE archive (syshealth/syshealth.tar): verify md5 -> list check -> extract to staging -> move in. rc 1 = archive unusable (caller skips the menu)
+    _gt="$APP/syshealth/syshealth.tar"
+    [ -f "$_gt" ] && [ "$HAVE_MD5" = 1 ] && command -v tar >/dev/null 2>&1 || { log "GUI archive unavailable -> skip System Health"; return 1; }
+    _gs=$(lookup_sum syshealth/syshealth.tar 2>/dev/null || :)
+    [ -n "$_gs" ] && [ "$_gs" != "${_gs#* }" ] || { log "GUI archive has no checksum -> skip System Health"; return 1; }
+    _gm=${_gs%% *}; _gz=${_gs#* }
+    _gsig="$GUIDIR/.tar.sig"
+    if [ "$(cat "$_gsig" 2>/dev/null)" = "$_gm:$_gz" ] && [ -f "$GUIDIR/syshealth.js" ] && [ -f "$GUIDIR/syshealth.css" ] && [ -f "$GUIDIR/syshealth.html" ] && [ -d "$GUIDIR/img" ]; then
+        log "Skip unchanged GUI archive"; ui_add $(( _gz / 1024 )); return 0
+    fi
+    [ -z "$UI_STATUS" ] || UI_MSG="Installing System Health files"
+    [ "$(fsize "$_gt")" = "$_gz" ] && [ "$(md5f "$_gt")" = "$_gm" ] || { log "GUI archive size/md5 mismatch -> skip System Health"; return 1; }
+    _gl=$(tar -tf "$_gt" 2>/dev/null) || { log "GUI archive unreadable -> skip System Health"; return 1; }
+    [ -n "$_gl" ] || return 1
+    # only expected, relative, flat names (no absolute/.. paths, no links to elsewhere)
+    if printf '%s\n' "$_gl" | grep -v -E '^(syshealth\.(js|css|html)|img/|img/sign_[A-Za-z0-9_.-]+\.png)$' | grep -q .; then
+        log "GUI archive has unexpected members -> skip System Health"; return 1
+    fi
+    _gst="$GUIDIR/.stage"
+    rm -rf "$_gst" 2>/dev/null; mkdir "$_gst" || return 1
+    upt; _gt0=$UPT
+    if ! tar -xf "$_gt" -C "$_gst" 2>/dev/null || [ ! -s "$_gst/syshealth.js" ] || [ ! -s "$_gst/syshealth.css" ] || [ ! -s "$_gst/syshealth.html" ] || [ ! -d "$_gst/img" ]; then
+        log "GUI archive extract failed -> skip System Health"; rm -rf "$_gst"; return 1
+    fi
+    rm -rf "$GUIDIR/.img.old" 2>/dev/null
+    if [ -d "$GUIDIR/img" ]; then mv "$GUIDIR/img" "$GUIDIR/.img.old" || { rm -rf "$_gst"; return 1; }; fi
+    if ! mv "$_gst/img" "$GUIDIR/img"; then
+        [ ! -d "$GUIDIR/.img.old" ] || mv "$GUIDIR/.img.old" "$GUIDIR/img" 2>/dev/null || :
+        rm -rf "$_gst"; return 1
+    fi
+    rm -rf "$GUIDIR/.img.old" 2>/dev/null
+    for _gf in syshealth.js syshealth.css syshealth.html; do
+        mv -f "$_gst/$_gf" "$GUIDIR/$_gf" || { rm -rf "$_gst"; return 1; }
+    done
+    rm -rf "$_gst" 2>/dev/null
+    printf '%s:%s\n' "$_gm" "$_gz" > "$_gsig" 2>/dev/null || :
+    ui_add $(( _gz / 1024 ))
+    upt; log "GUI archive installed ($(printf '%s\n' "$_gl" | wc -l) members) in $((UPT - _gt0)) s"
+    return 0
+}
 apps_menu_install() { # System Health entry in Applications menu (fail-soft: skipped on any mismatch, services still work)
     [ -f "$SYSAPP" ] || { log "Missing $SYSAPP -> skip System Health menu"; return 0; }
     chmod +x "$APPSMENU" 2>/dev/null || :
@@ -38,14 +78,11 @@ apps_menu_install() { # System Health entry in Applications menu (fail-soft: ski
         return 0
     fi
     mkdir -p "$GUIDIR" || { log "Cannot create $GUIDIR -> skip System Health menu"; return 0; }
-    for f in syshealth.js syshealth.css syshealth.html; do
-        install_file "syshealth/$f" "$GUIDIR/$f" "" || { log "install $f failed -> skip System Health menu"; return 0; }
-    done
-    mkdir -p "$GUIDIR/img" 2>/dev/null || :
-    for f in "$APP"/syshealth/img/sign_*.png; do  # bien toc do (fail-soft: thieu anh chi mat nen bien)
-        [ -f "$f" ] || continue
-        install_file "syshealth/img/$(basename "$f")" "$GUIDIR/img/$(basename "$f")" "" || log "install $(basename "$f") failed (ignored)"
-    done
+    # no loose-file fallback: missing/bad archive -> skip the menu (services still work)
+    if ! gui_tar_install; then
+        log "System Health GUI archive unusable -> skip System Health menu"
+        return 0
+    fi
     OUT=$(sh "$APPSMENU" install "$SYSAPP" 2>&1)
     log "apps-menu: $OUT"
     sh "$APPSMENU" current "$SYSAPP" >/dev/null 2>&1 || rm -rf "$GUIDIR"

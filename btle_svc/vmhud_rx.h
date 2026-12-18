@@ -4,7 +4,7 @@
 // one-line UDP datagrams to 127.0.0.1:47654:
 //   VMHUD1 link=1 lim=50 cam=100000 spd=0 icon=254 ndist=300 tr=<pct-utf8> st=<street utf8 rest of line>
 //   VMHUD1 link=0 lim=0
-// btle_svc binds the port ONLY while enabled && source=vietmap.
+// btle_svc always binds the port (link state for /health); only publishes to the HUD while enabled && source=vietmap.
 
 #ifndef BTLE_VMHUD_RX_H
 #define BTLE_VMHUD_RX_H
@@ -12,7 +12,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-// Called every ~250 ms by the btle_svc client loop (cheap). active = enabled && source==vietmap. Lazily starts the thread.
+// Called every ~250 ms by the btle_svc client loop (cheap). active = receive (bt_client passes true). Lazily starts the thread.
 void vmhud_rx_tick(bool active);
 
 // Current Vietmap limit in km/h (0 = none / stale > 8 s / outside 5..200). Fed to navigation_hud_svc as source `vietmap`.

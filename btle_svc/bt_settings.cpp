@@ -25,6 +25,8 @@ std::atomic<int>  g_demo(0);
 
 void apply(const UcSettings *u)
 {
+    if (g_uc_enabled.load() != u->cfg.enabled || g_source.load() != u->cfg.source)
+        LOGI("settings changed enabled=%d source=%s", u->cfg.enabled, splim_source_name(u->cfg.source));
     g_uc_enabled.store(u->cfg.enabled);
     g_source.store(u->cfg.source);
     g_demo.store(u->alertdemo != 0);

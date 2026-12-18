@@ -86,7 +86,7 @@ mksys() {
     rm -rf "$USB/logs" "$SB/reboots" "$SB/tmp/mazda-hud-installer.lock"
 }
 mkpayload() {
-    rm -rf "$USB/app"; mkdir -p "$USB/app/bin" "$USB/app/scripts" "$USB/app/syshealth/img" "$USB/app/ui" "$USB/app/data"
+    rm -rf "$USB/app"; mkdir -p "$USB/app/bin" "$USB/app/scripts" "$USB/app/syshealth" "$USB/app/ui" "$USB/app/data"
     echo "fake-hud-so-v1" > "$USB/app/bin/libpatch-blmjcicarplay.so"
     echo "fake-btle-so-v1" > "$USB/app/bin/libbtle_shim.so"
     printf '#!/bin/sh\necho fake-usercfg-v1\n' > "$USB/app/bin/usercfg"
@@ -96,12 +96,14 @@ mkpayload() {
     printf '#!/bin/sh\necho fake-hs-v1\n' > "$USB/app/bin/health_svc"
     cp "$SETROW" "$USB/app/scripts/settings-row.sh"
     cp "$(dirname "$SETROW")/apps-menu.sh" "$USB/app/scripts/apps-menu.sh"
-    for g in js css html; do echo "fake-syshealth-$g" > "$USB/app/syshealth/syshealth.$g"; done
-    echo fake-png > "$USB/app/syshealth/img/sign_44.png"; echo fake-png2 > "$USB/app/syshealth/img/sign_none_44.png"
+    _gsrc="$SB/gsrc"; rm -rf "$_gsrc"; mkdir -p "$_gsrc/img"
+    for g in js css html; do echo "fake-syshealth-$g" > "$_gsrc/syshealth.$g"; done
+    echo fake-png > "$_gsrc/img/sign_44.png"; echo fake-png2 > "$_gsrc/img/sign_none_44.png"
+    (cd "$_gsrc" && COPYFILE_DISABLE=1 tar -cf "$USB/app/syshealth/syshealth.tar" syshealth.js syshealth.css syshealth.html img/sign_44.png img/sign_none_44.png)
     head -c 4096 /dev/zero > "$USB/app/data/vn_speed_waze.idx"
     echo lanes > "$USB/app/data/vn_lanes_waze.idx"
     : > "$USB/app/checksums.txt"
-    for f in bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.js syshealth/syshealth.css syshealth/syshealth.html syshealth/img/sign_44.png syshealth/img/sign_none_44.png data/vn_speed_waze.idx data/vn_lanes_waze.idx; do
+    for f in bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.tar data/vn_speed_waze.idx data/vn_lanes_waze.idx; do
         printf '%s %s %s\n' "$(md5sum "$USB/app/$f" | awk '{print $1}')" "$(wc -c < "$USB/app/$f" | tr -d ' ')" "$f" >> "$USB/app/checksums.txt"
     done
     # file phang cu tu ban USB cu (stale) phai bi bo qua: khong duoc doc/cai
@@ -615,6 +617,58 @@ if [ -f "$ORG7" ] && [ "$(md5sum "$ORG7" | awk '{print $1}')" = 383d7e688256e09b
     done
 else echo "SKIP installer mzd coexist: khong co systemApp.js goc ($ORG7)"; fi
 unset SYSHEALTH_VER_INI
+
+# =================== 8. GUI archive + batched preflight (unit, sourced libs) ===================
+mksys; mkpayload
+UT="$SB/ut"; rm -rf "$UT"; mkdir -p "$UT/gui"
+_SR0=$SETROW
+( APP="$USB/app"; UI_STATUS=""
+  LIBD="$(cd "$(dirname "$0")/../installer/lib" && pwd)"
+  . "$LIBD/common.sh"; . "$LIBD/preflight.sh"; . "$LIBD/gui.sh"
+  GUIDIR="$UT/gui/syshealth"; MOD_DIR="$UT/splimd"; SETROW=$_SR0; UI_STATUS=""
+  log() { echo "$*" >> "$UT/log"; }
+  ui_add() { :; }
+  mkdir -p "$GUIDIR"
+  gui_tar_install; echo "rc1=$?"
+  [ -f "$GUIDIR/syshealth.js" ] && [ -f "$GUIDIR/img/sign_44.png" ] && [ -f "$GUIDIR/img/sign_none_44.png" ] && echo "files=ok"
+  [ ! -e "$GUIDIR/.stage" ] && [ ! -e "$GUIDIR/.img.old" ] && echo "clean=ok"
+  gui_tar_install; echo "rc2=$?"
+  echo stale > "$GUIDIR/img/stale.png"; rm -f "$GUIDIR/.tar.sig"
+  gui_tar_install; echo "rc3=$?"; [ ! -e "$GUIDIR/img/stale.png" ] && echo "stale-gone=ok"
+  # tampered archive -> md5 mismatch -> fallback rc 1, nothing changed
+  cp "$USB/app/syshealth/syshealth.tar" "$UT/tar.bak"; echo x >> "$USB/app/syshealth/syshealth.tar"; rm -f "$GUIDIR/.tar.sig"
+  gui_tar_install; echo "rc4=$?"; cp "$UT/tar.bak" "$USB/app/syshealth/syshealth.tar"
+  # evil member names -> refused (md5 must match, so rebuild archive + checksums)
+  ( cd "$UT" && mkdir -p ev && echo x > ev/evil && COPYFILE_DISABLE=1 tar -cf "$USB/app/syshealth/syshealth.tar" -C ev evil )
+  _m=$(md5sum "$USB/app/syshealth/syshealth.tar" | awk '{print $1}'); _z=$(wc -c < "$USB/app/syshealth/syshealth.tar" | tr -d ' ')
+  grep -v ' syshealth/syshealth.tar$' "$USB/app/checksums.txt" > "$UT/ck"; echo "$_m $_z syshealth/syshealth.tar" >> "$UT/ck"; cp "$UT/ck" "$USB/app/checksums.txt"
+  rm -f "$GUIDIR/.tar.sig"; gui_tar_install; echo "rc5=$?"
+  # archive missing -> rc 1, nothing extracted, no loose-file fallback
+  rm -rf "$GUIDIR"; mkdir -p "$GUIDIR"; mv "$USB/app/syshealth/syshealth.tar" "$UT/tar.gone"
+  gui_tar_install; echo "rc6=$?"; [ ! -e "$GUIDIR/syshealth.js" ] && echo "noloose=ok"
+  # sums_verify batched: ok, then corrupt one file -> BAD name
+  mkpayload
+  sums_verify bin/usercfg bin/btle_svc scripts/settings-row.sh >/dev/null; echo "sv1=$?"
+  echo corrupt >> "$USB/app/bin/btle_svc"; sums_verify bin/usercfg bin/btle_svc > "$UT/sv.out"; echo "sv2=$?"
+  cat "$UT/sv.out"
+  mkpayload
+  # preflight: installed+verified idx is not hashed; a missing sig forces hashing
+  mkdir -p "$MOD_DIR"; cp "$USB/app/data/vn_speed_waze.idx" "$MOD_DIR/"
+  _s=$(lookup_sum data/vn_speed_waze.idx); echo "${_s%% *}:${_s#* }" > "$MOD_DIR/.vn_speed_waze.idx.sig"
+  preflight_payload; echo "pf1=$?"
+  grep -q 'vn_speed_waze.idx already installed+verified' "$UT/log" && echo "idx-skip=ok"
+  echo junk >> "$USB/app/data/vn_speed_waze.idx"   # USB copy corrupt but installed copy verified: not read -> still passes
+  ( preflight_payload ) >/dev/null 2>&1; echo "pf2=$?"
+  rm -f "$MOD_DIR/.vn_speed_waze.idx.sig"          # must be copied -> must be hashed -> mismatch fails
+  ( preflight_payload ) >/dev/null 2>&1; echo "pf3=$?"
+) > "$UT/out" 2>&1
+has "gui tar: rc1 0" "rc1=0" "$UT/out"; has "gui tar: files" "files=ok" "$UT/out"; has "gui tar: staging sach" "clean=ok" "$UT/out"
+has "gui tar: skip unchanged rc 0" "rc2=0" "$UT/out"; has "gui tar: skip log" "Skip unchanged GUI archive" "$UT/log"
+has "gui tar: reinstall rc 0" "rc3=0" "$UT/out"; has "gui tar: stale img bi thay" "stale-gone=ok" "$UT/out"
+has "gui tar: tampered -> rc 1" "rc4=1" "$UT/out"; has "gui tar: missing -> rc 1" "rc6=1" "$UT/out"; has "gui tar: missing -> no loose files" "noloose=ok" "$UT/out"; has "gui tar: evil member -> rc 1" "rc5=1" "$UT/out"
+has "sums_verify ok" "sv1=0" "$UT/out"; has "sums_verify bad" "sv2=1" "$UT/out"; has "sums_verify ten file" "BAD bin/btle_svc" "$UT/out"
+has "preflight ok" "pf1=0" "$UT/out"; has "preflight idx skip" "idx-skip=ok" "$UT/out"
+has "preflight idx da cai khong bi hash" "pf2=0" "$UT/out"; has "preflight idx can copy bi hash -> fail" "pf3=1" "$UT/out"
 
 echo "installer: $PASS pass, $FAIL fail"
 [ "$FAIL" -eq 0 ]

@@ -256,5 +256,15 @@ if (rl.mousedown) {
     ck(body.writes > bw, 'visible again: one full refresh');
     ck(h.tm.some(function (t) { return t && t.ms === 2000; }), 'visible again: poll restarted');
 }());
+/* distance formatting: snapshot dist = value*10 (Mazda unit), so_disp_dist = value*1000 (proto unit) */
+(function () {
+    var a = T.navDist(3000, 1), b = T.navDist(15, 3), c = T.cpDist(300000, 1), d = T.cpDist(1500, 3), e = T.cpDist(1500000, 2);
+    ck(a.num === '300' && a.unit === 'm', 'navDist 3000 m*10 -> 300 m');
+    ck(b.num === '1.5' && b.unit === 'km', 'navDist 15 km*10 -> 1.5 km');
+    ck(c.num === '300' && c.unit === 'm', 'cpDist 300000 -> 300 m');
+    ck(d.num === '15' && d.unit === 'km' || d.num === '1.5', 'cpDist km');
+    ck(e.num === '1500' && e.unit === 'km', 'cpDist km10 unit');
+    ck(T.navDist(undefined, 1).num === '--', 'navDist undefined -> --');
+}());
 console.log(fails ? fails + ' FAILED' : 'syshealth_ui_test: all ok');
 process.exit(fails ? 1 : 0);

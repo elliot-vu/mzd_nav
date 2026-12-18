@@ -171,6 +171,8 @@ const uint16_t kAlertDemoLimit = 10;   // Demo 10 km/h sign
 // Never writes config and never talks to Mazda's speed alert (usercfg does).
 void apply_settings(const UcSettings *u)
 {
+    if (g_enabled_a.load() != u->cfg.enabled || g_source_a.load() != u->cfg.source || g_lanes_a.load() != u->cfg.lanes)
+        LOGI("splim: settings changed enabled=%d source=%s lanes=%d", u->cfg.enabled, splim_source_name(u->cfg.source), u->cfg.lanes);
     g_enabled_a.store(u->cfg.enabled);     // the engine reacts on its next tick
     g_source_a.store(u->cfg.source);
     g_lanes_a.store(u->cfg.lanes);

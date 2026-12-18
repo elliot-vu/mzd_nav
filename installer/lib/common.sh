@@ -48,8 +48,8 @@ OUTFILE=/data_persist/splim
 CPHUD_BAK=/data_persist/libpatch-blmjcicarplay.so.bak_presplimd
 DONE_NOTE=""
 
-REQUIRED="data/vn_speed_waze.idx scripts/settings-row.sh bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc scripts/apps-menu.sh syshealth/syshealth.js syshealth/syshealth.css syshealth/syshealth.html"
-OPTIONAL="data/vn_lanes_waze.idx data/vn_speed_hkt.idx data/vn_lanes_hkt.idx"
+REQUIRED="data/vn_speed_waze.idx scripts/settings-row.sh bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc scripts/apps-menu.sh"
+OPTIONAL="syshealth/syshealth.tar data/vn_lanes_waze.idx data/vn_speed_hkt.idx data/vn_lanes_hkt.idx"
 
 LOCK=/tmp/mazda-hud-installer.lock
 TMP=""

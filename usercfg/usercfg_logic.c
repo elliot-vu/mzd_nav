@@ -301,12 +301,48 @@ UcHttpState uc_http_parse(const char *buf, size_t n, UcHttpReq *r)
     return UC_HTTP_OK;
 }
 
+int uc_query_has_set(const char *q)
+{
+    const char *p = q;
+    while (p && *p) {
+        if (!strncmp(p, "set=1", 5) && (p[5] == 0 || p[5] == '&')) return 1;
+        p = strchr(p, '&');
+        if (p) p++;
+    }
+    return 0;
+}
+
+void uc_req_form(const UcHttpReq *r, char *out, size_t cap)
+{
+    const char *p = r->body_len ? r->body : r->query;
+    size_t o = 0;
+    if (cap == 0) return;
+    out[0] = 0;
+    if (r->body_len) { snprintf(out, cap, "%s", r->body); return; }
+    while (p && *p) {
+        const char *amp = strchr(p, '&');
+        size_t seg = amp ? (size_t)(amp - p) : strlen(p);
+        int skip = (seg >= 2 && p[0] == 't' && p[1] == '=') || (seg == 5 && !strncmp(p, "set=1", 5));
+        if (!skip && seg && o + seg + 2 < cap) {
+            if (o) out[o++] = '&';
+            memcpy(out + o, p, seg);
+            o += seg;
+            out[o] = 0;
+        }
+        p = amp ? amp + 1 : NULL;
+    }
+}
+
 UcAction uc_route(const UcHttpReq *r)
 {
     const char *p = r->path, *m = r->method;
     int is_set = !strcmp(p, "/settings"), is_lis = !strcmp(p, "/settings/listen"), is_al = !strcmp(p, "/speedalert");
     if (!is_set && !is_lis && !is_al) return UC_A_NOTFOUND;
     if (!strcmp(m, "OPTIONS")) return UC_A_PREFLIGHT;
+    /* Ghi bang GET ?set=1&k=v (XHR Opera xe khong gui duoc PUT: preflight CORS) hoac POST (alias PUT). */
+    if ((is_set || is_al) && !strcmp(m, "GET") && uc_query_has_set(r->query))
+        return is_set ? UC_A_SETTINGS_PUT : UC_A_ALERT_PUT;
+    if ((is_set || is_al) && !strcmp(m, "POST")) return is_set ? UC_A_SETTINGS_PUT : UC_A_ALERT_PUT;
     if (is_set) {
         if (!strcmp(m, "GET")) return UC_A_SETTINGS_GET;
         if (!strcmp(m, "PUT")) return UC_A_SETTINGS_PUT;

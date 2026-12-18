@@ -99,13 +99,20 @@ int main(void)
         UcHttpReq q;
         q = R("GET", "/settings");            CHECK("route get", uc_route(&q) == UC_A_SETTINGS_GET);
         q = R("PUT", "/settings");            CHECK("route put", uc_route(&q) == UC_A_SETTINGS_PUT);
-        q = R("POST", "/settings");           CHECK("route post settings 405", uc_route(&q) == UC_A_BADMETHOD);
+        q = R("POST", "/settings");           CHECK("route post settings = put", uc_route(&q) == UC_A_SETTINGS_PUT);
+        q = R("GET", "/settings"); strcpy(q.query, "set=1&enabled=0&t=5");
+        CHECK("route get set=1 = put", uc_route(&q) == UC_A_SETTINGS_PUT);
+        { char f[64]; uc_req_form(&q, f, sizeof f); CHECK("form from query", !strcmp(f, "enabled=0")); }
+        q = R("GET", "/speedalert"); strcpy(q.query, "set=1&alert=2&t=5");
+        CHECK("route get speedalert set=1", uc_route(&q) == UC_A_ALERT_PUT);
+        q = R("GET", "/settings"); strcpy(q.query, "t=5");
+        CHECK("route get t only = get", uc_route(&q) == UC_A_SETTINGS_GET);
         q = R("GET", "/settings/listen");     CHECK("route get listen 405", uc_route(&q) == UC_A_BADMETHOD);
         q = R("POST", "/settings/listen");    CHECK("route listen", uc_route(&q) == UC_A_LISTEN);
         q = R("DELETE", "/settings/listen");  CHECK("route unlisten", uc_route(&q) == UC_A_UNLISTEN);
         q = R("GET", "/speedalert");          CHECK("route alert read", uc_route(&q) == UC_A_ALERT_READ);
         q = R("PUT", "/speedalert");          CHECK("route alert put", uc_route(&q) == UC_A_ALERT_PUT);
-        q = R("POST", "/speedalert");         CHECK("route alert post 405", uc_route(&q) == UC_A_BADMETHOD);
+        q = R("POST", "/speedalert");         CHECK("route alert post = put", uc_route(&q) == UC_A_ALERT_PUT);
         q = R("OPTIONS", "/speedalert");      CHECK("route preflight", uc_route(&q) == UC_A_PREFLIGHT);
         q = R("GET", "/other");               CHECK("route 404", uc_route(&q) == UC_A_NOTFOUND);
         q = R("OPTIONS", "/other");           CHECK("route preflight unknown 404", uc_route(&q) == UC_A_NOTFOUND);

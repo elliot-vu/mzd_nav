@@ -44,7 +44,7 @@
 PORT=47650
 MARKER="SplimdSource"
 # Dau hieu ban va HIEN TAI (v15: Lane guide chi Off/On, bo Demo; v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
-CUR_SIG="splimd-v15-lanes01"
+CUR_SIG="splimd-v16-getset"
 
 
 # KHOA THEO FIRMWARE: chi va dung vehsettingsApp.js GOC cua MAZ_CMU-150_74.00.324A
@@ -219,22 +219,22 @@ do_install() {
         print "            break;"
     }
     function printHelpers() {
-        print "//splimd-v15-lanes01 (v15): XHR toi usercfg 127.0.0.1:47650; chi xoay row khi da dong bo that + retry sync."
+        print "//splimd-v16-getset (v16): XHR toi usercfg 127.0.0.1:47650; ghi (PUT) gui bang GET ?set=1&... (khong preflight CORS); chi xoay row khi da dong bo that + retry sync."
         print "vehsettingsApp.prototype._splimdReq = function(m, p, b, done)"
         print "{"
         print "    var t = this;"
         print "    try {"
         print "        var x = new XMLHttpRequest();"
-        print "        var u = '\''http://127.0.0.1:" port "/'\'' + p + (m === '\''GET'\'' ? '\''?t='\'' + (new Date()).getTime() : '\'''\'');"
-        print "        x.open(m, u, true);"
-        print "        if (b !== null && b !== undefined) x.setRequestHeader('\''Content-Type'\'', '\''application/x-www-form-urlencoded'\'');"
+        print "        var wr = (m === '\''PUT'\'' && b !== null && b !== undefined);"
+        print "        var u = '\''http://127.0.0.1:" port "/'\'' + p + '\''?'\'' + (wr ? '\''set=1&'\'' + b + '\''&'\'' : '\'''\'') + '\''t='\'' + (new Date()).getTime();"
+        print "        x.open('\''GET'\'', u, true);"
         print "        x.onreadystatechange = function() {"
         print "            if (x.readyState !== 4) return;"
         print "            var body = x.status === 200 ? x.responseText : '\'''\'';"
         print "            if (done) done(body);"
         print "            else if (body) t._splimdApply(body);"
         print "        };"
-        print "        x.send((b === null || b === undefined) ? null : b);"
+        print "        x.send(null);"
         print "    } catch(e){ if (done) done('\'''\''); }"
         print "};"
         print "vehsettingsApp.prototype._splimdSync = function()"

@@ -116,18 +116,45 @@ install_file_do() { # $1=path relative to $APP (e.g. bin/usercfg), $2=dest path,
     return 0
 }
 
+sums_verify() { # $@ = paths relative to $APP. ONE md5sum + ONE awk for all (each spawn costs ~0.3 s on the car).
+    # SV_STRICT=1: a file without a checksums.txt entry is a failure. Prints "BAD <name>" lines; rc 0 = all good.
+    [ "$HAVE_MD5" = 1 ] && [ -f "$SUMS" ] || return 0
+    [ $# -gt 0 ] || return 0
+    _svo=$(cd "$APP" && $NICE md5sum "$@" 2>/dev/null | awk -v strict="${SV_STRICT:-0}" -v want="$#" '
+        NR==FNR { m[$3]=$1; next }
+        { tot++; n=$2; if (!(n in m)) { if (strict==1) print "BAD " n; next } if ($1 != m[n]) print "BAD " n }
+        END { if (tot != want) print "BAD (md5sum failed: " tot+0 "/" want ")" }' "$SUMS" - 2>/dev/null)
+    [ -z "$_svo" ] || { echo "$_svo"; return 1; }
+    return 0
+}
+
+idx_installed_current() { # data/*.idx already installed with a verified sig (same test install_file uses to skip) -> USB copy is never read
+    case "$1" in data/*.idx) ;; *) return 1 ;; esac
+    _ib=${1##*/}
+    [ -f "$MOD_DIR/$_ib" ] && [ -f "$MOD_DIR/.$_ib.sig" ] || return 1
+    _is=$(lookup_sum "$1" 2>/dev/null || :)
+    [ -n "$_is" ] && [ "$_is" != "${_is#* }" ] || return 1
+    [ "$(fsize "$MOD_DIR/$_ib")" = "${_is#* }" ] && [ "$(cat "$MOD_DIR/.$_ib.sig" 2>/dev/null)" = "${_is%% *}:${_is#* }" ]
+}
+
 preflight_payload() { # every REQUIRED payload file present + size/md5 match checksums.txt (before the first change)
+    # Speed: one batched md5sum; big data/*.idx already installed+verified (install will skip them, never read) are
+    # presence-checked only. A file that must be copied is still fully hashed here (and again after the copy).
+    _pl=""
     for f in $REQUIRED; do
         [ -f "$APP/$f" ] && [ -s "$APP/$f" ] && [ -r "$APP/$f" ] || fail "Missing/corrupt USB file: app/$f"
-        if [ -f "$SUMS" ]; then
-            _sum=$(lookup_sum "$f" 2>/dev/null || :)
-            if [ -n "$_sum" ] && [ "$_sum" != "${_sum#* }" ]; then
-                _emd5=${_sum%% *}; _esz=${_sum#* }
-                [ "$(fsize "$APP/$f")" = "$_esz" ] || fail "Size mismatch: app/$f"
-                if [ "$HAVE_MD5" = 1 ]; then
-                    [ "$($NICE md5sum "$APP/$f" 2>/dev/null | awk '{print $1}')" = "$_emd5" ] || fail "MD5 mismatch: app/$f"
-                fi
-            fi
-        fi
+        if idx_installed_current "$f"; then log "preflight: $f already installed+verified -> not hashed"; continue; fi
+        _pl="$_pl $f"
     done
+    [ -f "$SUMS" ] || return 0
+    if [ "$HAVE_MD5" = 1 ]; then
+        # shellcheck disable=SC2086
+        _bad=$(sums_verify $_pl) || fail "MD5 mismatch: app/${_bad#BAD }"
+    else
+        for f in $_pl; do
+            _sum=$(lookup_sum "$f" 2>/dev/null || :)
+            [ -n "$_sum" ] && [ "$_sum" != "${_sum#* }" ] || continue
+            [ "$(fsize "$APP/$f")" = "${_sum#* }" ] || fail "Size mismatch: app/$f"
+        done
+    fi
 }

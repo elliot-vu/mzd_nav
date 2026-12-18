@@ -130,6 +130,10 @@
 
     /* ---------- tinh toan gia tri ---------- */
     function unitName(u) { if (u === undefined || u === '') { return ''; } if (/^\d+$/.test(String(u))) { return UNIT[Number(u)] || ''; } return String(u); }
+    /* /hud/snapshot dist = gia tri*10 (don vi Mazda 1 m,2 mi,3 km,4 yd,5 ft); so_disp_dist = gia tri*1000 (don vi proto 1 m,2/3 km,4/5 mi,6 ft) */
+    function tenths(t) { return t % 10 === 0 ? String(t / 10) : (t / 10).toFixed(1); }
+    function navDist(d, u) { var n = Number(d), k = Number(u); if (d === undefined || d === '' || isNaN(n)) { return { num: '--', unit: '' }; } return { num: tenths(Math.round(n)), unit: unitName(u === undefined ? '' : (k === 1 || k === 2 || k === 3 || k === 4 || k === 5 ? k : '')) }; }
+    function cpDist(d, u) { var n = Number(d), k = Number(u), P = { 1: 'm', 2: 'km', 3: 'km', 4: 'mi', 5: 'mi', 6: 'ft' }; if (d === undefined || d === '' || isNaN(n)) { return { num: '--', unit: '' }; } return { num: tenths(Math.round(n / 100)), unit: P[k] || '' }; }
     function fmtMs(v) { v = Number(v); if (isNaN(v) || v < 0) { return '-'; } return v >= 1000 ? (Math.round(v / 100) / 10) + ' s' : v + ' ms'; }
     function fmtS(v) { v = Number(v); return (isNaN(v) || v < 0) ? '-' : v + ' s'; }
     function fmtM(v) { v = Number(v); if (isNaN(v) || v < 0) { return '-'; } return v >= 1000 ? (Math.round(v / 100) / 10) + ' km' : v + ' m'; }
@@ -147,7 +151,7 @@
         if (n === 'navigation_hud_svc') {
             o.icon = 'nav'; ev = num(m.turn_event); sd = num(m.turn_side); an = m.turn_angle;
             o.vis = rr(H - 28 * k, arrow(ev, sd, an, 78 * k, '#e6edf3') + '<span style="display:inline-block;width:' + (6 * k) + 'px"></span>' + sign(m.limit)) + rr(28 * k, (navLanes(m) || laneBar(m.lanes, 130 * k, 20 * k)));
-            du = unitName(m.unit); o.num = has(m.dist) ? String(m.dist) : '--'; o.unit = du;
+            du = navDist(m.dist, m.unit); o.num = du.num; o.unit = du.unit;
             o.status = m.nav_owner ? 'Nav: ' + m.nav_owner : 'No route'; o.sub = m.street || '';
         } else if (n === 'drive_assist_svc') {
             o.icon = 'road'; lanes = laneDecode(m.lane_dirs, num(m.lane_count)); rec = has(m.lane_rec) ? num(m.lane_rec) : 0;
@@ -164,7 +168,7 @@
         } else if (n === 'carplay') {
             o.icon = 'phone'; up = num(m.so_session) || num(m.so_up);
             o.vis = rr(H, arrow(num(m.so_have_nav) ? num(m.so_turn_event) : 0, num(m.so_turn_side), m.so_turn_angle, 100 * k, '#e6edf3'));
-            if (num(m.so_have_nav)) { o.num = has(m.so_disp_dist) ? String(m.so_disp_dist) : '--'; o.unit = unitName(m.so_disp_unit); } else { o.num = '--'; }
+            if (num(m.so_have_nav)) { du = cpDist(m.so_disp_dist, m.so_disp_unit); o.num = du.num; o.unit = du.unit; } else { o.num = '--'; }
             o.status = num(m.so_session) ? 'Session on' : (num(m.so_up) ? 'Idle' : 'Not loaded');
             o.sub = (m.so_road || '') || (has(m.so_nav_age_ms) ? 'Data ' + fmtMs(m.so_nav_age_ms) : '');
         } else if (n === 'usercfg') {
@@ -263,7 +267,7 @@
         else if (n === 'navigation_hud_svc') {
             ev = num(m.turn_event); sd = num(m.turn_side);
             row('nav', 'Next turn', arrow(ev, sd, m.turn_angle, 34, '#e6edf3') + '<span style="display:inline-block;width:8px"></span>' + esc(turnName(ev, sd)), ['turn_event', 'turn_side', 'turn_angle']);
-            if (def('dist')) { row('gps', 'Distance', esc(m.dist + ' ' + unitName(m.unit)), ['dist', 'unit']); }
+            if (def('dist')) { row('gps', 'Distance', esc(navDist(m.dist, m.unit).num + ' ' + navDist(m.dist, m.unit).unit), ['dist', 'unit']); }
             row('road', 'Street', esc(m.street || '-'), ['street']);
             row('car', 'Speed limit', function () { return sign(m.limit, 32); }, ['limit']);
             row('lane', 'Lanes', (navLanes(m) || laneBar(m.lanes, 110, 20)), ['lanes']);
@@ -302,7 +306,7 @@
             row('chip', 'Library', num(m.so_up) ? chip('Loaded', 'green') : chip('Not loaded', 'red'), ['so_up']);
             ev = num(m.so_turn_event); sd = num(m.so_turn_side);
             row('nav', 'Next turn', arrow(num(m.so_have_nav) ? ev : 0, sd, m.so_turn_angle, 34, '#e6edf3') + ' ' + esc(num(m.so_have_nav) ? turnName(ev, sd) : 'None'), ['so_turn_event', 'so_turn_side', 'so_turn_angle', 'so_have_nav']);
-            if (def('so_disp_dist')) { row('gps', 'Distance', esc(m.so_disp_dist + ' ' + unitName(m.so_disp_unit)), ['so_disp_dist', 'so_disp_unit']); }
+            if (def('so_disp_dist')) { row('gps', 'Distance', esc(cpDist(m.so_disp_dist, m.so_disp_unit).num + ' ' + cpDist(m.so_disp_dist, m.so_disp_unit).unit), ['so_disp_dist', 'so_disp_unit']); }
             row('road', 'Road', esc(m.so_road || '-'), ['so_road']);
             sec('Link');
             if (def('so_nav_age_ms')) { row('clock', 'Data age', esc(ago(m.so_nav_age_ms)), ['so_nav_age_ms']); }
@@ -647,5 +651,5 @@
         if (root.parentNode) { root.parentNode.removeChild(root); }
         root = null; showLog = false;
     }
-    window.SysHealth = { open: open, close: close, _errs: ERRS, _t: { setActive: setActive, fail: function (n) { failName = n; },  laneGlyph: laneGlyph, sign: sign, layout: layout, clampPx: clampPx, reveal: reveal, key: key, pStart: pStart, pMove: pMove, pEnd: pEnd, st: function () { return { view: view, focus: focus, off: off, drow: drow, dpx: dpx, dzone: dzone, dfocus: dfocus, total: D ? D.total : 0 }; } } };
+    window.SysHealth = { open: open, close: close, _errs: ERRS, _t: { navDist: navDist, cpDist: cpDist, setActive: setActive, fail: function (n) { failName = n; },  laneGlyph: laneGlyph, sign: sign, layout: layout, clampPx: clampPx, reveal: reveal, key: key, pStart: pStart, pMove: pMove, pEnd: pEnd, st: function () { return { view: view, focus: focus, off: off, drow: drow, dpx: dpx, dzone: dzone, dfocus: dfocus, total: D ? D.total : 0 }; } } };
 }());

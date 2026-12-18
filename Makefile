@@ -400,12 +400,12 @@ test: apps_test installer_ui_test core_test lane_test match_test hud_logic_test 
 # ---------------------------------------------------------------- payload cho bộ cài USB
 # Chép sản phẩm build vào installer/app/ rồi tạo lại checksums.txt (md5 size tên) cho các
 # file CÓ MẶT. Index (vn_speed_waze.idx) do scripts/build_index.py sinh (cả tốc độ + làn), đặt thủ công vào installer/app/.
-CKSUM_FILES := bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc bin/installer_ui ui/ui_index.html ui/ui.css ui/ui.js scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.js syshealth/syshealth.css syshealth/syshealth.html $(addprefix syshealth/img/,$(notdir $(wildcard apps/syshealth/img/sign_*.png))) data/vn_speed_waze.idx data/vn_lanes_waze.idx data/vn_speed_hkt.idx data/vn_lanes_hkt.idx
+CKSUM_FILES := bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc bin/installer_ui ui/ui_index.html ui/ui.css ui/ui.js scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.tar data/vn_speed_waze.idx data/vn_lanes_waze.idx data/vn_speed_hkt.idx data/vn_lanes_hkt.idx
 # Module installer/lib/*.sh nằm trên USB cạnh run.sh (KHÔNG trong app/); checksum riêng installer/lib/checksums.txt.
 LIB_FILES := $(notdir $(wildcard installer/lib/*.sh))
 
 payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc installer_ui
-	@mkdir -p $(APP)/bin $(APP)/scripts $(APP)/ui $(APP)/data $(APP)/syshealth/img
+	@mkdir -p $(APP)/bin $(APP)/scripts $(APP)/ui $(APP)/data $(APP)/syshealth
 	cp $(SODIR)/libpatch-blmjcicarplay.so $(APP)/bin/libpatch-blmjcicarplay.so
 	cp $(BTLE_OBJ)/libbtle_shim.so $(APP)/bin/libbtle_shim.so
 	cp $(BUILD)/usercfg $(APP)/bin/usercfg
@@ -420,9 +420,9 @@ payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc installer_
 	cp scripts/apps-menu.sh $(APP)/scripts/apps-menu.sh
 	cp scripts/settings-row.sh $(APP)/scripts/settings-row.sh
 	chmod 755 $(APP)/scripts/*.sh
-	cp apps/syshealth/syshealth.js apps/syshealth/syshealth.css apps/syshealth/syshealth.html $(APP)/syshealth/
-	rm -f $(APP)/syshealth/img/*.png
-	cp apps/syshealth/img/sign_*.png $(APP)/syshealth/img/
+	@# System Health GUI ships ONLY as one archive (no loose files): one copy+extract on the car instead of ~250 slow per-file copies
+	rm -rf $(APP)/syshealth && mkdir -p $(APP)/syshealth
+	cd apps/syshealth && { COPYFILE_DISABLE=1 tar --format ustar --uid 0 --gid 0 -cf $(abspath $(APP))/syshealth/syshealth.tar syshealth.js syshealth.css syshealth.html img/sign_*.png 2>/dev/null || COPYFILE_DISABLE=1 tar --format=ustar --owner=0 --group=0 -cf $(abspath $(APP))/syshealth/syshealth.tar syshealth.js syshealth.css syshealth.html img/sign_*.png; }
 	@$(MAKE) --no-print-directory checksums
 	@cat $(APP)/checksums.txt
 

@@ -42,7 +42,7 @@ void *client_main(void *)
             // Only while enabled && source=vietmap (settings fed by usercfg). Demo: the HUD speed-alert demo
             // (10 km/h) also wins over the BLE limit.
             const bool vm_src = settings_vietmap_active();
-            vmhud_rx_tick(vm_src);
+            vmhud_rx_tick(true);   // always receive: link/health state must not depend on the speed source; publishing stays gated by vm_src
             std::string vb;
             bool vm_want = false;
             if (vm_src) {

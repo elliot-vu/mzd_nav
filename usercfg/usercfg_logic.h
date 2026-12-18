@@ -91,6 +91,10 @@ typedef enum {
     UC_A_ALERT_READ, UC_A_ALERT_PUT
 } UcAction;
 UcAction uc_route(const UcHttpReq *r);
+/* query co cap "set=1" (ghi qua GET). */
+int uc_query_has_set(const char *query);
+/* Form cua yeu cau ghi: body neu co, nguoc lai query bo cap t= va set=1. */
+void uc_req_form(const UcHttpReq *r, char *out, size_t cap);
 
 /* Phản hồi. code 200/204/400/404/405/409/503. body có thể NULL. Trả độ dài, 0 nếu cap nhỏ. */
 size_t uc_http_reply(char *out, size_t cap, int code, const char *body);
