@@ -22,7 +22,7 @@ static void test_vmhud()
     VmhudMsg m;
     CHECK("vm full line", parse("VMHUD1 link=1 lim=50 cam=100000 spd=0 icon=254 ndist=300 st=Nguyen Trai", &m) &&
           m.link == 1 && m.lim == 50 && m.icon_ok && m.icon == 254 && m.ndist_ok && m.ndist == 300 &&
-          strcmp(m.street, "Nguyen Trai") == 0 && m.st_ok && m.turn[0] == 0);
+          strcmp(m.street, "Nguyen Trai") == 0 && m.st_ok);
     CHECK("vm link=0 lim=0", parse("VMHUD1 link=0 lim=0", &m) && m.link == 0 && m.lim == 0 && m.ndist == VMHUD_NO_DIST);
     CHECK("vm trailing newline", parse("VMHUD1 link=1 lim=60\n", &m) && m.lim == 60);
     CHECK("vm any field order", parse("VMHUD1 lim=70 ndist=12 link=1", &m) && m.lim == 70 && m.ndist == 12);
@@ -73,22 +73,13 @@ static void test_vmhud()
     }
 
     // turn: percent-decoded utf8
-    CHECK("vm tr pct decode", parse("VMHUD1 link=1 lim=50 tr=Re%20phai", &m) && m.tr_ok && strcmp(m.turn, "Re phai") == 0);
-    CHECK("vm tr pct utf8", parse("VMHUD1 link=1 lim=50 tr=%C3%A9", &m) && strcmp(m.turn, "\xC3\xA9") == 0);
-    CHECK("vm tr bad hex literal", parse("VMHUD1 link=1 lim=50 tr=a%zzb", &m) && strcmp(m.turn, "a%zzb") == 0);
-    CHECK("vm tr control stripped", parse("VMHUD1 link=1 lim=50 tr=a%0Ab%00c", &m) && strcmp(m.turn, "abc") == 0);
-    CHECK("vm tr pct at very end", parse("VMHUD1 link=1 lim=50 tr=%41", &m) && strcmp(m.turn, "A") == 0);
-    CHECK("vm tr cap 63", parse(("VMHUD1 link=1 lim=50 tr=" + std::string(100, 'c')), &m) && strlen(m.turn) == 63);
-    {
-        std::string s = "VMHUD1 link=1 lim=50 tr=" + std::string(62, 'a') + "%C3%A9";   // 62 + 2-byte char
-        CHECK("vm tr utf8 not split at cap", parse(s, &m) && strlen(m.turn) == 62);
-    }
-    CHECK("vm tr then st", parse("VMHUD1 link=1 lim=50 tr=Left st=Main St", &m) && strcmp(m.turn, "Left") == 0 && strcmp(m.street, "Main St") == 0);
+    CHECK("legacy turn token ignored", parse("VMHUD1 link=1 lim=50 tr=Left icon=32 st=Main St", &m) &&
+          m.icon_ok && m.icon == 32 && strcmp(m.street, "Main St") == 0);
 
     // helpers
     CHECK("vm has_nav none", parse("VMHUD1 link=1 lim=50", &m) && !vmhud_has_nav(&m));
     CHECK("vm has_nav dist", parse("VMHUD1 link=1 lim=50 ndist=0", &m) && vmhud_has_nav(&m));
-    CHECK("vm has_nav turn", parse("VMHUD1 link=1 lim=50 tr=x", &m) && vmhud_has_nav(&m));
+    CHECK("vm ignores legacy turn without distance", parse("VMHUD1 link=1 lim=50 tr=x", &m) && !vmhud_has_nav(&m));
     CHECK("vm has_nav street", parse("VMHUD1 link=1 lim=50 st=x", &m) && vmhud_has_nav(&m));
     CHECK("vm age none", vmhud_age_s(0, 99999) == -1);
     CHECK("vm age 0", vmhud_age_s(1000, 1999) == 0);

@@ -13,7 +13,6 @@ typedef struct {
   void (*log)(void *u, const char *line);
   void (*cap)(void *u, uint8_t cmd, const uint8_t *pl, size_t pn); /* optional */
   void (*vm_state)(void *u, const vmhud_state *st);
-  uint32_t (*unix_time)(void *u);
   void *u;
 } le_gatt_io;
 
@@ -27,7 +26,7 @@ typedef struct {
   int h50_done;                  /* H50 AES handshake completed */
   char h50_spd_street[96];       /* street from CMD 0x02 */
   int h50_nav_street;            /* last CMD 0x06 carried a street */
-  vmhud_proto vm;
+  vmhud_state vm;
 } le_gatt;
 
 void le_gatt_reset(le_gatt *g, const le_gatt_io *io);       /* new connection */

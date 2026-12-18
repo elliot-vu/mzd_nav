@@ -17,7 +17,6 @@ typedef struct {
   void (*on_cap)(void *u, uint8_t cmd, const uint8_t *pl, size_t pn); /* raw lane-candidate capture; may be NULL */
   void (*on_vmhud)(void *u, const vmhud_state *st);     /* each CMD01 and on link change */
   uint32_t (*now_ms)(void *u);
-  uint32_t (*unix_time)(void *u);                       /* optional (NULL -> 0) */
   /* optional observer: one call per complete H4 packet actually written to (dir 0) / read from (dir 1)
      the controller, incl. injected/swallowed packets; p is only valid during the call */
   void (*on_pkt)(void *u, int dir, const uint8_t *p, size_t n);

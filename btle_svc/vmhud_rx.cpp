@@ -43,9 +43,8 @@ std::atomic<int>  g_link(0);
 std::atomic<uint32_t> g_lim(0);       // packed limit (splim_pack_value), 0 = none
 
 pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
-VmhudNav        g_nav = {0, 0, 0xFFFFFFFFu, "", "", 0};   // guarded by g_mu
+VmhudNav        g_nav = {0, 0, 0xFFFFFFFFu, "", 0};   // guarded by g_mu
 bool            g_lg_nav = false;
-char            g_lg_turn[64] = "";
 char            g_lg_street[160] = "";
 bool            g_lg_dist_active = false;
 
@@ -63,7 +62,6 @@ void handle(const char *buf, size_t len)
         g_nav.valid = 1;
         g_nav.icon  = m.icon_ok ? static_cast<int>(m.icon) : 0;
         g_nav.ndist = m.ndist;
-        memcpy(g_nav.turn, m.turn, sizeof g_nav.turn);
         memcpy(g_nav.street, m.street, sizeof g_nav.street);
         g_nav.at_ms = now;
         pthread_mutex_unlock(&g_mu);
@@ -72,15 +70,13 @@ void handle(const char *buf, size_t len)
         const bool has_nav = vmhud_has_nav(&m);
         if ((has_nav || g_lg_nav) &&
             (!g_lg_nav ||
-             strcmp(g_lg_turn, m.turn) != 0 ||
              strcmp(g_lg_street, m.street) != 0 ||
              g_lg_dist_active != dist_active)) {
             g_lg_nav = true;
             g_lg_dist_active = dist_active;
-            memcpy(g_lg_turn, m.turn, sizeof g_lg_turn);
             memcpy(g_lg_street, m.street, sizeof g_lg_street);
-            LOGI("vmhud: NAV turn=\"%s\" dist=%u street=\"%s\"",
-                 m.turn, static_cast<unsigned>(m.ndist), m.street);
+            LOGI("vmhud: NAV dist=%u street=\"%s\"",
+                 static_cast<unsigned>(m.ndist), m.street);
         }
     } else {
         if (g_link.exchange(0) == 1) LOGI("vmhud: BLE link down");
@@ -91,7 +87,6 @@ void handle(const char *buf, size_t len)
         g_nav.ndist = 0xFFFFFFFFu;
         pthread_mutex_unlock(&g_mu);
         g_lg_nav = false;
-        g_lg_turn[0] = '\0';
         g_lg_street[0] = '\0';
         g_lg_dist_active = false;
     }
@@ -129,7 +124,6 @@ void *rx_main(void *)
                 g_nav.ndist = 0xFFFFFFFFu;
                 pthread_mutex_unlock(&g_mu);
                 g_lg_nav = false;
-                g_lg_turn[0] = '\0';
                 g_lg_street[0] = '\0';
                 g_lg_dist_active = false;
             }
@@ -214,18 +208,17 @@ void vmhud_rx_health(char *buf, size_t cap)
 {
     VmhudNav n;
     hudlogic::NaviSnapshot sn;
-    char turn[64], street[160];
+    char street[160];
     size_t l = strlen(buf);
     pthread_mutex_lock(&g_mu);
     n = g_nav;
     pthread_mutex_unlock(&g_mu);
-    clean_copy(turn, sizeof turn, n.turn);
     clean_copy(street, sizeof street, n.street);
     if (l + 1 >= cap) return;
     // Same mapping the HUD gets (vm_build_snap): the health UI must not re-derive arrows from the raw icon.
     if (!n.valid || !hudlogic::vm_build_snap(n, &sn)) { sn.turn_event = 0; sn.turn_side = 0; sn.turn_angle = 0; }
-    snprintf(buf + l, cap - l, ";link=%d;nav_valid=%d;icon=%d;ndist=%ld;turn=%s;street=%s;nav_age_s=%ld;turn_event=%u;turn_side=%u;turn_angle=%d",
-             g_link.load(), n.valid, n.icon, n.ndist == 0xFFFFFFFFu ? -1L : (long)n.ndist, turn, street,
+    snprintf(buf + l, cap - l, ";link=%d;nav_valid=%d;icon=%d;ndist=%ld;street=%s;nav_age_s=%ld;turn_event=%u;turn_side=%u;turn_angle=%d",
+             g_link.load(), n.valid, n.icon, n.ndist == 0xFFFFFFFFu ? -1L : (long)n.ndist, street,
              n.valid && n.at_ms ? (splim_now_ms() - n.at_ms) / 1000 : -1L,
              (unsigned)sn.turn_event, (unsigned)sn.turn_side, (int)sn.turn_angle);
 }

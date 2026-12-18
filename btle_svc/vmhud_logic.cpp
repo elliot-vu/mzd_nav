@@ -37,46 +37,6 @@ bool parse_u32(const char *s, size_t n, uint32_t *out)
     return true;
 }
 
-int hex_val(char c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
-// Percent-decodes s[0..n) into dst[dst_sz], stripping control chars (< 0x20)
-// and truncating cleanly without splitting a multi-byte UTF-8 sequence.
-void decode_pct_utf8(const char *s, size_t n, char *dst, size_t dst_sz)
-{
-    if (!dst || dst_sz == 0) return;
-    char tmp[VMHUD_MAX_LEN];
-    size_t tn = 0;
-    for (size_t i = 0; i < n && tn < sizeof(tmp); ) {
-        unsigned char b;
-        if (s[i] == '%' && i + 2 < n) {
-            int hi = hex_val(s[i + 1]);
-            int lo = hex_val(s[i + 2]);
-            if (hi >= 0 && lo >= 0) {
-                b = static_cast<unsigned char>((hi << 4) | lo);
-                i += 3;
-            } else {
-                b = static_cast<unsigned char>(s[i++]);
-            }
-        } else {
-            b = static_cast<unsigned char>(s[i++]);
-        }
-        if (b < 0x20) continue;   // strip control chars (including NUL)
-        tmp[tn++] = static_cast<char>(b);
-    }
-    if (tn >= dst_sz) {
-        tn = dst_sz - 1;
-        while (tn > 0 && (static_cast<unsigned char>(tmp[tn]) & 0xC0) == 0x80) tn--;
-    }
-    if (tn > 0) memcpy(dst, tmp, tn);
-    dst[tn] = '\0';
-}
-
 } // namespace
 
 // buf starts with "VMHUD1 ", len < VMHUD_MAX_LEN.
@@ -115,7 +75,6 @@ bool vmhud_parse_msg(const char *buf, size_t len, VmhudMsg *m)
             else if (kl == 3 && memcmp(p, "lim", 3) == 0) { if (parse_int(eq + 1, vl, &v)) { m->lim = v; m->lim_ok = true; } }
             else if (kl == 4 && memcmp(p, "icon", 4) == 0) { if (parse_int(eq + 1, vl, &v)) { m->icon = v; m->icon_ok = true; } }
             else if (kl == 5 && memcmp(p, "ndist", 5) == 0) { if (parse_u32(eq + 1, vl, &uv)) { m->ndist = uv; m->ndist_ok = true; } }
-            else if (kl == 2 && memcmp(p, "tr", 2) == 0) { decode_pct_utf8(eq + 1, vl, m->turn, sizeof m->turn); m->tr_ok = true; }
         }
         p = q;
         while (p < end && (*p == '\n' || *p == '\r')) p++;
@@ -146,5 +105,5 @@ bool vmhud_nav_fresh(int valid, long at_ms, long now_ms)
 
 bool vmhud_has_nav(const VmhudMsg *m)
 {
-    return m->ndist != VMHUD_NO_DIST || m->turn[0] != '\0' || m->street[0] != '\0';
+    return m->ndist != VMHUD_NO_DIST || m->street[0] != '\0';
 }

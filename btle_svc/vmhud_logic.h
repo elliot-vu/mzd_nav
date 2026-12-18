@@ -17,8 +17,6 @@ struct VmhudMsg {
     long link, lim, icon;
     uint32_t ndist;            // VMHUD_NO_DIST when absent/invalid
     bool icon_ok, ndist_ok;
-    char turn[64];
-    bool tr_ok;
     char street[160];
     bool st_ok;
 };
@@ -37,7 +35,7 @@ int  vmhud_age_s(long last_ble_ms, long now_ms);
 // Nav snapshot freshness: valid and 0 <= age <= 5000 ms.
 bool vmhud_nav_fresh(int valid, long at_ms, long now_ms);
 
-// Whether the datagram carries nav info (distance, turn or street).
+// Whether the datagram carries nav info (distance or street).
 bool vmhud_has_nav(const VmhudMsg *m);
 
 #endif

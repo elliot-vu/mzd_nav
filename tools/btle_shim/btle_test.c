@@ -42,14 +42,13 @@ static void io_pkt(void *u, int dir, const uint8_t *p, size_t n) {
   if (dir == 0 && n >= 3 && p[0] == 1 && p[1] == 0x01 && p[2] == 0x10) g_obs_shim_cmd = 1; /* 0x1001 */
 }
 static uint32_t io_now(void *u) { (void)u; return g_now; }
-static uint32_t io_unix(void *u) { (void)u; return 1700000000u; }
 
 static btle_core C;
 static void setup(void) {
   btle_io io;
   memset(&io, 0, sizeof io);
   io.to_ctrl = io_ctrl; io.to_host = io_host; io.log = io_log; io.on_vmhud = io_vm;
-  io.now_ms = io_now; io.unix_time = io_unix; io.on_pkt = io_pkt;
+  io.now_ms = io_now; io.on_pkt = io_pkt;
   g_now = 1000; g_ctrl_n = g_host_n = g_ctrl_rd = g_host_rd = 0;
   g_vm_calls = 0; g_vm_link = -1; g_vm_limit = -1;
   btle_core_init(&C, &io, NULL);
@@ -186,16 +185,6 @@ static size_t att(unsigned h, const uint8_t *p, size_t n, uint8_t *resp) {
   return pop_sdu(resp, h);
 }
 
-static size_t mk_frame(uint8_t *o, uint8_t cmd, const uint8_t *pl, size_t pn) {
-  o[0] = 0xA5; o[1] = 0x5A; o[2] = 0x37; o[3] = 0xC3;
-  o[4] = 0; o[5] = 0; o[6] = (uint8_t)((pn + 13) >> 8); o[7] = (uint8_t)(pn + 13);
-  o[8] = 0x65; o[9] = 0x00; o[10] = 0; o[11] = 1; o[12] = cmd;
-  if (pn) memcpy(o + 13, pl, pn);
-  memset(o + 13 + pn, 0xEE, 8);
-  return 21 + pn;
-}
-
-
 /* H50 frame helpers */
 static size_t mk_h50(uint8_t *o, uint8_t cmd, const uint8_t *d, size_t dn) {
   size_t content = 9 + dn + 2, padded = (content + 15) & ~(size_t)15;
@@ -315,34 +304,43 @@ static void test_flow(void) {
     write_h50(0x40, 0x02, (uint8_t[]){0}, 1);
     CHECK(g_vm_calls == c0 + 3 && g_vm_limit == 0);
   }
+  /* A write to the H50 notify characteristic cannot update navigation. */
+  { int c0 = g_vm_calls;
+    uint8_t q[19] = {0x12, 0x0C, 0};
+    uint8_t plain[16];
+    mk_h50(plain, 0x02, (uint8_t[]){80}, 1);
+    aes128_cbc_encrypt(H50K, H50V, plain, q + 3, sizeof plain);
+    n = att(0x40, q, sizeof q, r);
+    CHECK(n == 1 && r[0] == 0x13 && g_vm_calls == c0);
+  }
   /* H50 CMD 0x02 street name */
   { uint8_t pl[64]; int c0 = g_vm_calls;
     static const uint8_t S1[] = {0x3C,0,0,1,0x0A,'X',0xC3,0xB4,'n',' ','T',0xE1,0xBA,0xA3,'o'};
     static const uint8_t S2[] = {0x32,0,0,1,0x04,'P','h','o','!'};
     write_h50(0x40, 0x02, S1, sizeof S1);
     CHECK(g_vm_calls == c0 + 1 && g_vm_limit == 60);
-    CHECK(strcmp(C.gatt.vm.st.street, "X\xC3\xB4n T\xE1\xBA\xA3o") == 0);
+    CHECK(strcmp(C.gatt.vm.street, "X\xC3\xB4n T\xE1\xBA\xA3o") == 0);
     memset(pl, 0, 6);
     pl[0] = 0x20;
     pl[4] = 1;
     write_h50(0x40, 0x06, pl, 6);
-    CHECK(strcmp(C.gatt.vm.st.street, "X\xC3\xB4n T\xE1\xBA\xA3o") == 0);
+    CHECK(strcmp(C.gatt.vm.street, "X\xC3\xB4n T\xE1\xBA\xA3o") == 0);
     pl[5] = 3; memcpy(pl + 6, "Nav", 3);
     write_h50(0x40, 0x06, pl, 9);
-    CHECK(strcmp(C.gatt.vm.st.street, "Nav") == 0);
+    CHECK(strcmp(C.gatt.vm.street, "Nav") == 0);
     write_h50(0x40, 0x02, S2, sizeof S2);
-    CHECK(strcmp(C.gatt.vm.st.street, "Nav") == 0 && g_vm_limit == 50);
+    CHECK(strcmp(C.gatt.vm.street, "Nav") == 0 && g_vm_limit == 50);
     { static const uint8_t B[] = {0x3C,0,0,1,0x14,'a','b','c','d'};
       write_h50(0x40, 0x02, B, sizeof B);
       CHECK(g_vm_limit == 60);
       pl[5] = 0;
       write_h50(0x40, 0x06, pl, 6);
-      CHECK(strcmp(C.gatt.vm.st.street, "Pho!") == 0); }
+      CHECK(strcmp(C.gatt.vm.street, "Pho!") == 0); }
     /* A route clear may precede later speed-limit updates on the same link. */
     write_h50(0x40, 0x06, (uint8_t[]){0, 0, 0, 0, 1, 0}, 6);
-    CHECK(C.gatt.vm.st.icon == 0 && C.gatt.vm.st.nav_dist == UINT32_MAX);
+    CHECK(C.gatt.vm.icon == 0 && C.gatt.vm.nav_dist == UINT32_MAX);
     write_h50(0x40, 0x02, S1, sizeof S1);
-    CHECK(C.gatt.vm.st.street[0] == 0);
+    CHECK(C.gatt.vm.street[0] == 0);
     write_h50(0x40, 0x02, (uint8_t[]){60, 0, 0, 1, 0}, 5);
   }
   /* H50 CMD 0x06 NAV: direction + distance + unit + road name */
@@ -358,12 +356,12 @@ static void test_flow(void) {
     pn = 6 + l2;
     write_h50(0x40, 0x06, pl, pn);
     CHECK(g_vm_calls == c0 + 1);
-    CHECK(C.gatt.vm.st.icon == 5 && C.gatt.vm.st.nav_dist == 100);
-    CHECK(strcmp(C.gatt.vm.st.street, STREET) == 0);
+    CHECK(C.gatt.vm.icon == 5 && C.gatt.vm.nav_dist == 100);
+    CHECK(strcmp(C.gatt.vm.street, STREET) == 0);
     write_h50(0x40, 0x06, pl, pn - 1);
     CHECK(g_vm_calls == c0 + 1);
-    CHECK(C.gatt.vm.st.icon == 5 && C.gatt.vm.st.nav_dist == 100);
-    CHECK(strcmp(C.gatt.vm.st.street, STREET) == 0);
+    CHECK(C.gatt.vm.icon == 5 && C.gatt.vm.nav_dist == 100);
+    CHECK(strcmp(C.gatt.vm.street, STREET) == 0);
 
     /* free-drive: icon=0xFE, dist=0xFFFFFF (24-bit max) */
     pl[0] = 0xFE; pl[1] = 0xFF; pl[2] = 0xFF; pl[3] = 0xFF;
@@ -371,8 +369,8 @@ static void test_flow(void) {
     pn = 6;
     write_h50(0x40, 0x06, pl, pn);
     CHECK(g_vm_calls == c0 + 2);
-    CHECK(C.gatt.vm.st.icon == 0xFE && C.gatt.vm.st.nav_dist == 0x00FFFFFFu);
-    CHECK(C.gatt.vm.st.street[0] == 0);
+    CHECK(C.gatt.vm.icon == 0xFE && C.gatt.vm.nav_dist == 0x00FFFFFFu);
+    CHECK(C.gatt.vm.street[0] == 0);
   }
   /* SMP -> pairing failed, signaling -> reject */
   { uint8_t a[40], q[8] = {0x01, 3, 0, 0, 0, 0, 0, 0}; size_t m = mk_acl(a, 0x40, 2, 6, q, 7); ctrl_send(a, m);
@@ -541,7 +539,12 @@ static void fuzz_structured(int iters) {
     }
     case 3: { /* vmhud frames through GATT write to 0x0F */
       uint8_t fr[260], q[300]; size_t pn = n > 40 ? 40 : n, fn;
-      if (rnd() & 1) { fn = mk_frame(fr, (uint8_t)(rnd() % 4), inner, pn); }
+      if (rnd() & 1) {
+        static const uint8_t commands[] = {0xFB, 0xFC, 0x24, 0x02, 0x06};
+        uint8_t plain[64];
+        fn = mk_h50(plain, commands[rnd() % sizeof commands], inner, pn);
+        aes128_cbc_encrypt(H50K, H50V, plain, fr, fn);
+      }
       else { memcpy(fr, inner, pn); fn = pn; }
       q[0] = (uint8_t)(rnd() & 1 ? 0x12 : 0x52); q[1] = 0x0F; q[2] = 0; memcpy(q + 3, fr, fn);
       m = mk_acl(buf, 0x40, 2, 4, q, 3 + fn); btle_core_from_ctrl(&C, buf, m); break;
@@ -653,58 +656,10 @@ static void test_le_probes(void) {
   CHECK(find_rec(r, n, 0x2002, -1, -1) >= 0);
 }
 
-static int g_nav_state_cb;
-static void nav_state_cb(void *u, const vmhud_state *st) { (void)u; (void)st; g_nav_state_cb++; }
-
-static void test_nav_proto(void) {
-  vmhud_proto vp;
-  vmhud_sink sk;
-  uint8_t pl[200], fr[240];
-  size_t fn;
-  printf("test_nav_proto\n");
-  vmhud_reset(&vp);
-  memset(&sk, 0, sizeof sk);
-  sk.state = nav_state_cb;
-  g_nav_state_cb = 0;
-
-  /* pn < 6 ignored */
-  memset(pl, 0, 5);
-  fn = mk_frame(fr, 0x00, pl, 5);
-  vmhud_feed(&vp, &sk, fr, fn);
-  CHECK(g_nav_state_cb == 0);
-
-  /* pn == 6 with l1=0 clears turn & street */
-  pl[0] = 0x02; pl[1] = 0; pl[2] = 0; pl[3] = 0; pl[4] = 50; pl[5] = 0;
-  fn = mk_frame(fr, 0x00, pl, 6);
-  vmhud_feed(&vp, &sk, fr, fn);
-  CHECK(g_nav_state_cb == 1 && vp.st.icon == 2 && vp.st.nav_dist == 50);
-  CHECK(vp.st.turn[0] == 0 && vp.st.street[0] == 0);
-
-  /* UTF-8 safe truncation on turn (cap=64 -> max 63 bytes): 62 'a' + 3-byte "ẽ" */
-  pl[0] = 0x03; pl[1] = 0; pl[2] = 0; pl[3] = 0; pl[4] = 200;
-  pl[5] = 65;
-  memset(pl + 6, 'a', 62);
-  pl[6 + 62] = 0xE1; pl[6 + 63] = 0xBA; pl[6 + 64] = 0xBD;
-  pl[6 + 65] = 0;
-  fn = mk_frame(fr, 0x00, pl, 6 + 65 + 1);
-  vmhud_feed(&vp, &sk, fr, fn);
-  CHECK(g_nav_state_cb == 2 && strlen(vp.st.turn) == 62);
-
-  /* Exact non-truncated length followed by l2 >= 0x80 (must not treat l2 as UTF-8 cont byte) */
-  pl[5] = 4;
-  memcpy(pl + 6, "Turn", 4);
-  pl[6 + 4] = 0x80; /* l2=128 -> truncated street, wait: 7+4+128 > pn so street empty, or pn enough: */
-  memset(pl + 7 + 4, 'b', 128);
-  fn = mk_frame(fr, 0x00, pl, 7 + 4 + 128);
-  vmhud_feed(&vp, &sk, fr, fn);
-  CHECK(g_nav_state_cb == 3 && strcmp(vp.st.turn, "Turn") == 0 && strlen(vp.st.street) == 95);
-}
-
 int main(int argc, char **argv) {
   int iters = 300000;
   if (argc > 1 && !strcmp(argv[1], "-v")) g_verbose = 1;
   test_flow();
-  test_nav_proto();
   test_le_probes();
   test_observer();
   test_queue();

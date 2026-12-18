@@ -14,8 +14,6 @@
 namespace hudlogic {
 
 // Vietmap
-void utf8_tolower(const char *src, char *dst, size_t dst_sz);
-void vm_map_turn(const char *turn, uint32_t *ev, uint32_t *side, int32_t *angle);
 void vm_map_h50_icon(int icon, uint32_t *ev, uint32_t *side, int32_t *angle);
 bool vm_build_snap(const VmhudNav &vn, NaviSnapshot *out);
 

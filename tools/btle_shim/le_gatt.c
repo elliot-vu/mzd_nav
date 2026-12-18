@@ -90,8 +90,7 @@ static uint8_t do_write(le_gatt *g, unsigned h, const uint8_t *v, size_t n) {
   return 0x03;
 }
 
-static void feed_vm_raw(le_gatt *g, const uint8_t *v, size_t n);
-static void feed_vm(le_gatt *g, uint16_t handle, const uint8_t *v, size_t n);
+static void feed_h50(le_gatt *g, const uint8_t *v, size_t n);
 
 static void att_handle(le_gatt *g, const uint8_t *p, size_t n) {
   uint8_t o[LE_GATT_SERVER_MTU + 8];
@@ -206,14 +205,14 @@ static void att_handle(le_gatt *g, const uint8_t *p, size_t n) {
     r = do_write(g, s, p + 3, n - 3);
     if (r) { att_err(g, op, (uint16_t)s, r); return; }
     o[0] = 0x13; gtx(g, 4, o, 1);
-    if (find_attr(s)->kind == K_VAL) feed_vm(g, (uint16_t)s, p + 3, n - 3);
+    if (s == H50_WRITE_H) feed_h50(g, p + 3, n - 3);
     return;
   }
   case 0x52: {
     if (n < 3) return;
     s = rd16(p + 1);
-    if (do_write(g, s, p + 3, n - 3) == 0 && find_attr(s)->kind == K_VAL)
-      feed_vm(g, (uint16_t)s, p + 3, n - 3);
+    if (do_write(g, s, p + 3, n - 3) == 0 && s == H50_WRITE_H)
+      feed_h50(g, p + 3, n - 3);
     return;
   }
   case 0x1E: return;
@@ -224,27 +223,6 @@ static void att_handle(le_gatt *g, const uint8_t *p, size_t n) {
       op == 0x0D || op == 0x0F || op == 0x11 || op == 0x13 || op == 0x19 || op == 0x1B || op == 0x1D)
     return;
   att_err(g, op, n >= 3 ? rd16(p + 1) : 0, 0x06);
-}
-
-static void vm_reply_cb(void *u, const uint8_t *p, size_t n) { le_gatt_notify((le_gatt *)u, p, n); }
-static void vm_state_cb(void *u, const vmhud_state *st) {
-  le_gatt *g = (le_gatt *)u;
-  if (g->io.vm_state) g->io.vm_state(g->io.u, st);
-}
-static void vm_log_cb(void *u, const char *s) { glog((le_gatt *)u, s); }
-static void vm_cap_cb(void *u, uint8_t cmd, const uint8_t *pl, size_t pn) {
-  le_gatt *g = (le_gatt *)u;
-  if (g->io.cap) g->io.cap(g->io.u, cmd, pl, pn);
-}
-static uint32_t vm_time_cb(void *u) {
-  le_gatt *g = (le_gatt *)u;
-  return g->io.unix_time ? g->io.unix_time(g->io.u) : 0;
-}
-
-static void feed_vm_raw(le_gatt *g, const uint8_t *v, size_t n) {
-  vmhud_sink sk;
-  sk.reply = vm_reply_cb; sk.state = vm_state_cb; sk.log = vm_log_cb; sk.unix_time = vm_time_cb; sk.cap = vm_cap_cb; sk.u = g;
-  vmhud_feed(&g->vm, &sk, v, n);
 }
 
 static void h50_respond(le_gatt *g, const uint8_t *req, uint8_t cmd, const char *str) {
@@ -280,22 +258,22 @@ static void h50_on_speed(le_gatt *g, const uint8_t *payload, size_t plen) {
   char ns[sizeof g->h50_spd_street] = {0};
   if (plen < 1) return;
   lim = payload[0];
-  if (lim != g->vm.st.limit) {
+  if (lim != g->vm.limit) {
     snprintf(l, sizeof l, "h50: speed limit=%d", lim);
     glog(g, l);
   }
-  g->vm.st.limit = lim;
+  g->vm.limit = lim;
   if (plen >= 5 && 5 + (size_t)payload[4] == plen) {
     h50_copy_utf8(ns, sizeof ns, payload + 5, payload[4]);
     if (strcmp(ns, g->h50_spd_street) != 0) {
       memcpy(g->h50_spd_street, ns, sizeof ns);
       snprintf(l, sizeof l, "h50: speed street=%s", ns);
       glog(g, l);
-      if (!g->h50_nav_street && g->vm.st.icon != 0)
-        h50_copy_utf8(g->vm.st.street, sizeof g->vm.st.street, (const uint8_t *)ns, strlen(ns));
+      if (!g->h50_nav_street && g->vm.icon != 0)
+        h50_copy_utf8(g->vm.street, sizeof g->vm.street, (const uint8_t *)ns, strlen(ns));
     }
   }
-  if (g->io.vm_state) g->io.vm_state(g->io.u, &g->vm.st);
+  if (g->io.vm_state) g->io.vm_state(g->io.u, &g->vm);
 }
 
 static void h50_on_nav(le_gatt *g, const uint8_t *p, size_t plen) {
@@ -303,70 +281,65 @@ static void h50_on_nav(le_gatt *g, const uint8_t *p, size_t plen) {
   size_t nlen, hi, hn = plen < 48 ? plen : 48;
   /* iOS _sendDirectionInfo: icon, BE24 metres, literal 1, UTF-8 byte count, text. */
   if (plen < 6 || 6 + (size_t)p[5] != plen) return;
-  g->vm.st.icon = p[0];
+  g->vm.icon = p[0];
   unsigned distance = ((unsigned)p[1] << 16) | ((unsigned)p[2] << 8) | p[3];
-  g->vm.st.nav_dist = p[0] == 0 ? UINT32_MAX : distance;
+  g->vm.nav_dist = p[0] == 0 ? UINT32_MAX : distance;
   nlen = p[5];
-  g->vm.st.turn[0] = 0;
-  g->vm.st.street[0] = 0;
+  g->vm.street[0] = 0;
   g->h50_nav_street = 0;
   if (p[0] != 0 && nlen > 0) {
-    h50_copy_utf8(g->vm.st.street, sizeof g->vm.st.street, p + 6, nlen);
-    g->h50_nav_street = g->vm.st.street[0] != 0;
+    h50_copy_utf8(g->vm.street, sizeof g->vm.street, p + 6, nlen);
+    g->h50_nav_street = g->vm.street[0] != 0;
   }
   if (p[0] != 0 && !g->h50_nav_street)
-    h50_copy_utf8(g->vm.st.street, sizeof g->vm.st.street, (const uint8_t *)g->h50_spd_street, strlen(g->h50_spd_street));
+    h50_copy_utf8(g->vm.street, sizeof g->vm.street, (const uint8_t *)g->h50_spd_street, strlen(g->h50_spd_street));
   /* Log the original payload so the transmitted text and icon can be compared. */
   for (hi = 0; hi < hn; hi++) snprintf(hx + hi * 2, 3, "%02X", p[hi]);
   hx[hn * 2] = 0;
-  snprintf(l, sizeof l, "h50: nav icon=%d dist=%u street=%s plen=%u raw=%s", g->vm.st.icon, g->vm.st.nav_dist, g->vm.st.street, (unsigned)plen, hx);
+  snprintf(l, sizeof l, "h50: nav icon=%d dist=%u street=%s plen=%u raw=%s", g->vm.icon, g->vm.nav_dist, g->vm.street, (unsigned)plen, hx);
   glog(g, l);
-  if (g->io.vm_state) g->io.vm_state(g->io.u, &g->vm.st);
+  if (g->io.vm_state) g->io.vm_state(g->io.u, &g->vm);
 }
 
-static void feed_vm(le_gatt *g, uint16_t handle, const uint8_t *v, size_t n) {
-  if (handle == H50_WRITE_H) {
-    uint8_t dec[LE_GATT_RX];
-    size_t end;
-    uint8_t cmd;
-    const char *resp;
-    if (n == 0 || n % 16 != 0 || n > sizeof dec) return;
-    aes128_cbc_decrypt(H50_KEY, H50_IV, v, dec, n);
-    if (dec[0] != 0xA6 || dec[1] != 0x6A) return;
+static void feed_h50(le_gatt *g, const uint8_t *v, size_t n) {
+  uint8_t dec[LE_GATT_RX];
+  size_t end;
+  uint8_t cmd;
+  const char *resp;
+  if (n == 0 || n % 16 != 0 || n > sizeof dec) return;
+  aes128_cbc_decrypt(H50_KEY, H50_IV, v, dec, n);
+  if (dec[0] != 0xA6 || dec[1] != 0x6A) return;
+  {
+    uint16_t flen = (uint16_t)((dec[6] << 8) | dec[7]);
+    if (flen != n) return;
+  }
+  end = n;
+  while (end > 9 && dec[end - 1] == 0) end--;
+  if (end < 11 || dec[end - 2] != 0x0D || dec[end - 1] != 0x0A) return;
+  cmd = dec[8];
+  if (cmd == 0xFB || cmd == 0xFC || cmd == 0x24) {
+    if (cmd == 0xFC) resp = "0.0.0;0.0.0;H50;H50Protocol;";
+    else if (cmd == 0x24) resp = "0.0.0;NONE";
+    else resp = "";
+    h50_respond(g, dec, cmd, resp);
+    g->h50_done++;
     {
-      uint16_t flen = (uint16_t)((dec[6] << 8) | dec[7]);
-      if (flen != n) return;
-    }
-    end = n;
-    while (end > 9 && dec[end - 1] == 0) end--;
-    if (end < 11 || dec[end - 2] != 0x0D || dec[end - 1] != 0x0A) return;
-    cmd = dec[8];
-    if (cmd == 0xFB || cmd == 0xFC || cmd == 0x24) {
-      if (cmd == 0xFC) resp = "0.0.0;0.0.0;H50;H50Protocol;";
-      else if (cmd == 0x24) resp = "0.0.0;NONE";
-      else resp = "";
-      h50_respond(g, dec, cmd, resp);
-      g->h50_done++;
-      {
-        char l[48];
-        snprintf(l, sizeof l, "h50: handshake step %d cmd=0x%02X", g->h50_done, cmd);
-        glog(g, l);
-      }
-      return;
-    }
-    if (g->h50_done < 3) return;
-    if (g->io.cap) g->io.cap(g->io.u, cmd, dec + 9, (size_t)(end - 11));
-    if (cmd == 0x02) {
-      h50_on_speed(g, dec + 9, end - 2 - 9);
-      return;
-    }
-    if (cmd == 0x06) {
-      h50_on_nav(g, dec + 9, end - 2 - 9);
-      return;
+      char l[48];
+      snprintf(l, sizeof l, "h50: handshake step %d cmd=0x%02X", g->h50_done, cmd);
+      glog(g, l);
     }
     return;
   }
-  feed_vm_raw(g, v, n);
+  if (g->h50_done < 3) return;
+  if (g->io.cap) g->io.cap(g->io.u, cmd, dec + 9, (size_t)(end - 11));
+  if (cmd == 0x02) {
+    h50_on_speed(g, dec + 9, end - 2 - 9);
+    return;
+  }
+  if (cmd == 0x06) {
+    h50_on_nav(g, dec + 9, end - 2 - 9);
+    return;
+  }
 }
 
 int le_gatt_notify(le_gatt *g, const uint8_t *p, size_t n) {

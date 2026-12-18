@@ -293,36 +293,8 @@ static int g_last_sent_valid;
 static int g_udp_logged;
 static uint32_t g_last_send_ms;
 
-static size_t pct_encode(char *dst, size_t cap, const char *src) {
-  static const char HEX[] = "0123456789ABCDEF";
-  size_t i = 0, k = 0;
-  while (src[i]) {
-    unsigned char ch = (unsigned char)src[i];
-    if (ch <= 0x20 || ch == '%') {
-      if (k + 3 >= cap) break;
-      dst[k++] = '%';
-      dst[k++] = HEX[ch >> 4];
-      dst[k++] = HEX[ch & 0x0F];
-      i++;
-    } else if ((ch & 0x80) == 0) {
-      if (k + 1 >= cap) break;
-      dst[k++] = (char)ch;
-      i++;
-    } else {
-      size_t seq = 1;
-      while (seq < 4 && src[i + seq] && (((unsigned char)src[i + seq] & 0xC0) == 0x80)) seq++;
-      if (k + seq >= cap) break;
-      memcpy(dst + k, src + i, seq);
-      k += seq;
-      i += seq;
-    }
-  }
-  dst[k] = 0;
-  return k;
-}
-
 static void udp_send(const vmhud_state *st, int link) {
-  char msg[512], street[100], turn_enc[160];
+  char msg[512], street[100];
   struct sockaddr_in a;
   size_t i, k = 0;
   int n;
@@ -333,28 +305,16 @@ static void udp_send(const vmhud_state *st, int link) {
     fcntl(g_udp, F_SETFL, O_NONBLOCK);
   }
   if (link) {
-    pct_encode(turn_enc, sizeof turn_enc, st->turn);
     for (i = 0; st->street[i] && k < sizeof street - 1; i++) {
       unsigned char ch = (unsigned char)st->street[i];
       street[k++] = (char)(ch < 0x20 ? ' ' : ch);
     }
     street[k] = 0;
     n = snprintf(msg, sizeof msg,
-                 "VMHUD1 link=1 lim=%d cam=%u spd=%d icon=%d ndist=%u tr=%s st=%s",
-                 st->limit, st->cam_dist, st->speed, st->icon, st->nav_dist, turn_enc, street);
-    if (n >= (int)sizeof msg - 1) {
-      size_t over = (size_t)n - (sizeof msg - 2);
-      if (over <= k) {
-        k -= over;
-        while (k > 0 && (((unsigned char)street[k] & 0xC0) == 0x80)) k--;
-        street[k] = 0;
-        n = snprintf(msg, sizeof msg,
-                     "VMHUD1 link=1 lim=%d cam=%u spd=%d icon=%d ndist=%u tr=%s st=%s",
-                     st->limit, st->cam_dist, st->speed, st->icon, st->nav_dist, turn_enc, street);
-      }
-    }
+                 "VMHUD1 link=1 lim=%d cam=%u spd=%d icon=%d ndist=%u st=%s",
+                 st->limit, st->cam_dist, st->speed, st->icon, st->nav_dist, street);
   } else {
-    n = snprintf(msg, sizeof msg, "VMHUD1 link=0 lim=0 cam=100000 spd=-1 icon=254 ndist=4294967295 tr= st=");
+    n = snprintf(msg, sizeof msg, "VMHUD1 link=0 lim=0 cam=100000 spd=-1 icon=254 ndist=4294967295 st=");
   }
   if (n <= 0 || n >= (int)sizeof msg) return;
   memset(&a, 0, sizeof a);
@@ -375,7 +335,7 @@ static void udp_send(const vmhud_state *st, int link) {
 static int vm_changed(const vmhud_state *s) {
   return !g_last_sent_valid || !g_last_sent.link || g_last_sent.limit != s->limit || g_last_sent.cam_dist != s->cam_dist ||
          g_last_sent.speed != s->speed || g_last_sent.icon != s->icon || g_last_sent.nav_dist != s->nav_dist ||
-         strcmp(g_last_sent.turn, s->turn) != 0 || strcmp(g_last_sent.street, s->street) != 0;
+         strcmp(g_last_sent.street, s->street) != 0;
 }
 
 /* ---------------------------------------------------------------- proxy state */
@@ -537,7 +497,6 @@ static void cb_vm(void *u, const vmhud_state *st) {
   }
 }
 static uint32_t cb_now(void *u) { (void)u; return mono_ms(); }
-static uint32_t cb_unix(void *u) { (void)u; return real_unix(); }
 
 static void drain_out(proxy_t *x) {
   while (x->oc_n) {
@@ -613,7 +572,7 @@ static void *proxy_main(void *arg) {
       x->last_tick = now;
       btle_core_tick(&x->core);
       snoop_tick(now);
-      if (x->core.gatt.vm.st.link && x->core.le_handle >= 0 && now - g_last_send_ms >= 1000) udp_send(&x->core.gatt.vm.st, 1);
+      if (x->core.gatt.vm.link && x->core.le_handle >= 0 && now - g_last_send_ms >= 1000) udp_send(&x->core.gatt.vm, 1);
       if (!x->healthy_done && now - x->start_ms >= BTLE_HEALTHY_MS) {
         x->healthy_done = 1;
         if (write_counter(0) == 0) lgp(0, "healthy for %us: crash counter reset", BTLE_HEALTHY_MS / 1000);
@@ -697,7 +656,7 @@ static int uart_open_hook(const char *path, int flags, mode_t mode, int use64) {
   g_px.start_ms = g_px.last_tick = mono_ms();
   memset(&io, 0, sizeof io);
   io.to_ctrl = cb_to_ctrl; io.to_host = cb_to_host; io.log = cb_log; io.on_vmhud = cb_vm; io.on_cap = cb_cap;
-  io.now_ms = cb_now; io.unix_time = cb_unix;
+  io.now_ms = cb_now;
   snoop_open();
   if (g_snoop_fd >= 0 && !g_snoop_dead) io.on_pkt = cb_pkt;
   btle_core_init(&g_px.core, &io, &g_px);

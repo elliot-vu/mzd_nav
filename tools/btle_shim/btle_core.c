@@ -54,14 +54,13 @@ static void to_ctrl(btle_core *c, const uint8_t *p, size_t n) {
 }
 static void to_host(btle_core *c, const uint8_t *p, size_t n) { if (n && c->io.to_host) c->io.to_host(c->u, p, n); }
 
-static void notify_vm(btle_core *c) { if (c->io.on_vmhud) c->io.on_vmhud(c->u, &c->gatt.vm.st); }
+static void notify_vm(btle_core *c) { if (c->io.on_vmhud) c->io.on_vmhud(c->u, &c->gatt.vm); }
 
 static void link_down(btle_core *c, int readv) {
   if (c->le_handle < 0) return;
   c->le_handle = -1;
   c->tqn = 0; c->tq_off = 0;
   vmhud_reset(&c->gatt.vm);
-  c->gatt.vm.st.link = 0;
   notify_vm(c);
   if (readv && c->le_state == BTLE_LE_READY) {
     c->adv_pending = 1; c->adv_fail = 0; c->adv_next_ms = nowms(c) + 100;
@@ -127,10 +126,6 @@ static void gatt_log(void *u, const char *s) { btle_core *c = (btle_core *)u; lg
 static void gatt_vm(void *u, const vmhud_state *st) { btle_core *c = (btle_core *)u; (void)st; notify_vm(c); }
 static void gatt_cap(void *u, uint8_t cmd, const uint8_t *pl, size_t pn) {
   btle_core *c = (btle_core *)u; if (c->io.on_cap) c->io.on_cap(c->u, cmd, pl, pn);
-}
-static uint32_t gatt_time(void *u) {
-  btle_core *c = (btle_core *)u;
-  return c->io.unix_time ? c->io.unix_time(c->u) : 0;
 }
 
 /* ---------------------------------------------------------------- shim commands */
@@ -389,9 +384,9 @@ static void le_meta(btle_core *c, const uint8_t *b) {
       c->le_handle = (int)h;
       c->credits = c->credits_max;
       c->tqn = 0; c->tq_off = 0;
-      gio.tx = gatt_tx; gio.log = gatt_log; gio.vm_state = gatt_vm; gio.cap = gatt_cap; gio.unix_time = gatt_time; gio.u = c;
+      gio.tx = gatt_tx; gio.log = gatt_log; gio.vm_state = gatt_vm; gio.cap = gatt_cap; gio.u = c;
       le_gatt_reset(&c->gatt, &gio);
-      c->gatt.vm.st.link = 1;
+      c->gatt.vm.link = 1;
       lg(c, "LE connected handle=0x%03X", h);
       notify_vm(c);
     } else {

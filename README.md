@@ -24,7 +24,7 @@ daemon riêng, không còn autorun.
 
 ## Vietmap Live BLE (`source=vietmap`)
 
-`source=vietmap` dùng trực tiếp dữ liệu từ Vietmap Live BLE (`vmhud_rx` nhận UDP từ `libbtle_shim.so`), không dùng OCR và không cần `.idx`.
+`source=vietmap` dùng giao thức Vietmap Live BLE H50. `libbtle_shim.so` giải mã gói H50 và gửi UDP tới `vmhud_rx`. HUD lấy hướng rẽ từ mã thao tác H50. Luồng này hoạt động độc lập với OCR và tệp `.idx`.
 
 ## Dựng index (tùy chọn)
 

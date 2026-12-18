@@ -2,7 +2,7 @@
 //
 // Vietmap BLE HUD receiver: libbtle_shim.so (inside `bds`) emulates the Vietmap BLE HUD and sends
 // one-line UDP datagrams to 127.0.0.1:47654:
-//   VMHUD1 link=1 lim=50 cam=100000 spd=0 icon=254 ndist=300 tr=<pct-utf8> st=<street utf8 rest of line>
+//   VMHUD1 link=1 lim=50 cam=100000 spd=0 icon=254 ndist=300 st=<street utf8 rest of line>
 //   VMHUD1 link=0 lim=0
 // btle_svc always binds the port (link state for /health); only publishes to the HUD while enabled && source=vietmap.
 
@@ -25,14 +25,13 @@ struct VmhudNav {
     int      valid;        // 1 once a link=1 datagram was seen and link is still up
     int      icon;
     uint32_t ndist;        // meters (0xFFFFFFFFu = no distance / inactive)
-    char     turn[64];     // utf8, NUL-terminated
     char     street[160];  // utf8, NUL-terminated
     long     at_ms;        // splim_now_ms() of last update
 };
 // Copies the latest nav fields (mutex protected). Returns true iff valid != 0 and age <= 5000 ms.
 bool vmhud_rx_get_nav(VmhudNav *out);
 
-// Appends `;link=..;nav_valid=..;icon=..;ndist=..;turn=..;street=..;nav_age_s=..;turn_event=..;turn_side=..;turn_angle=..` (mapped like the HUD) to a health text (no ';'/newline inside values).
+// Appends `;link=..;nav_valid=..;icon=..;ndist=..;street=..;nav_age_s=..;turn_event=..;turn_side=..;turn_angle=..` (mapped like the HUD) to a health text (no ';'/newline inside values).
 void vmhud_rx_health(char *buf, size_t cap);
 
 #endif
