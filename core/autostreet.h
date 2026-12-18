@@ -12,7 +12,8 @@
  *    Tối đa AS_ENFORCE_MAX lần gửi lại liên tiếp rồi nghỉ AS_BACKOFF_MS.
  *  - Hai lần ghi cách nhau >= AS_DWELL_MS.
  *  - active == 0 (autostreet=0 / lanes=0): nếu đang giữ 3 thì ghi 4 một lần (cùng cách kiểm) rồi dừng hẳn.
- *  - Chưa từng cần làn -> không đụng gì. */
+ *  - active, chưa từng cần làn: đích = 4 ngay (boot ở 3 -> ghi 4 một lần; đã 4 -> skip). Đã ở 4 mà getter lệch
+ *    (bên ngoài/echo) liên tục >= AS_IDLE_DEBOUNCE_MS khi không hint -> ghi lại 4 (cùng throttle/retry/backoff). */
 #ifndef AUTOSTREET_H
 #define AUTOSTREET_H
 
@@ -29,6 +30,7 @@ extern "C" {
 #define AS_SETTLE1_MS 3000   /* như trên nhưng cho mode 1 (registry: getter đổi theo lần ghi, trễ hơn) */
 #define AS_ENFORCE_MAX 5     /* số lần gửi lại liên tiếp tối đa */
 #define AS_BACKOFF_MS 60000  /* nghỉ sau khi hết lượt gửi lại */
+#define AS_IDLE_DEBOUNCE_MS 3000 /* getter lệch 4 liên tục >= ngần này (khi không có hint, đã từng ở 4) mới ghi lại */
 #define AS_EV_NONE    0
 #define AS_EV_SKIP    1      /* không ghi vì getter đã = đích (ev_cur) */
 #define AS_EV_ENFORCE 2      /* lần ghi vừa rồi là gửi lại (ev_cur/ev_want/ev_retry) */
@@ -48,6 +50,8 @@ typedef struct {
     int  retries;         /* số lần gửi lại liên tiếp */
     long backoff_until_ms;
     int  ev, ev_cur, ev_want, ev_retry;   /* sự kiện của lần as_step vừa rồi (để caller log) */
+    long bad_since_ms;    /* -1 = getter đang = đích; else thời điểm bắt đầu lệch 4 (debounce idle) */
+    int  ev_idle;         /* ev_enforce thuộc nhánh idle (đích 4 khi không hint) */
     int  mode;            /* AS_MODE_*: cách ghi đang dùng (chỉ đổi khi !switched, qua as_set_mode) */
 } AutoStreet;
 

@@ -6,7 +6,7 @@ void as_init(AutoStreet *s){
     s->last_write_ms = -1; s->hold_until_ms = 0; s->ready_at_ms = 0;
     s->retries = 0; s->backoff_until_ms = 0;
     s->ev = AS_EV_NONE; s->ev_cur = s->ev_want = s->ev_retry = 0;
-    s->mode = AS_MODE_HUD;
+    s->mode = AS_MODE_HUD; s->bad_since_ms = -1; s->ev_idle = 0;
 }
 
 int as_set_mode(AutoStreet *s, int m){
@@ -49,7 +49,6 @@ int as_step(AutoStreet *s, long now, int active, int hint, int cur, int *state_o
         target = AS_STREET;                                                               /* đang giữ 3 -> ghi 4 một lần */
     } else {
         if (hint) { s->hold_until_ms = now + AS_HOLD_MS; s->engaged = 1; }
-        if (!s->engaged) return 0;
         target = (hint || now < s->hold_until_ms) ? AS_LANE : AS_STREET;
     }
     if (in_window) return 0;                                  /* getter chưa phản ánh lần ghi vừa rồi */
@@ -59,6 +58,7 @@ int as_step(AutoStreet *s, long now, int active, int hint, int cur, int *state_o
         return 0;
     }
     if (cur == target) {
+        s->bad_since_ms = -1;
         if (s->tgt_done != target) {                          /* đã sẵn đích: KHÔNG ghi */
             s->ev = AS_EV_SKIP; s->ev_cur = cur; s->ev_want = target;
             reach(s, now, target, 0, state_op);
@@ -68,6 +68,11 @@ int as_step(AutoStreet *s, long now, int active, int hint, int cur, int *state_o
     }
     /* getter != đích: ghi (lần đầu) hoặc gửi lại (đã hướng tới đích mà getter lệch) */
     if (!dwell_ok || now < s->backoff_until_ms) return 0;
+    if (target == AS_STREET && s->tgt_done == AS_STREET) {     /* idle: getter lệch 4 -> debounce */
+        if (s->bad_since_ms < 0) s->bad_since_ms = now;
+        if (now - s->bad_since_ms < AS_IDLE_DEBOUNCE_MS) return 0;
+        s->ev_idle = 1;
+    } else { s->ev_idle = 0; s->bad_since_ms = -1; }
     if (s->tgt_done == target) {
         if (s->retries >= AS_ENFORCE_MAX) {
             s->backoff_until_ms = now + AS_BACKOFF_MS;

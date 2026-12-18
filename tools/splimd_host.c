@@ -187,8 +187,41 @@ static int autostreet_sim_mode(int mode){
     int r_ok = r.nw == 1 && r.car == 4 && r2.nw == 0 && !r.st.switched && !r2.st.switched;
     printf("crash recovery: from 3 writes=%d final=%d; already 4 writes=%d -> %s\n", r.nw, r.car, r2.nw, r_ok ? "OK" : "VIOLATED");
 
+    /* idle enforcement: boot at 3 (no state) -> 4 once; boot at 4 -> none; external flip -> 4 after debounce;
+     * stuck echo -> 5 retries then 60 s rest; lane hint during idle -> 3; autostreet off -> no writes */
+    AsSim g1; as_sim_init(&g1, mode, 3);
+    for (long t = 0; t <= 20000; t += 100) as_sim_tick(&g1, t, 1, 0, 1, "boot3");
+    int g1_ok = g1.nw == 1 && g1.car == 4;
+    AsSim g2; as_sim_init(&g2, mode, 4);
+    for (long t = 0; t <= 20000; t += 100) as_sim_tick(&g2, t, 1, 0, 1, "boot4");
+    int g2_ok = g2.nw == 0;
+    AsSim g3; as_sim_init(&g3, mode, 4); long flip_t = 10000, fix_t = -1;
+    for (long t = 0; t <= 30000; t += 100){
+        if (t == flip_t) g3.car = 3;
+        if (as_sim_tick(&g3, t, 1, 0, 1, "ext") == 4 && fix_t < 0) fix_t = t;
+    }
+    int g3_ok = g3.nw == 1 && g3.car == 4 && fix_t - flip_t >= AS_IDLE_DEBOUNCE_MS && fix_t - flip_t <= AS_IDLE_DEBOUNCE_MS + 2500;
+    AsSim g4; as_sim_init(&g4, mode, 3); int g4_w = 0, g4_back = 0; long g4_first = -1, g4_next = -1;
+    for (long t = 0; t <= 200000; t += 100){
+        if (g4.pend == 0 && g4.car == 4) g4.car = 3;                  /* echo kẹt: mọi lần ghi 4 bị kéo về 3 */
+        int w = as_sim_tick(&g4, t, 1, 0, 0, "idlestuck");
+        if (w == 4){ g4_w++; if (g4_first >= 0 && g4_next < 0) g4_next = t; }
+        if (g4.st.ev == AS_EV_BACKOFF){ g4_back++; if (g4_first < 0) g4_first = t; }
+    }
+    int g4_ok = g4_w >= 1 + AS_ENFORCE_MAX && g4_back >= 1 && g4_next - g4_first >= AS_BACKOFF_MS && g4.gap_ok;
+    AsSim g5; as_sim_init(&g5, mode, 3); int g5_3 = 0;
+    for (long t = 0; t <= 30000; t += 100){
+        g5_3 += as_sim_tick(&g5, t, 1, t >= 12000 && t < 15000, 0, "idlelane") == 3;
+    }
+    int g5_ok = g5_3 >= 1 && g5.car == 4 && g5.gap_ok;
+    AsSim g6; as_sim_init(&g6, mode, 3);
+    for (long t = 0; t <= 30000; t += 100) as_sim_tick(&g6, t, 0, 0, 0, "ason0");
+    int g6_ok = g6.nw == 0;
+    printf("idle enforce: boot3 w=%d boot4 w=%d ext-flip fix after %ldms stuck w=%d backoffs=%d lane-during-idle w3=%d off w=%d -> %s\n",
+           g1.nw, g2.nw, fix_t - flip_t, g4_w, g4_back, g5_3, g6.nw, (g1_ok&&g2_ok&&g3_ok&&g4_ok&&g5_ok&&g6_ok) ? "OK" : "VIOLATED");
+
     printf("main writes=%d min_gap>=%dms: %s\n", m.nw, AS_DWELL_MS, m.gap_ok ? "OK" : "VIOLATED");
-    return (ok && a_ok && a2_ok && b_ok && c_ok && e_ok && f_ok && kept && r_ok) ? 0 : 1;
+    return (ok && a_ok && a2_ok && b_ok && c_ok && e_ok && f_ok && kept && r_ok && g1_ok && g2_ok && g3_ok && g4_ok && g5_ok && g6_ok) ? 0 : 1;
 }
 static int autostreet_sim(void){
     int a = autostreet_sim_mode(AS_MODE_HUD);

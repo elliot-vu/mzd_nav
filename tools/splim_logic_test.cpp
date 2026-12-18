@@ -157,10 +157,10 @@ static void test_hudnav()
     CHECK("active needs lanes", !hudnav_active(2, 0, 2));
     CHECK("active method mismatch (still switched by other method)", !hudnav_active(1, 1, 2));
     CHECK("active match", hudnav_active(1, 1, 1));
-    CHECK("dormant uptime < 75 s", hudnav_dormant(74999, 0));
-    CHECK("dormant thread age < 20 s", hudnav_dormant(75000, 60000));
-    CHECK("settled", !hudnav_dormant(75000, 55000));
-    CHECK("settled boundary age 20 s", !hudnav_dormant(80000, 60000));
+    CHECK("dormant uptime < 30 s", hudnav_dormant(29999, 0));
+    CHECK("dormant thread age < 5 s", hudnav_dormant(75000, 72000));
+    CHECK("settled", !hudnav_dormant(75000, 60000));
+    CHECK("settled boundary age 5 s", !hudnav_dormant(80000, 75000));
     CHECK("set cb ok 100", hudnav_set_cb_ok(true, 100, 0));
     CHECK("set cb ok 236 in b", hudnav_set_cb_ok(true, 0, 236));
     CHECK("set cb not done", !hudnav_set_cb_ok(false, 100, 100));
@@ -192,7 +192,7 @@ static void test_hudnav()
     CHECK("write why disabled", strcmp(hudnav_write_why(AS_STREET, false), "disabled") == 0);
 
     // startup wait / failure thresholds / recovery timeout
-    CHECK("startup: dormant until uptime 75 s", hudnav_dormant(74999, 0) && !hudnav_dormant(75000, 0));
+    CHECK("startup: dormant until uptime 30 s", hudnav_dormant(29999, 0) && !hudnav_dormant(30000, 0));
     CHECK("write fails: 2 keep going", !hudnav_write_fail_disable(2));
     CHECK("write fails: 3 consecutive disable (code kMaxFails=3; CLAUDE.md says 5)", hudnav_write_fail_disable(3));
     CHECK("open attempts: 4 retry", !hudnav_open_giveup(4));

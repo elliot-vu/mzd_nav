@@ -763,7 +763,7 @@ static void test_autostreet(void) {
     CHECK(st(&a, 5, 1, 0, 0) == 0 && a.s.need_read == 1, "as resume: needs getter before ensuring 4");
     as_reset(&a.s);
     CHECK(!a.s.switched && !a.s.engaged && a.s.tgt_done == 0 && a.s.retries == 0, "as reset: forgets held-3 state");
-    CHECK(st(&a, 10, 1, 0, 3) == 0, "as reset: nothing to do afterwards");
+    CHECK(st(&a, 10, 1, 0, 3) == AS_STREET, "as reset: idle at 3 -> ensure 4 (new idle policy)");
 
     /* as_set_mode */
     as_init(&a.s);

@@ -10,8 +10,9 @@
 #include <stdint.h>
 
 #define HUDNAV_READ_FRESH_MS 1100   // a getter value older than this counts as unknown
-#define HUDNAV_UPTIME_MIN_MS 75000  // dormant until system uptime >= 75 s ...
-#define HUDNAV_AGE_MIN_MS    20000  // ... and thread age >= 20 s
+#define HUDNAV_UPTIME_MIN_MS 30000  // dormant until system uptime >= 30 s (early connect; failures before SETTLED are soft) ...
+#define HUDNAV_SETTLED_MS    75000  // before this uptime open/write failures do not count toward giving up
+#define HUDNAV_AGE_MIN_MS    5000   // ... and thread age >= 5 s
 
 // Getter value (1..4) is acceptable; others are ignored.
 bool hudnav_getter_value_ok(int value);

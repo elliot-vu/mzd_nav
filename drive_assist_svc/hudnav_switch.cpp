@@ -252,7 +252,7 @@ void log_event(const AutoStreet &st, int w)
     if (st.ev == AS_EV_SKIP)
         LOGI("autostreet: skip (already %d)", st.ev_cur);
     else if (st.ev == AS_EV_ENFORCE)
-        LOGI("autostreet: enforce layout=%d getter=%d want=%d (retry %d)", w, st.ev_cur, st.ev_want, st.ev_retry);
+        LOGI(st.ev_idle ? "autostreet: enforce idle layout=%d getter=%d want=%d (retry %d)" : "autostreet: enforce layout=%d getter=%d want=%d (retry %d)", w, st.ev_cur, st.ev_want, st.ev_retry);
     else if (st.ev == AS_EV_BACKOFF)
         LOGW("autostreet: enforce giving up: getter=%d want=%d after %d retries -> back off %d s",
              st.ev_cur, st.ev_want, st.ev_retry, AS_BACKOFF_MS / 1000);
@@ -285,7 +285,7 @@ void *worker(void *)
         if (want != 0) as_set_mode(&st, want);
         bool active = hudnav_active(want, splim_engine_lanes_mode(), st.mode);
 
-        // Dormant until the system has settled (settings service / jciCARPLAY init): uptime >= 75 s, thread age >= 20 s.
+        // Dormant until the system has settled (settings service / jciCARPLAY init): uptime >= 30 s, thread age >= 5 s.
         if (hudnav_dormant(now, t0)) {
             g_ready.store(true);
             splim_sleep_ms(kTickMs);
@@ -303,7 +303,8 @@ void *worker(void *)
             g_ready.store(true);
             if (now < next_try) { splim_sleep_ms(kTickMs); continue; }
             if (!api_open(&api)) {
-                if (hudnav_open_giveup(++attempts)) { LOGW("autostreet: settings client failed %d times -> feature disabled", attempts); g_dead.store(true); }
+                if (now < HUDNAV_SETTLED_MS) { LOGW("autostreet: early open failed (uptime %ld ms), retry in 5 s", now); next_try = splim_now_ms() + 5000; }
+                else if (hudnav_open_giveup(++attempts)) { LOGW("autostreet: settings client failed %d times -> feature disabled", attempts); g_dead.store(true); }
                 else { LOGW("autostreet: open attempt %d/5 failed, retry in 30 s", attempts); next_try = splim_now_ms() + 30000; }
                 continue;
             }
@@ -340,6 +341,7 @@ void *worker(void *)
         if (w) {
             const char *why = hudnav_write_why(w, active);
             if (api_write(&api, st.mode, w, why)) fails = 0;
+            else if (now < HUDNAV_SETTLED_MS) LOGW("autostreet: early write failed (uptime %ld ms), will retry", now);
             else if (hudnav_write_fail_disable(++fails)) {
                 LOGW("autostreet: %d write failures -> feature disabled", fails);
                 g_dead.store(true);
