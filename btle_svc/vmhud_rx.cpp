@@ -7,6 +7,7 @@
 
 #include "vmhud_rx.h"
 #include "vmhud_logic.h"
+#include "vm_logic.h"
 #include "splim_pack.h"
 #include "bt_log.h"
 
@@ -212,6 +213,7 @@ static void clean_copy(char *dst, size_t cap, const char *src)
 void vmhud_rx_health(char *buf, size_t cap)
 {
     VmhudNav n;
+    hudlogic::NaviSnapshot sn;
     char turn[64], street[160];
     size_t l = strlen(buf);
     pthread_mutex_lock(&g_mu);
@@ -220,7 +222,10 @@ void vmhud_rx_health(char *buf, size_t cap)
     clean_copy(turn, sizeof turn, n.turn);
     clean_copy(street, sizeof street, n.street);
     if (l + 1 >= cap) return;
-    snprintf(buf + l, cap - l, ";link=%d;nav_valid=%d;icon=%d;ndist=%ld;turn=%s;street=%s;nav_age_s=%ld",
+    // Same mapping the HUD gets (vm_build_snap): the health UI must not re-derive arrows from the raw icon.
+    if (!n.valid || !hudlogic::vm_build_snap(n, &sn)) { sn.turn_event = 0; sn.turn_side = 0; sn.turn_angle = 0; }
+    snprintf(buf + l, cap - l, ";link=%d;nav_valid=%d;icon=%d;ndist=%ld;turn=%s;street=%s;nav_age_s=%ld;turn_event=%u;turn_side=%u;turn_angle=%d",
              g_link.load(), n.valid, n.icon, n.ndist == 0xFFFFFFFFu ? -1L : (long)n.ndist, turn, street,
-             n.valid && n.at_ms ? (splim_now_ms() - n.at_ms) / 1000 : -1L);
+             n.valid && n.at_ms ? (splim_now_ms() - n.at_ms) / 1000 : -1L,
+             (unsigned)sn.turn_event, (unsigned)sn.turn_side, (int)sn.turn_angle);
 }

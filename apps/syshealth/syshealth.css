@@ -7,11 +7,11 @@
 #syshealth .sh-dot{display:inline-block;width:8px;height:8px;margin-right:8px;background:#6b7076}
 #syshealth .sh-dot.green{background:#4cd27a}#syshealth .sh-dot.yellow{background:#f0b43c}#syshealth .sh-dot.red{background:#ff6b6b}
 #syshealth .sh-view{position:absolute;left:11px;top:8px;width:778px;height:392px;overflow:hidden}
-#syshealth .sh-card{position:absolute;top:8px;width:185px;height:372px;padding:11px 9px 0 9px;border:2px solid #1d2024;background:#181b1f}
+#syshealth .sh-card{position:absolute;top:8px;width:185px;height:372px;padding:11px 9px 0 9px;border:2px solid #4a515a;background:#2b3037}
 #syshealth .sh-card.hide{visibility:hidden}
-#syshealth .sh-card.focus{border-color:#e6e6e6;background:#22262b}
+#syshealth .sh-card.focus{border-color:#e6e6e6;background:#383f48}
 #syshealth .sh-ch{height:34px;white-space:nowrap;overflow:hidden}
-#syshealth .sh-tile{display:inline-block;width:28px;height:28px;line-height:28px;text-align:center;vertical-align:middle;background:#262a2f}
+#syshealth .sh-tile{display:inline-block;width:28px;height:28px;line-height:28px;text-align:center;vertical-align:middle;background:#1c2025}
 #syshealth .sh-ct{display:inline-block;max-width:104px;margin-left:8px;vertical-align:middle;font-size:17px;font-weight:normal;color:#e6e6e6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #syshealth .sh-vis{height:190px;margin-top:10px;text-align:center;white-space:nowrap;overflow:hidden}
 #syshealth .sh-r{text-align:center;white-space:nowrap;overflow:hidden}
@@ -23,11 +23,11 @@
 #syshealth .red .sh-num b,#syshealth .red .sh-stat{color:#ff6b6b}
 #syshealth .sh-stat{text-align:center;font-size:15px;height:22px;line-height:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #syshealth .sh-sub{text-align:center;font-size:13px;color:#9aa0a6;height:20px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#syshealth .sh-chip{display:inline-block;height:26px;line-height:26px;padding:0 11px;margin:0 3px;background:#2a2d31;font-size:13px;color:#b4b8bd}
+#syshealth .sh-chip{display:inline-block;height:26px;line-height:26px;padding:0 11px;margin:0 3px;background:#1c2025;font-size:13px;color:#b4b8bd}
 #syshealth .sh-chip.on{background:#1b3a28;color:#4cd27a}
 #syshealth .sh-badge{display:inline-block;padding:0 20px;font-weight:500;letter-spacing:1px}
 #syshealth .sh-dots{position:absolute;left:0;right:0;top:404px;height:16px;text-align:center}
-#syshealth .sh-dots span{display:inline-block;width:6px;height:6px;margin:0 4px;background:#3a3e44}
+#syshealth .sh-dots span{display:inline-block;width:6px;height:6px;margin:0 4px;background:#5a616b}
 #syshealth .sh-dots span.on{background:#e6e6e6;width:18px}
 #syshealth .sh-fade-l,#syshealth .sh-fade-r{position:absolute;top:8px;height:392px;width:3px;background:#0e1013;display:none}
 #syshealth .sh-fade-l{left:11px}#syshealth .sh-fade-r{right:11px}
@@ -38,7 +38,7 @@
 #syshealth .sh-btn.focus{border-color:#e6e6e6;background:#33373c}
 #syshealth .sh-btn.warn.focus{background:#4a2c30}
 #syshealth .sh-msg{position:absolute;right:0;top:0;height:44px;line-height:44px;font-size:15px;color:#f0b43c}
-#syshealth .sh-cp{display:inline-block;height:24px;line-height:24px;padding:0 11px;background:#2a2d31;font-size:14px;color:#c9ccd0;vertical-align:middle}
+#syshealth .sh-cp{display:inline-block;height:24px;line-height:24px;padding:0 11px;background:#1c2025;font-size:14px;color:#c9ccd0;vertical-align:middle}
 #syshealth .sh-cp.big{height:28px;line-height:28px;font-size:15px}
 #syshealth .sh-cp.green{background:#1b3a28;color:#4cd27a}
 #syshealth .sh-cp.yellow{background:#3d3217;color:#f0b43c}
@@ -50,7 +50,7 @@
 #syshealth .sh-sec,#syshealth .sh-row{position:absolute;left:0;right:0}
 #syshealth .sh-sec{height:30px;line-height:36px;font-size:12px;letter-spacing:1px;text-transform:uppercase;color:#7d838a}
 #syshealth .sh-row{height:48px;line-height:44px;border:2px solid #0e1013;border-bottom:2px solid #1d2024;white-space:nowrap}
-#syshealth .sh-row.sel{background:#22262b;border-color:#e6e6e6}
+#syshealth .sh-row.sel{background:#383f48;border-color:#e6e6e6}
 #syshealth .sh-row .ri{position:absolute;left:6px;top:0;width:28px;text-align:center}
 #syshealth .sh-row .rl{position:absolute;left:46px;top:0;font-size:17px;color:#9aa0a6}
 #syshealth .sh-row .rv{position:absolute;right:10px;top:0;max-width:430px;overflow:hidden;font-size:18px;font-weight:normal;color:#e6e6e6;text-align:right}
@@ -64,7 +64,7 @@
 #syshealth .sh-sd{position:absolute;right:10px;top:12px;width:10px;height:10px;background:#6b7076}
 #syshealth .sh-sd.in{position:static;display:inline-block;margin-left:10px;vertical-align:middle}
 #syshealth .sh-sd.green{background:#4cd27a}#syshealth .sh-sd.yellow{background:#f0b43c}#syshealth .sh-sd.red{background:#ff6b6b}
-#syshealth .sh-ht{position:absolute;left:64px;top:11px;width:34px;height:34px;line-height:34px;background:#262a2f}
+#syshealth .sh-ht{position:absolute;left:64px;top:11px;width:34px;height:34px;line-height:34px;background:#1c2025}
 #syshealth .sh-ht.nb{left:18px}
 #syshealth .sh-tx{position:absolute;left:108px;top:14px;white-space:nowrap}
 #syshealth .sh-tx.nb{left:62px}

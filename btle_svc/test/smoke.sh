@@ -41,6 +41,8 @@ ck "limit via vietmap" "$(wait_snap limit 50 6)" 50
 ck "limit owner vietmap" "$(snap limit_owner)" vietmap
 ck "nav owner vietmap" "$(snap nav_owner)" vietmap
 ck "street" "$(snap street)" "Nguyen Trai"
+ck "health turn_event=14 (mapped like HUD, icon 254 unknown -> straight)" "$(hl turn_event)" 14
+ck "health turn_side=3" "$(hl turn_side)" 3
 
 # UDP sai: bi bo, gia tri cu khong doi
 udp_for "GARBAGE link=1 lim=99" 4

@@ -149,6 +149,10 @@ if (rl.mousedown) {
     ck(!/<svg|<text[\s>]/.test(all), 'no svg/<text> in cards');
     SVCS[3].mode = { link: 1, limit: 60, icon: 254, ndist: 300 }; timers[0]();
     ck(/>60</.test(c[3].innerHTML) || />60</.test(c[3].innerHTML.replace(/<[^>]*>/g, '><')), 'BLE card shows speed limit from mode.limit');
+    SVCS[3].mode = { link: 1, limit: 60, icon: 32, turn_event: 4, turn_side: 2, turn_angle: 0, ndist: 300 }; timers[0]();
+    ck(c[3].innerHTML.indexOf('sign_ar_tR_88') >= 0, 'BLE card arrow follows mapped turn_event/side (turn right), not raw icon');
+    SVCS[3].mode = { link: 1, limit: 60, icon: 31, turn_event: 4, turn_side: 1, turn_angle: 0, ndist: 300 }; timers[0]();
+    ck(c[3].innerHTML.indexOf('sign_ar_tL_88') >= 0, 'BLE card arrow turn left');
     SVCS[3].mode = { link: 0 };
     if (process.env.HS_SERVICES) {   /* whole chain: real health_svc /services JSON (btle /health -> health_svc) -> JS card + detail */
         var real = JSON.parse(fs.readFileSync(process.env.HS_SERVICES, 'utf8')).services.filter(function (s) { return s.name === 'btle_svc'; })[0];

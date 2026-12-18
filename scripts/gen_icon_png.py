@@ -90,8 +90,8 @@ def draw_icon(name, size, col, sw, bg):
     elif name == "clock": c.ring((12, 12), 9, sw); L([(12, 7), (12, 12), (15.5, 14)], sw)
     return c.out()
 
-BG = {"c": "#181b1f", "f": "#22262b", "t": "#262a2f", "p": "#0e1013", "b": "#25282c", "bf": "#33373c", "bw": "#3a2326", "bwf": "#4a2c30",
-      "bo": "#1b3a28", "ch": "#2a2d31"}
+BG = {"c": "#2b3037", "f": "#383f48", "t": "#1c2025", "p": "#0e1013", "b": "#25282c", "bf": "#33373c", "bw": "#3a2326", "bwf": "#4a2c30",
+      "bo": "#1b3a28", "ch": "#1c2025"}
 # (key = size|fg|bg, size, fg, stroke, bg, names)
 ICON_STRIPS = []
 CARD = ["nav", "road", "bt", "phone", "chip", "heart", "gear"]

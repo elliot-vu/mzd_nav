@@ -32,7 +32,7 @@ struct VmhudNav {
 // Copies the latest nav fields (mutex protected). Returns true iff valid != 0 and age <= 5000 ms.
 bool vmhud_rx_get_nav(VmhudNav *out);
 
-// Appends `;link=..;nav_valid=..;icon=..;ndist=..;turn=..;street=..;nav_age_s=..` to a health text (no ';'/newline inside values).
+// Appends `;link=..;nav_valid=..;icon=..;ndist=..;turn=..;street=..;nav_age_s=..;turn_event=..;turn_side=..;turn_angle=..` (mapped like the HUD) to a health text (no ';'/newline inside values).
 void vmhud_rx_health(char *buf, size_t cap);
 
 #endif
