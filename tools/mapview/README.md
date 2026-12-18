@@ -6,7 +6,7 @@ thế nào. Backend gọi đúng `splim_match` / `lane_lookup_way` của engine 
 
 ## Yêu cầu
 - `make host` (tạo `build/splimd_host`).
-- Idx trong `installer/app/`: `vn_speed_hkt.idx` + `vn_lanes_hkt.idx` (mặc định),
+- Idx trong `installer/app/data/`: `vn_speed_hkt.idx` + `vn_lanes_hkt.idx` (mặc định),
   và `vn_speed_waze.idx` + `vn_lanes_waze.idx` nếu có. Nguồn nào thiếu 1 trong 2 file thì bị bỏ qua.
 
 ## Chạy

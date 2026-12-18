@@ -29,7 +29,7 @@ daemon riêng, không còn autorun.
 ## Dựng index (tùy chọn)
 
 ```bash
-python3 -I scripts/build_index.py <geojson> --source waze|hkt --speed-out installer/app/vn_speed_<nguồn>.idx --lanes-out installer/app/vn_lanes_<nguồn>.idx   # mỗi nguồn build 1 lần ra cả tốc độ + làn
+python3 -I scripts/build_index.py <geojson> --source waze|hkt --speed-out installer/app/data/vn_speed_<nguồn>.idx --lanes-out installer/app/data/vn_lanes_<nguồn>.idx   # mỗi nguồn build 1 lần ra cả tốc độ + làn
 ```
 
 ## Build
@@ -38,7 +38,7 @@ python3 -I scripts/build_index.py <geojson> --source waze|hkt --speed-out instal
 make so        # .so ARMv7 (Docker image hud_osm-m3-builder, glibc 2.11) -> build/so/
 make lanetest  # lanetest tĩnh musl (muslcc/x86_64:armv7l-linux-musleabihf)
 make host      # splimd_host native để test
-make payload   # chép .so + lanetest + settings-row.sh vào installer/app/ + checksums.txt
+make payload   # chép .so + lanetest + settings-row.sh vào installer/app/{bin,scripts,data,...} + checksums.txt (+ installer/lib/checksums.txt)
 ```
 
 Xe dùng glibc 2.11 / libstdc++ 6.0.14 nên `.so` không được dùng symbol mới hơn
@@ -47,8 +47,8 @@ GLIBC_2.4 / GLIBCXX_3.4.11 (không `std::chrono`, `cv.wait_for`).
 ## Test trên máy dev
 
 ```bash
-build/splimd_host installer/app/vn_speed_waze.idx --check          # validate idx
-build/splimd_host installer/app/vn_speed_waze.idx --stdin < track.nmea   # in "val=.. mode=.."
+build/splimd_host installer/app/data/vn_speed_waze.idx --check          # validate idx
+build/splimd_host installer/app/data/vn_speed_waze.idx --stdin < track.nmea   # in "val=.. mode=.."
 ```
 
 ## Cài lên xe

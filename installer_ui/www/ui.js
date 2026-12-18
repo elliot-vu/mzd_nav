@@ -110,8 +110,7 @@
         var ok = s.state === 'done', b = $('b-reboot'), e = $('b-exit2'), rb = ok && (s.action === 'install' || s.action === 'update' || s.action === 'uninstall');
         var lbl = { install: 'Install', update: 'Update', uninstall: 'Uninstall', logs: 'Save Logs' }[s.action] || 'Operation';
         $('d-ic').className = 'iu-bigic ' + (ok ? 'ok' : 'err');
-        $('d-ic').innerHTML = ok ? '<svg width="60" height="60" viewBox="0 0 64 64"><path d="M14 34l12 12 24-28" fill="none" stroke="#4cd27a" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-            : '<svg width="56" height="56" viewBox="0 0 64 64"><path d="M16 16l32 32M48 16L16 48" fill="none" stroke="#ff6b6b" stroke-width="6" stroke-linecap="round"/></svg>';
+        $('d-ic').innerHTML = '<span class="iu-g-' + (ok ? 'ok' : 'err') + '"></span>';
         $('d-h').innerHTML = esc(ok ? lbl + ' complete' : lbl + ' failed');
         $('d-p').innerHTML = esc(s.msg || (ok ? 'You can remove the USB drive.' : 'Check logs/ on the USB drive. Nothing was rebooted.'));
         if (s.started && s.total >= 0 && s.action) { $('d-p').innerHTML = esc((s.msg || '') + '  Started ' + s.started + ' \u00b7 took ' + Math.floor(s.total / 60) + ':' + ((s.total % 60) < 10 ? '0' : '') + (s.total % 60)); }

@@ -167,10 +167,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8787)
     ap.add_argument("--host-bin", default="build/splimd_host")
-    ap.add_argument("--hkt-speed", default="installer/app/vn_speed_hkt.idx")
-    ap.add_argument("--hkt-lanes", default="installer/app/vn_lanes_hkt.idx")
-    ap.add_argument("--waze-speed", default="installer/app/vn_speed_waze.idx")
-    ap.add_argument("--waze-lanes", default="installer/app/vn_lanes_waze.idx")
+    ap.add_argument("--hkt-speed", default="installer/app/data/vn_speed_hkt.idx")
+    ap.add_argument("--hkt-lanes", default="installer/app/data/vn_lanes_hkt.idx")
+    ap.add_argument("--waze-speed", default="installer/app/data/vn_speed_waze.idx")
+    ap.add_argument("--waze-lanes", default="installer/app/data/vn_lanes_waze.idx")
     a = ap.parse_args()
 
     if not os.path.exists(a.host_bin):

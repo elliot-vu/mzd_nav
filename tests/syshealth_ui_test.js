@@ -9,6 +9,8 @@ var fails = 0;
 function ck(c, m) { if (!c) { fails++; console.log('FAIL: ' + m); } }
 ck(!/\b(let|const)\b|=>/.test(SRC), 'ES5 only (no let/const/arrow)');
 ck(!/linear-gradient|box-shadow|animation|transition|[^-]transform|rgba/.test(CSS.replace(/\/\*[\s\S]*?\*\//g, '')), 'CSS flat: no gradient/shadow/animation/transition/transform/rgba');
+ck(!/radius|svg/.test(CSS.replace(/\/\*[\s\S]*?\*\//g, '')), 'CSS: no border-radius, no svg rules');
+ck(!/<svg|createElementNS|\bsvg\b/i.test(SRC.replace(/\/\*[\s\S]*?\*\//g, '')), 'JS: no SVG');
 
 function Node(tag) { this.tagName = tag; this.childNodes = []; this.parentNode = null; this.style = {}; this.className = ''; this.attrs = {}; this._h = ''; this.nodeType = 1; this.writes = 0; }
 Node.prototype.appendChild = function (c) { c.parentNode = this; this.childNodes.push(c); return c; };
@@ -73,20 +75,34 @@ ck(T.reveal(400, 30, 48, lay.total) === 30, 'reveal up');
 ctx.SysHealth.open();
 var root = doc.body.childNodes[0], body = root.childNodes[1];
 var cards = body.getElementsByClassName('sh-card');
-ck(cards.length === SVCS.length, 'one card per service (' + cards.length + ')');
+ck(cards.length === 4 && body.getElementsByClassName('sh-track').length === 0, 'fixed PAGE slots, no track (' + cards.length + ')');
 ck(/Nav HUD|Nav/.test(cards[1].innerHTML) && /sh-num/.test(cards[0].innerHTML) && /sh-stat/.test(cards[3].innerHTML), 'cards have content');
-ck(/—/.test(cards[7].innerHTML), 'missing fields show em dash');
-ck(/Not running/.test(cards[4].innerHTML), 'down card status');
 var w0 = cards[0].writes;
 timers[0]();   /* poll */
-ck(body.getElementsByClassName('sh-card')[0] === cards[0] && cards[0].writes === w0, 'poll with identical data touches no card node');
+ck(cards[0].writes === w0, 'poll with identical data touches no slot node');
 SVCS[2].mode.limit = 60; timers[0]();
-ck(/>60</.test(cards[2].innerHTML) && cards[0].writes === w0, 'poll updates only the changed card');
-/* focus keeps layout: only class changes, same inline left */
+ck(/>60</.test(cards[2].innerHTML) && cards[0].writes === w0, 'poll updates only the changed slot');
 var left1 = cards[1].attrs.style || '';
 T.key('rotateRight');
 ck(cards[1].className.indexOf('focus') > 0 && cards[0].className.indexOf('focus') < 0, 'focus moves by class');
 ck(cards[1].attrs.style === left1 && !cards[1].style.transform, 'focus does not change position/transform');
+/* scroll to last page: every visible slot shows the right service, slots never move */
+(function () {
+    var lefts = [], k, n = SVCS.length, st, i, sl;
+    for (k = 0; k < 4; k++) { lefts.push(cards[k].attrs.style); }
+    for (k = 0; k < n && T.st().focus !== n - 1; k++) { T.key('rotateRight'); }
+    st = T.st(); ck(st.focus === n - 1 && st.off === n - 4, 'scrolled to last page (focus ' + st.focus + ', off ' + st.off + ')');
+    for (k = 0; k < 4; k++) {
+        i = st.off + k; sl = cards[k];
+        ck(sl.attrs.style === lefts[k] && /^left:\d+px$/.test(sl.attrs.style) && parseInt(sl.attrs.style.slice(5), 10) + 185 <= 778, 'slot ' + k + ' stays inside view');
+        ck(sl.getAttribute('data-i') === String(i), 'slot ' + k + ' maps to service ' + i);
+        ck(sl.innerHTML.indexOf(SVCS[i].label ? SVCS[i].label.slice(0, 3) : SVCS[i].name.slice(0, 3)) >= 0 || /sh-ct/.test(sl.innerHTML), 'slot ' + k + ' has service content');
+        ck(sl.className.indexOf('hide') < 0, 'slot ' + k + ' visible');
+    }
+    ck(cards[3].className.indexOf('focus') > 0 && cards[3].getElementsByClassName('sh-ct').length === 1, 'last slot focused, one header only');
+    for (k = 0; k < n && T.st().focus !== 0; k++) { T.key('rotateLeft'); }
+    ck(T.st().off === 0 && cards[0].getAttribute('data-i') === '0', 'scroll back to first page rewrites slots');
+}());
 T.key('select');
 var s = T.st(); ck(s.view === 'detail' && s.total > 338, 'detail opened, rows overflow (' + s.total + ')');
 var rin = body.getElementsByClassName('sh-rin')[0];
@@ -127,18 +143,28 @@ if (rl.mousedown) {
     ck(ctx.SysHealth._errs.length >= 1 && ctx.SysHealth._errs.length <= 10, '_errs recorded');
     T.fail(null); timers[0]();
     ck(/sh-num/.test(c[3].innerHTML) || c[3].innerHTML.indexOf('render error') < 0, 'card recovers');
-    var bad = 0, all = '', tag = /<(\/?)([a-zA-Z0-9]+)([^>]*?)(\/?)>/g, m, st, h;
+    var all = '';
     for (k = 0; k < c.length; k++) { all += c[k].innerHTML; }
-    ck(/<svg/.test(all), 'cards contain svg');
-    (all.match(/<svg[\s\S]*?<\/svg>/g) || []).forEach(function (x) {
-        st = []; tag.lastIndex = 0; h = 0;
-        if (/\/>/.test(x)) { h = 1; }
-        while ((m = tag.exec(x))) { if (m[1]) { if (st.pop() !== m[2]) { h = 1; } } else if (!m[4]) { st.push(m[2]); } }
-        if (st.length || h) { bad++; }
-    });
-    ck(/<span class="sh-sign"[^>]*img\/sign_\d+\.png/.test(all), 'sign uses png span');
-    ck(!/<text[\s>]/.test(all), 'no svg <text> in cards');
-    ck(bad === 0, 'svg balanced, explicit closing tags (bad ' + bad + ')');
+    ck(/<span class="sh-i[^"]*" style="width:\d+px;height:\d+px;background:url\(apps\/syshealth\/img\/sign_ic_[a-z]+_\d+_[a-z]+_[a-z]+\.png\) no-repeat 0 0/.test(all), 'cards contain png icons (one file each)');
+    ck(!/<svg|<text[\s>]/.test(all), 'no svg/<text> in cards');
+    (function () {
+        var re = /url\(apps\/syshealth\/img\/([A-Za-z0-9_]+\.png)\)/g, m, n = 0, G = ctx.SysHealth._t.laneGlyph, mk, i, OK = ' 00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23 ', cur = {}, want = { 5: '05', 3: '03', 0: '00', 1: '01', 0x23: '23', 0x41: '03', 0x81: '05', 0x0A: '02', 0x18: '06', 0x11: '11', 0x09: '09', 0x25: '05', 0x24: '04', 0x28: '22', 0x0B: '03', 0xFF: '07', 0xC0: '06', 0x60: '22' };
+        while ((m = re.exec(all))) { n++; ck(fs.existsSync(path.join(__dirname, '..', 'apps/syshealth/img', m[1])), 'rendered image exists on disk: ' + m[1]); }
+        ck(n > 5, 'rendered cards reference image files (' + n + ')');
+        for (i = 0; i < 256; i++) { mk = G(i); ck(OK.indexOf(' ' + mk + ' ') >= 0 && ctx.SysHealth._t.laneGlyph(i) === mk, 'laneGlyph(' + i + ') curated: ' + mk); }
+        Object.keys(want).forEach(function (k) { ck(G(Number(k)) === want[k], 'laneGlyph(0x' + Number(k).toString(16) + ') = ' + want[k] + ' got ' + G(Number(k))); });
+    }());
+    ck(/<span class="sh-i sh-sign"[^>]*sign_sg_[rn]_[cfp]_\d+\.png/.test(all), 'sign uses own opaque png');
+    (function () {
+        var sg = ctx.SysHealth._t.sign, h, bgs = ['p', 'f'], i;
+        ck(typeof sg === 'function', 'sign exposed for tests');
+        if (typeof sg !== 'function') { return; }
+        h = sg(50, 32);
+        ck(/width:32px;height:32px;background:url\(apps\/syshealth\/img\/sign_sg_r_p_32\.png\)/.test(h), 'row sign uses 32px variant on row bg: ' + h.slice(0, 120));
+        ck(/sign_sg_n_p_32\.png/.test(sg(0, 32)), 'row sign none uses 32px variant');
+        ck(/width:56px;height:56px;background:url\(apps\/syshealth\/img\/sign_sg_r_c_56\.png\)/.test(sg(50)), 'card sign still 56px');
+        ['sign_sg_r_p_32', 'sign_sg_r_f_32', 'sign_sg_n_p_32', 'sign_sg_n_f_32'].forEach(function (f) { ck(fs.existsSync(path.join(__dirname, '..', 'apps/syshealth/img', f + '.png')), 'row sign file exists: ' + f); });
+    }());
     ck(!/<text[^>]*><\/text>/.test('') && !/\.sh-card\{[^}]*overflow/.test(CSS), 'css: .sh-card has no overflow');
 }());
 
@@ -162,5 +188,73 @@ if (rl.mousedown) {
     o.app = 'backupparking'; ck2.f(); ck(!h.open(), 'app change closes');
     h = mk(null); ck(h.tm.length === 1 && h.open(), 'no framework: only poll timer, stays open');
 })();
+
+/* PNG: tat ca anh trong apps/syshealth/img phai DAC (khong kenh alpha, khong tRNS) va khop bang SPR trong JS */
+(function () {
+    var dir = path.join(__dirname, '..', 'apps/syshealth/img'), files = fs.readdirSync(dir).filter(function (f) { return /\.png$/.test(f); }), sizes = {};
+    function chunks(b) { var o = [], i = 8; while (i + 8 <= b.length) { var n = b.readUInt32BE(i); o.push(b.toString('latin1', i + 4, i + 8)); i += 12 + n; } return o; }
+    ck(files.length >= 4, 'sprite PNGs present (' + files.length + ')');
+    files.forEach(function (f) {
+        var b = fs.readFileSync(path.join(dir, f)), ct = b[25];
+        ck(b.toString('latin1', 1, 4) === 'PNG', f + ' is PNG');
+        ck(ct !== 4 && ct !== 6, f + ' has no alpha channel (color type ' + ct + ')');
+        ck(chunks(b).indexOf('tRNS') < 0, f + ' has no tRNS');
+        sizes[f] = [b.readUInt32BE(16), b.readUInt32BE(20)];
+    });
+    var IMGS = vm.runInNewContext(SRC.match(/\/\*SPR-BEGIN\*\/([\s\S]*?)\/\*SPR-END\*\//)[1] + '; IMGS'), want = {}, nf = 0;
+    function fname(sh, key, n) {
+        var p = key.split('|');
+        return sh === 'icons' ? 'sign_ic_' + n + '_' + p[0] + '_' + p[1] + '_' + p[2] : sh === 'arrows' ? 'sign_ar_' + n + '_' + key : sh === 'lanes' ? 'sign_ln_' + p[0] + '_' + p[1] + '_' + n : 'sign_sg_' + n + '_' + key;
+    }
+    Object.keys(IMGS).forEach(function (sh) {
+        Object.keys(IMGS[sh]).forEach(function (k) {
+            IMGS[sh][k].split(' ').forEach(function (n) {
+                var f = fname(sh, k, n) + '.png', z = Number(k.split('|')[0]);
+                want[f] = 1; nf++;
+                ck(!!sizes[f], 'image exists: ' + f);
+                if (sizes[f]) { ck(sizes[f][0] === z && sizes[f][1] === z, f + ' is ' + z + 'x' + z); }
+            });
+        });
+    });
+    files.forEach(function (f) { ck(want[f] === 1, 'no stray image on disk: ' + f); ck(/^sign_(ic|ar|ln|sg)_/.test(f), f + ' name prefix'); });
+    ck(!/sign_spr_|SPR\.|\bSPR\b\s*=/.test(SRC.replace(/\/\*SPR-(BEGIN|END)\*\//g, '')), 'no sprite-sheet references left');
+    ck(nf === files.length, 'file count matches table (' + nf + ')');
+    /* installer_ui: data-URI PNG cung khong alpha */
+    var ui = fs.readFileSync(path.join(__dirname, '..', 'installer_ui/www/ui.css'), 'utf8'), re = /base64,([A-Za-z0-9+\/=]+)\)/g, m, n = 0;
+    while ((m = re.exec(ui))) { var bb = Buffer.from(m[1], 'base64'); n++; ck(bb[25] !== 4 && bb[25] !== 6 && chunks(bb).indexOf('tRNS') < 0, 'installer_ui icon #' + n + ' opaque'); }
+    ck(n >= 9, 'installer_ui icons embedded (' + n + ')');
+    ck(!/<svg|border-radius/.test(ui + fs.readFileSync(path.join(__dirname, '..', 'installer_ui/www/index.html'), 'utf8') + fs.readFileSync(path.join(__dirname, '..', 'installer_ui/www/ui.js'), 'utf8')), 'installer_ui: no svg, no border-radius');
+}());
+
+/* ao hoa dong chi tiet + khong cap nhat khi an */
+(function () {
+    function mk() {
+        var tm = [], d = { createElement: doc.createElement, createTextNode: doc.createTextNode, getElementById: function () { return null; }, body: new Node('body'), head: new Node('head'), documentElement: new Node('html'), hidden: false, addEventListener: function (t, f) { (d.l = d.l || {})[t] = f; }, removeEventListener: function () {} };
+        var c = { document: d, XMLHttpRequest: X, setTimeout: setTimeout, clearTimeout: clearTimeout, setInterval: function (f, ms) { tm.push({ f: f, ms: ms }); return tm.length; }, clearInterval: function (id) { tm[id - 1] = null; }, console: console };
+        c.window = c; c.addEventListener = function (t, f) { (c.l = c.l || {})[t] = f; }; c.removeEventListener = function () {};
+        vm.createContext(c); vm.runInContext(SRC, c); c.SysHealth.open();
+        return { c: c, d: d, tm: tm };
+    }
+    function total(n) { var t = n.writes || 0, i; for (i = 0; i < n.childNodes.length; i++) { t += total(n.childNodes[i]); } return t; }
+    var h = mk(), T2 = h.c.SysHealth._t, rt = h.d.body.childNodes[0], body = rt.childNodes[1], pool, vis, i, w;
+    T2.key('select');
+    pool = body.getElementsByClassName('sh-rin')[0].childNodes;
+    vis = 0; for (i = 0; i < pool.length; i++) { if (pool[i].className.indexOf('hide') < 0) { vis++; } }
+    ck(pool.length === 14 && vis > 0 && vis < pool.length + 1, 'detail: fixed pool of ' + pool.length + ' row nodes, ' + vis + ' visible');
+    ck(T2.st().total > 338 && vis < 14, 'detail: total rows exceed viewport yet only visible ones are live (' + vis + ')');
+    w = total(rt); T2.key('down'); T2.key('up');
+    ck(total(rt) - w <= 4, 'detail: moving selection writes only the touched rows (' + (total(rt) - w) + ')');
+    T2.pStart(100, 300); T2.pMove(100, 200); T2.pMove(100, 60); T2.pEnd();
+    var firstTxt = ''; for (i = 0; i < pool.length; i++) { if (pool[i].className.indexOf('hide') < 0) { firstTxt += pool[i].innerHTML; } }
+    ck(T2.st().dpx > 100 && firstTxt.indexOf('Status') < 0, 'detail: scrolled window recycles nodes (no first section any more)');
+    /* an: ngung poll + khong ghi DOM; quay lai: ve day du 1 lan */
+    h.d.hidden = true; h.d.l.visibilitychange();
+    ck(h.tm.filter(function (t) { return t; }).every(function (t) { return t.ms !== 2000; }), 'hidden: poll timer stopped');
+    w = total(rt); var bw = body.writes; reply = { services: SVCS }; T2.key('down'); T2.key('down');
+    ck(total(rt) === w && body.writes === bw, 'hidden: no DOM writes while hidden');
+    h.d.hidden = false; h.d.l.visibilitychange();
+    ck(body.writes > bw, 'visible again: one full refresh');
+    ck(h.tm.some(function (t) { return t && t.ms === 2000; }), 'visible again: poll restarted');
+}());
 console.log(fails ? fails + ' FAILED' : 'syshealth_ui_test: all ok');
 process.exit(fails ? 1 : 0);

@@ -29,7 +29,7 @@ BUILD   := build
 APP     := installer/app
 DRUN    := $(DOCKER) run --rm --platform linux/amd64 -v "$(CURDIR)":/work -w /work
 
-.PHONY: all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test usercfg usercfg_host usercfg_test usercfg_smoke navhud _navhud navhud_host navhud_test navhud_smoke drive_assist _drive_assist drive_assist_host da_smoke vm_logic_test vmhud_logic_test cp_logic_test cp_health_test lane_logic_test symcheck btle_svc _btle_svc btle_svc_host btle_smoke health_svc health_svc_host health_logic_test health_smoke apps_test installer_ui installer_ui_host installer_ui_test
+.PHONY: checksums all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test usercfg usercfg_host usercfg_test usercfg_smoke navhud _navhud navhud_host navhud_test navhud_smoke drive_assist _drive_assist drive_assist_host da_smoke vm_logic_test vmhud_logic_test cp_logic_test cp_health_test lane_logic_test symcheck btle_svc _btle_svc btle_svc_host btle_smoke health_svc health_svc_host health_logic_test health_smoke apps_test installer_ui installer_ui_host installer_ui_test
 all: so lanetest host
 
 # ---------------------------------------------------------------- .so (chạy trong container)
@@ -395,40 +395,46 @@ test: apps_test installer_ui_test core_test lane_test match_test hud_logic_test 
 # ---------------------------------------------------------------- payload cho bộ cài USB
 # Chép sản phẩm build vào installer/app/ rồi tạo lại checksums.txt (md5 size tên) cho các
 # file CÓ MẶT. Index (vn_speed_waze.idx) do scripts/build_index.py sinh (cả tốc độ + làn), đặt thủ công vào installer/app/.
-CKSUM_FILES := libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc health_svc installer_ui ui_index.html ui.css ui.js settings-row.sh apps-menu.sh syshealth.js syshealth.css syshealth.html $(notdir $(wildcard apps/syshealth/img/sign_*.png)) vn_speed_waze.idx vn_lanes_waze.idx vn_speed_hkt.idx vn_lanes_hkt.idx
+CKSUM_FILES := bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc bin/installer_ui ui/ui_index.html ui/ui.css ui/ui.js scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.js syshealth/syshealth.css syshealth/syshealth.html $(addprefix syshealth/img/,$(notdir $(wildcard apps/syshealth/img/sign_*.png))) data/vn_speed_waze.idx data/vn_lanes_waze.idx data/vn_speed_hkt.idx data/vn_lanes_hkt.idx
+# Module installer/lib/*.sh nằm trên USB cạnh run.sh (KHÔNG trong app/); checksum riêng installer/lib/checksums.txt.
+LIB_FILES := $(notdir $(wildcard installer/lib/*.sh))
 
 payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc installer_ui
-	@mkdir -p $(APP)
-	cp $(SODIR)/libpatch-blmjcicarplay.so $(APP)/libpatch-blmjcicarplay.so
-	cp $(BTLE_OBJ)/libbtle_shim.so $(APP)/libbtle_shim.so
-	cp $(BUILD)/usercfg $(APP)/usercfg
-	chmod 755 $(APP)/usercfg
-	cp $(BUILD)/navigation_hud_svc $(APP)/navigation_hud_svc
-	chmod 755 $(APP)/navigation_hud_svc
-	cp $(BUILD)/drive_assist_svc $(APP)/drive_assist_svc
-	chmod 755 $(APP)/drive_assist_svc
-	cp $(BUILD)/btle_svc $(APP)/btle_svc
-	chmod 755 $(APP)/btle_svc
-	cp $(BUILD)/health_svc $(APP)/health_svc
-	chmod 755 $(APP)/health_svc
-	cp $(BUILD)/installer_ui $(APP)/installer_ui
-	chmod 755 $(APP)/installer_ui
-	cp installer_ui/www/index.html $(APP)/ui_index.html
-	cp installer_ui/www/ui.css installer_ui/www/ui.js $(APP)/
-	cp scripts/apps-menu.sh $(APP)/apps-menu.sh
-	chmod 755 $(APP)/apps-menu.sh
-	cp apps/syshealth/syshealth.js apps/syshealth/syshealth.css apps/syshealth/syshealth.html $(APP)/
-	cp apps/syshealth/img/sign_*.png $(APP)/
-	cp scripts/settings-row.sh $(APP)/settings-row.sh
-	chmod 755 $(APP)/settings-row.sh
+	@mkdir -p $(APP)/bin $(APP)/scripts $(APP)/ui $(APP)/data $(APP)/syshealth/img
+	cp $(SODIR)/libpatch-blmjcicarplay.so $(APP)/bin/libpatch-blmjcicarplay.so
+	cp $(BTLE_OBJ)/libbtle_shim.so $(APP)/bin/libbtle_shim.so
+	cp $(BUILD)/usercfg $(APP)/bin/usercfg
+	cp $(BUILD)/navigation_hud_svc $(APP)/bin/navigation_hud_svc
+	cp $(BUILD)/drive_assist_svc $(APP)/bin/drive_assist_svc
+	cp $(BUILD)/btle_svc $(APP)/bin/btle_svc
+	cp $(BUILD)/health_svc $(APP)/bin/health_svc
+	cp $(BUILD)/installer_ui $(APP)/bin/installer_ui
+	chmod 755 $(APP)/bin/*
+	cp installer_ui/www/index.html $(APP)/ui/ui_index.html
+	cp installer_ui/www/ui.css installer_ui/www/ui.js $(APP)/ui/
+	cp scripts/apps-menu.sh $(APP)/scripts/apps-menu.sh
+	cp scripts/settings-row.sh $(APP)/scripts/settings-row.sh
+	chmod 755 $(APP)/scripts/*.sh
+	cp apps/syshealth/syshealth.js apps/syshealth/syshealth.css apps/syshealth/syshealth.html $(APP)/syshealth/
+	rm -f $(APP)/syshealth/img/*.png
+	cp apps/syshealth/img/sign_*.png $(APP)/syshealth/img/
+	@$(MAKE) --no-print-directory checksums
+	@cat $(APP)/checksums.txt
+
+# Chỉ tạo lại checksums (app/checksums.txt + lib/checksums.txt) từ file hiện có, không build.
+checksums:
 	@md5() { if command -v md5sum >/dev/null 2>&1; then md5sum "$$1" | cut -d' ' -f1; else md5 -q "$$1"; fi; }; \
 	 CK=$(APP)/checksums.txt; \
 	 printf '' > $$CK; \
 	 for f in $(CKSUM_FILES); do \
 	   [ -f "$(APP)/$$f" ] || continue; \
 	   echo "$$(md5 "$(APP)/$$f") $$(wc -c < "$(APP)/$$f" | tr -d ' ') $$f" >> $$CK; \
+	 done; \
+	 LK=installer/lib/checksums.txt; printf '' > $$LK; \
+	 for f in $(LIB_FILES); do \
+	   echo "$$(md5 "installer/lib/$$f") $$(wc -c < "installer/lib/$$f" | tr -d ' ') $$f" >> $$LK; \
 	 done
-	@cat $(APP)/checksums.txt
+
 
 # ---------------------------------------------------------------- btle_shim (LD_PRELOAD vào bds)
 # C99 thuần + pthread/dl, không -lrt (đồng hồ bằng syscall). Nguồn: tools/btle_shim/.

@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=800,initial-scale=1"><title>Mazda HUD Installer</title>
+<link rel="stylesheet" href="ui.css?t=__TOKEN__"></head>
+<body>
+<div id="iu" data-t="__TOKEN__">
+  <div class="iu-title"><span class="iu-logo"></span><span class="iu-name">Mazda HUD</span><span class="iu-sub">CarPlay HUD &middot; Speed Limit &middot; Lane Guide</span><span id="iu-pill" class="iu-pill"><i class="iu-dot"></i><b id="iu-pilltxt">Starting</b></span></div>
+
+  <div id="s-wait" class="iu-scr on"><div class="iu-center"><div id="wait-spin" class="iu-spin big"></div><div class="iu-h2">Starting installer&hellip;</div></div></div>
+
+  <div id="s-menu" class="iu-scr">
+    <div class="iu-lead">What would you like to do?</div>
+    <div id="c-install" class="iu-card" data-act="install"><div class="iu-ic"><span class="iu-g-install"></span></div><div class="iu-ct" id="t-install">Install</div><div class="iu-cd" id="d-install">Install the HUD and Speed Limit mod</div></div>
+    <div id="c-uninstall" class="iu-card" data-act="confirm"><div class="iu-ic"><span class="iu-g-uninstall"></span></div><div class="iu-ct">Uninstall</div><div class="iu-cd">Remove everything and restore Settings</div></div>
+    <div id="c-logs" class="iu-card" data-act="logs"><div class="iu-ic"><span class="iu-g-logs"></span></div><div class="iu-ct">Save Logs</div><div class="iu-cd">Copy diagnostics to the USB drive</div></div>
+    <div class="iu-foot"><span class="iu-hint">Turn the knob or tap to choose, press to confirm</span><span id="b-exit" class="iu-btn" data-act="exit">Exit</span></div>
+  </div>
+
+  <div id="s-confirm" class="iu-scr">
+    <div class="iu-center"><div class="iu-bigic warn"><span class="iu-g-warn"></span></div>
+    <div class="iu-h1">Uninstall Mazda HUD?</div>
+    <div class="iu-p">This removes the HUD library, all services, the Settings rows and the System Health app. The car reboots afterwards.</div>
+    <div class="iu-btns"><span id="b-cancel" class="iu-btn" data-act="cancel">Cancel</span><span id="b-doun" class="iu-btn warn" data-act="uninstall">Uninstall</span></div></div>
+  </div>
+
+  <div id="s-prog" class="iu-scr">
+    <div class="iu-pl"><div class="iu-pct"><b id="p-num">0</b><i>%</i></div><div class="iu-bar"><div id="p-fill" class="iu-fill"></div></div><div id="p-step" class="iu-step">Preparing&hellip;</div><div id="p-msg" class="iu-pmsg"></div></div>
+    <div class="iu-pr"><div class="iu-sec" id="p-title">Progress</div><div id="p-list"></div></div>
+    <div id="p-log" class="iu-log"></div>
+    <div class="iu-warn">Do not remove the USB drive</div>
+  </div>
+
+  <div id="s-done" class="iu-scr">
+    <div class="iu-center"><div id="d-ic" class="iu-bigic"></div><div id="d-h" class="iu-h1">Done</div><div id="d-p" class="iu-p"></div><div id="d-cd" class="iu-cd2"></div>
+    <div class="iu-btns"><span id="b-reboot" class="iu-btn ok" data-act="reboot">Reboot now</span><span id="b-exit2" class="iu-btn" data-act="exit">Exit</span></div></div>
+  </div>
+</div>
+<script src="ui.js?t=__TOKEN__"></script>
+</body></html>

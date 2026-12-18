@@ -18,8 +18,13 @@ has() { grep -qF -- "$2" "$3" 2>/dev/null && ok || bad "$1: thieu '$2' trong $3"
 hasnt() { grep -qF -- "$2" "$3" 2>/dev/null && bad "$1: con '$2' trong $3" || ok; }
 cnt() { grep -cF -- "$1" "$2" 2>/dev/null; }
 
+LIBSRC="$ROOT/installer/lib"
 sh -n "$RUN" && ok || bad "sh -n run.sh"
 if command -v dash >/dev/null 2>&1; then dash -n "$RUN" && ok || bad "dash -n run.sh"; fi
+for m in "$LIBSRC"/*.sh; do
+    sh -n "$m" && ok || bad "sh -n $m"
+    if command -v dash >/dev/null 2>&1; then dash -n "$m" && ok || bad "dash -n $m"; fi
+done
 
 DP="$SB/data_persist"; JCI="$SB/jci"; ETC="$SB/etc"; USB="$SB/usb"
 HOOK="$DP/cp-hud-mod/libpatch-blmjcicarplay.so"
@@ -41,8 +46,20 @@ SHIM
 sed -e "s#/data_persist#$DP#g" -e "s#/jci/sm#$JCI/sm#g" -e "s#/jci/gui#$JCI/gui#g" \
     -e "s#/jci/tools#$JCI/tools#g" -e "s#/etc/devmgr#$ETC/devmgr#g" -e "s#/tmp/#$SB/tmp/#g" "$RUN"
 } > "$USB/run.sh"
+# lib/*.sh: cung bo sed duong dan (module nam tren USB canh run.sh); checksums.txt cua lib tinh lai sau moi lan sua
+libsums() { : > "$USB/lib/checksums.txt"; for m in "$USB"/lib/*.sh; do
+    printf '%s %s %s\n' "$(md5sum "$m" | awk '{print $1}')" "$(wc -c < "$m" | tr -d ' ')" "$(basename "$m")" >> "$USB/lib/checksums.txt"; done; }
+mklib() {
+    rm -rf "$USB/lib"; mkdir -p "$USB/lib"
+    for m in "$LIBSRC"/*.sh; do
+        sed -e "s#/data_persist#$DP#g" -e "s#/jci/sm#$JCI/sm#g" -e "s#/jci/gui#$JCI/gui#g" \
+            -e "s#/jci/tools#$JCI/tools#g" -e "s#/etc/devmgr#$ETC/devmgr#g" -e "s#/tmp/#$SB/tmp/#g" "$m" > "$USB/lib/$(basename "$m")"
+    done
+    libsums
+}
+mklib
 REBOOT_LOG="$SB/reboots"; export REBOOT_LOG
-grep -q "$DP" "$USB/run.sh" && ok || bad "sed sandbox"
+grep -q "$DP" "$USB/lib/common.sh" && ok || bad "sed sandbox"
 
 # ---------- fixture he thong
 mkconf() {
@@ -69,24 +86,26 @@ mksys() {
     rm -rf "$USB/logs" "$SB/reboots" "$SB/tmp/mazda-hud-installer.lock"
 }
 mkpayload() {
-    rm -rf "$USB/app"; mkdir -p "$USB/app"
-    echo "fake-hud-so-v1" > "$USB/app/libpatch-blmjcicarplay.so"
-    echo "fake-btle-so-v1" > "$USB/app/libbtle_shim.so"
-    printf '#!/bin/sh\necho fake-usercfg-v1\n' > "$USB/app/usercfg"
-    printf '#!/bin/sh\necho fake-navhud-v1\n' > "$USB/app/navigation_hud_svc"
-    printf '#!/bin/sh\necho fake-da-v1\n' > "$USB/app/drive_assist_svc"
-    printf '#!/bin/sh\necho fake-bs-v1\n' > "$USB/app/btle_svc"
-    printf '#!/bin/sh\necho fake-hs-v1\n' > "$USB/app/health_svc"
-    cp "$SETROW" "$USB/app/settings-row.sh"
-    cp "$(dirname "$SETROW")/apps-menu.sh" "$USB/app/apps-menu.sh"
-    for g in js css html; do echo "fake-syshealth-$g" > "$USB/app/syshealth.$g"; done
-    echo fake-png > "$USB/app/sign_44.png"; echo fake-png2 > "$USB/app/sign_none_44.png"
-    head -c 4096 /dev/zero > "$USB/app/vn_speed_waze.idx"
-    echo lanes > "$USB/app/vn_lanes_waze.idx"
+    rm -rf "$USB/app"; mkdir -p "$USB/app/bin" "$USB/app/scripts" "$USB/app/syshealth/img" "$USB/app/ui" "$USB/app/data"
+    echo "fake-hud-so-v1" > "$USB/app/bin/libpatch-blmjcicarplay.so"
+    echo "fake-btle-so-v1" > "$USB/app/bin/libbtle_shim.so"
+    printf '#!/bin/sh\necho fake-usercfg-v1\n' > "$USB/app/bin/usercfg"
+    printf '#!/bin/sh\necho fake-navhud-v1\n' > "$USB/app/bin/navigation_hud_svc"
+    printf '#!/bin/sh\necho fake-da-v1\n' > "$USB/app/bin/drive_assist_svc"
+    printf '#!/bin/sh\necho fake-bs-v1\n' > "$USB/app/bin/btle_svc"
+    printf '#!/bin/sh\necho fake-hs-v1\n' > "$USB/app/bin/health_svc"
+    cp "$SETROW" "$USB/app/scripts/settings-row.sh"
+    cp "$(dirname "$SETROW")/apps-menu.sh" "$USB/app/scripts/apps-menu.sh"
+    for g in js css html; do echo "fake-syshealth-$g" > "$USB/app/syshealth/syshealth.$g"; done
+    echo fake-png > "$USB/app/syshealth/img/sign_44.png"; echo fake-png2 > "$USB/app/syshealth/img/sign_none_44.png"
+    head -c 4096 /dev/zero > "$USB/app/data/vn_speed_waze.idx"
+    echo lanes > "$USB/app/data/vn_lanes_waze.idx"
     : > "$USB/app/checksums.txt"
-    for f in libpatch-blmjcicarplay.so libbtle_shim.so usercfg navigation_hud_svc drive_assist_svc btle_svc health_svc settings-row.sh apps-menu.sh syshealth.js syshealth.css syshealth.html sign_44.png sign_none_44.png vn_speed_waze.idx vn_lanes_waze.idx; do
+    for f in bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.js syshealth/syshealth.css syshealth/syshealth.html syshealth/img/sign_44.png syshealth/img/sign_none_44.png data/vn_speed_waze.idx data/vn_lanes_waze.idx; do
         printf '%s %s %s\n' "$(md5sum "$USB/app/$f" | awk '{print $1}')" "$(wc -c < "$USB/app/$f" | tr -d ' ')" "$f" >> "$USB/app/checksums.txt"
     done
+    # file phang cu tu ban USB cu (stale) phai bi bo qua: khong duoc doc/cai
+    echo stale-flat > "$USB/app/usercfg"; echo stale-flat > "$USB/app/vn_speed_waze.idx"; echo stale > "$USB/app/sign_99.png"
 }
 runit() { # $1 = lua chon menu; tra ve rc; log: $USB/logs/<mode>.log
     printf '%s\n' "$1" | sh "$USB/run.sh" >"$SB/stdout.txt" 2>"$SB/stderr.txt" </dev/stdin; return $?
@@ -143,21 +162,21 @@ for c in sm.conf sm_WCP.conf; do
 done
 has "NaviSupported TRUE" '<value>TRUE</value>' "$ETC/devmgr_config_master.xml"
 [ -f "$DP/devmgr_config_master.xml.bak_precphud" ] && ok || bad "thieu backup master"
-cmp -s "$USB/app/libpatch-blmjcicarplay.so" "$HOOK" && ok || bad ".so khong duoc cai"
-cmp -s "$USB/app/libbtle_shim.so" "$DP/btle_shim/libbtle_shim.so" && ok || bad "btle shim khong duoc cai"
-for f in vn_speed_waze.idx vn_lanes_waze.idx settings-row.sh; do
-    cmp -s "$USB/app/$f" "$DP/splimd/$f" && ok || bad "payload $f khong duoc chep"
+cmp -s "$USB/app/bin/libpatch-blmjcicarplay.so" "$HOOK" && ok || bad ".so khong duoc cai"
+cmp -s "$USB/app/bin/libbtle_shim.so" "$DP/btle_shim/libbtle_shim.so" && ok || bad "btle shim khong duoc cai"
+for f in data/vn_speed_waze.idx data/vn_lanes_waze.idx scripts/settings-row.sh; do
+    cmp -s "$USB/app/$f" "$DP/splimd/${f##*/}" && ok || bad "payload $f khong duoc chep"
 done
 [ ! -e "$DP/splimd/vn_speed_hkt.idx" ] && ok || bad "optional vang thi khong duoc tao"
-cmp -s "$USB/app/usercfg" "$DP/usercfg/usercfg" && ok || bad "usercfg binary khong duoc cai"
+cmp -s "$USB/app/bin/usercfg" "$DP/usercfg/usercfg" && ok || bad "usercfg binary khong duoc cai"
 [ -x "$DP/usercfg/usercfg" ] && ok || bad "usercfg khong executable"
-cmp -s "$USB/app/navigation_hud_svc" "$DP/navigation_hud_svc/navigation_hud_svc" && ok || bad "navhud binary khong duoc cai"
+cmp -s "$USB/app/bin/navigation_hud_svc" "$DP/navigation_hud_svc/navigation_hud_svc" && ok || bad "navhud binary khong duoc cai"
 [ -x "$DP/navigation_hud_svc/navigation_hud_svc" ] && ok || bad "navhud khong executable"
-cmp -s "$USB/app/drive_assist_svc" "$DP/drive_assist_svc/drive_assist_svc" && ok || bad "da binary khong duoc cai"
+cmp -s "$USB/app/bin/drive_assist_svc" "$DP/drive_assist_svc/drive_assist_svc" && ok || bad "da binary khong duoc cai"
 [ -x "$DP/drive_assist_svc/drive_assist_svc" ] && ok || bad "da khong executable"
-cmp -s "$USB/app/btle_svc" "$DP/btle_svc/btle_svc" && ok || bad "bs binary khong duoc cai"
+cmp -s "$USB/app/bin/btle_svc" "$DP/btle_svc/btle_svc" && ok || bad "bs binary khong duoc cai"
 [ -x "$DP/btle_svc/btle_svc" ] && ok || bad "bs khong executable"
-cmp -s "$USB/app/health_svc" "$DP/health_svc/health_svc" && ok || bad "hs binary khong duoc cai"
+cmp -s "$USB/app/bin/health_svc" "$DP/health_svc/health_svc" && ok || bad "hs binary khong duoc cai"
 [ -x "$DP/health_svc/health_svc" ] && ok || bad "hs khong executable"
 [ ! -e "$DP/splimd/health_svc" ] && [ ! -e "$DP/splimd/syshealth.js" ] && ok || bad "hs/gui khong duoc nam trong splimd"
 [ -f "$DP/splimd/apps-menu.sh" ] && ok || bad "apps-menu.sh phai nam trong splimd"
@@ -208,19 +227,19 @@ cmp -s "$SB/orig.conf" "$DP/sm.conf.bak_precphud" && ok || bad "reinstall: backu
 [ -f "$SB/reboots" ] && ok || bad "reinstall khong reboot"
 has "log update" "update finished" "$USB/logs/update.log"
 # cap nhat payload moi -> .so moi duoc chep
-echo "fake-hud-so-v2" > "$USB/app/libpatch-blmjcicarplay.so"
-sed '/libpatch-blmjcicarplay.so$/d' "$USB/app/checksums.txt" > "$SB/ck"
-printf '%s %s %s\n' "$(md5sum "$USB/app/libpatch-blmjcicarplay.so" | awk '{print $1}')" "$(wc -c < "$USB/app/libpatch-blmjcicarplay.so" | tr -d ' ')" libpatch-blmjcicarplay.so >> "$SB/ck"
+echo "fake-hud-so-v2" > "$USB/app/bin/libpatch-blmjcicarplay.so"
+sed '/bin\/libpatch-blmjcicarplay.so$/d' "$USB/app/checksums.txt" > "$SB/ck"
+printf '%s %s %s\n' "$(md5sum "$USB/app/bin/libpatch-blmjcicarplay.so" | awk '{print $1}')" "$(wc -c < "$USB/app/bin/libpatch-blmjcicarplay.so" | tr -d ' ')" bin/libpatch-blmjcicarplay.so >> "$SB/ck"
 cp "$SB/ck" "$USB/app/checksums.txt"
 runit 1; eq "update payload moi rc" "$?" 0
-cmp -s "$USB/app/libpatch-blmjcicarplay.so" "$HOOK" && ok || bad ".so khong duoc cap nhat"
+cmp -s "$USB/app/bin/libpatch-blmjcicarplay.so" "$HOOK" && ok || bad ".so khong duoc cap nhat"
 eq "update: hook van x1" "$(cnt "$HOOK" "$JCI/sm/sm.conf")" 1
-printf '#!/bin/sh\necho fake-usercfg-v2\n' > "$USB/app/usercfg"
-sed '/ usercfg$/d' "$USB/app/checksums.txt" > "$SB/ck"
-printf '%s %s %s\n' "$(md5sum "$USB/app/usercfg" | awk '{print $1}')" "$(wc -c < "$USB/app/usercfg" | tr -d ' ')" usercfg >> "$SB/ck"
+printf '#!/bin/sh\necho fake-usercfg-v2\n' > "$USB/app/bin/usercfg"
+sed '/ bin\/usercfg$/d' "$USB/app/checksums.txt" > "$SB/ck"
+printf '%s %s %s\n' "$(md5sum "$USB/app/bin/usercfg" | awk '{print $1}')" "$(wc -c < "$USB/app/bin/usercfg" | tr -d ' ')" bin/usercfg >> "$SB/ck"
 cp "$SB/ck" "$USB/app/checksums.txt"
 runit 1; eq "update usercfg moi rc" "$?" 0
-cmp -s "$USB/app/usercfg" "$DP/usercfg/usercfg" && ok || bad "usercfg khong duoc cap nhat"
+cmp -s "$USB/app/bin/usercfg" "$DP/usercfg/usercfg" && ok || bad "usercfg khong duoc cap nhat"
 eq "update usercfg: marker van x2" "$(cnt '<!--usercfg-->' "$JCI/sm/sm.conf")" 2
 
 # =================== 3. Cai de len legacy ===================
@@ -266,24 +285,24 @@ failcase() { # $1 ten ; $2 = ham chuan bi (chay sau mksys/mkpayload)
     [ ! -f "$SB/reboots" ] && ok || bad "$1: khong duoc reboot"
     [ ! -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "$1: lock con sot"
 }
-f_badsum() { echo corrupted-different-size > "$USB/app/libpatch-blmjcicarplay.so"; }
-f_badmd5() { printf 'fake-hud-so-v9' > "$USB/app/libpatch-blmjcicarplay.so"
-             sz=$(wc -c < "$USB/app/libpatch-blmjcicarplay.so" | tr -d ' ')
+f_badsum() { echo corrupted-different-size > "$USB/app/bin/libpatch-blmjcicarplay.so"; }
+f_badmd5() { printf 'fake-hud-so-v9' > "$USB/app/bin/libpatch-blmjcicarplay.so"
+             sz=$(wc -c < "$USB/app/bin/libpatch-blmjcicarplay.so" | tr -d ' ')
              # cung kich thuoc, khac md5
-             head -c "$(grep libpatch "$USB/app/checksums.txt" | awk '{print $2}')" /dev/zero > "$USB/app/libpatch-blmjcicarplay.so"; }
-f_miss_idx() { rm -f "$USB/app/vn_speed_waze.idx"; }
-f_miss_uc()  { rm -f "$USB/app/usercfg"; }
-f_miss_nh()  { rm -f "$USB/app/navigation_hud_svc"; }
-f_miss_da()  { rm -f "$USB/app/drive_assist_svc"; }
-f_miss_bs()  { rm -f "$USB/app/btle_svc"; }
-f_miss_hs()  { rm -f "$USB/app/health_svc"; }
+             head -c "$(grep libpatch "$USB/app/checksums.txt" | awk '{print $2}')" /dev/zero > "$USB/app/bin/libpatch-blmjcicarplay.so"; }
+f_miss_idx() { rm -f "$USB/app/data/vn_speed_waze.idx"; }
+f_miss_uc()  { rm -f "$USB/app/bin/usercfg"; }
+f_miss_nh()  { rm -f "$USB/app/bin/navigation_hud_svc"; }
+f_miss_da()  { rm -f "$USB/app/bin/drive_assist_svc"; }
+f_miss_bs()  { rm -f "$USB/app/bin/btle_svc"; }
+f_miss_hs()  { rm -f "$USB/app/bin/health_svc"; }
 f_foreign_hs() { sed 's#<service name="bds"#<service type="process" name="health_svc" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
 f_foreign_bs() { sed 's#<service name="bds"#<service type="process" name="btle_svc" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
 f_foreign_da() { sed 's#<service name="bds"#<service type="process" name="drive_assist_svc" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
 f_foreign_nh() { sed 's#<service name="bds"#<service type="process" name="navigation_hud_svc" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
 f_foreign_uc() { sed 's#<service name="bds"#<service type="process" name="usercfg" path="/x/other"/>\n    <service name="bds"#' "$JCI/sm/sm.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm.conf"; }
-f_miss_so()  { rm -f "$USB/app/libbtle_shim.so"; }
-f_empty()    { : > "$USB/app/vn_speed_waze.idx"; }
+f_miss_so()  { rm -f "$USB/app/bin/libbtle_shim.so"; }
+f_empty()    { : > "$USB/app/data/vn_speed_waze.idx"; }
 f_foreign()  { sed 's#<environ_var env_name="BAR" env_value="2"/>#<environ_var env_name="LD_PRELOAD" env_value="/other/foreign.so"/>#' "$JCI/sm/sm_WCP.conf" > "$SB/x" && cp "$SB/x" "$JCI/sm/sm_WCP.conf"; }
 f_nomaster() { rm -f "$ETC/devmgr_config_master.xml"; }
 f_twobds()   { cat >> "$JCI/sm/sm.conf" <<'X'
@@ -361,6 +380,7 @@ mksys; mkpayload; runit 1
 before=$(snap); rm -f "$SB/reboots"
 runit 3; eq "save logs rc" "$?" 0
 [ -s "$USB/logs/diag.log" ] && ok || bad "thieu diag.log"
+[ -s "$USB/logs/io_bench.txt" ] && ok || bad "thieu io_bench.txt"
 [ -f "$USB/logs/usercfg_config.txt" ] && ok || bad "thieu usercfg_config.txt"
 [ -f "$USB/logs/usercfg_dir.txt" ] && ok || bad "thieu usercfg_dir.txt"
 [ -f "$USB/logs/usercfg_sm_entry.txt" ] && ok || bad "thieu usercfg_sm_entry.txt"
@@ -392,8 +412,8 @@ progcheck() { # $1 = nhan, $2 = hist, $3 = status
     has "$1: state=done" 'state=done' "$3"
 }
 mksys; mkpayload
-head -c 5242880 /dev/zero > "$USB/app/vn_speed_hkt.idx"   # >4 MB: nhanh copy chunked
-printf '%s %s %s\n' "$(md5sum "$USB/app/vn_speed_hkt.idx" | awk '{print $1}')" 5242880 vn_speed_hkt.idx >> "$USB/app/checksums.txt"
+head -c 5242880 /dev/zero > "$USB/app/data/vn_speed_hkt.idx"   # >4 MB: nhanh copy chunked
+printf '%s %s %s\n' "$(md5sum "$USB/app/data/vn_speed_hkt.idx" | awk '{print $1}')" 5242880 data/vn_speed_hkt.idx >> "$USB/app/checksums.txt"
 PH="$SB/prog.hist"; PS="$SB/prog.status"; rm -f "$PH" "$PS"
 HUD_PROGRESS_HIST="$PH" HUD_PROGRESS_FILE="$PS" runit 1; eq "progress install rc" "$?" 0
 progcheck "install" "$PH" "$PS"
@@ -418,9 +438,9 @@ if [ -x "$UIH" ] && command -v curl >/dev/null && command -v python3 >/dev/null;
     printf '#!/bin/sh\necho "$@" >> "%s/dbus.calls"\nexit 0\n' "$SB" > "$SB/bin/dbus-send"; chmod 755 "$SB/bin/dbus-send"
     printf '#!/bin/sh\nexec tail -f -n 0 "%s/mon.feed"\n' "$SB" > "$SB/bin/dbus-monitor"; chmod 755 "$SB/bin/dbus-monitor"; : > "$SB/mon.feed"
     ( cd "$SB/tmp" && python3 -I -c 'import socket; s=socket.socket(socket.AF_UNIX); s.bind("wayland-0")' ) 2>/dev/null
-    cp "$UIH" "$USB/app/installer_ui"
-    printf '<html><body id="iu" data-t="__TOKEN__"></body></html>\n' > "$USB/app/ui_index.html"; echo "x{}" > "$USB/app/ui.css"; echo "//js" > "$USB/app/ui.js"
-    for f in installer_ui ui_index.html ui.css ui.js; do
+    cp "$UIH" "$USB/app/bin/installer_ui"
+    printf '<html><body id="iu" data-t="__TOKEN__"></body></html>\n' > "$USB/app/ui/ui_index.html"; echo "x{}" > "$USB/app/ui/ui.css"; echo "//js" > "$USB/app/ui/ui.js"
+    for f in bin/installer_ui ui/ui_index.html ui/ui.css ui/ui.js; do
         printf '%s %s %s\n' "$(md5sum "$USB/app/$f" | awk '{print $1}')" "$(wc -c < "$USB/app/$f" | tr -d ' ')" "$f" >> "$USB/app/checksums.txt"
     done
     mkdir -p "$JCI/tools"; rm -f "$SB/jcid.calls" "$SB/jcid.rc"
@@ -428,6 +448,10 @@ if [ -x "$UIH" ] && command -v curl >/dev/null && command -v python3 >/dev/null;
     sed -e 's#^mount() { return 0; }#mount() { [ -z "$MOUNT_DELAY" ] || /bin/sleep "$MOUNT_DELAY"; return 0; }#' \
         -e 's#^sleep() { return 0; }#sleep() { /bin/sleep 0.2; }#' \
         -e "s#/jci/opera#$SB/jcio#g" -e "s#/usr/bin/dbus-send#$SB/bin/dbus-send#g" -e "s#/usr/bin/dbus-monitor#$SB/bin/dbus-monitor#g" "$USB/run.sh" > "$USB/run_ui.sh"
+    # module ui.sh cung tro opera/dbus-send/dbus-monitor ve sandbox (khoi phuc bang mklib sau khi xong 6c)
+    for m in "$USB"/lib/*.sh; do
+        sed -e "s#/jci/opera#$SB/jcio#g" -e "s#/usr/bin/dbus-send#$SB/bin/dbus-send#g" -e "s#/usr/bin/dbus-monitor#$SB/bin/dbus-monitor#g" "$m" > "$m.new" && mv "$m.new" "$m"
+    done; libsums
     grep -q "$SB/jcio" "$USB/run_ui.sh" && ok || bad "6c: sed opera"
     RUI="$USB/run_ui.sh"
     uiport() { # doi port-file cua helper; in "PORT TOKEN"
@@ -495,6 +519,7 @@ if [ -x "$UIH" ] && command -v curl >/dev/null && command -v python3 >/dev/null;
 $J
 EOF
     wait $APID; eq "6c: install rc" "$?" 0
+    mklib   # bo seds opera: cac runit sau day khong duoc khoi UI
     /bin/sleep 1
     eq "6c: guard: khong con dbus-monitor sau exit" "$(gmon)" 0
     eq "6c: popup: khong con process jci-dialog" "$(ps ax 2>/dev/null | grep "[t]ools/jci-dialog --question" | wc -l | tr -d ' ')" 0
@@ -515,8 +540,28 @@ EOF
     [ -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "6c: instance trung xoa khoa nguoi khac"
     kill $LIVE 2>/dev/null; rm -rf "$SB/tmp/mazda-hud-installer.lock"
     rm -f "$USB/run_ui.sh" "$JCI/tools/jci-dialog"; rmdir "$JCI/tools" 2>/dev/null
-    mksys; mkpayload
+    mksys; mkpayload; mklib
 else echo "SKIP 6c: thieu build/installer_ui_host (make installer_ui_host), curl hoac python3"; fi
+
+# =================== 6d. Module lib/*.sh: fail-closed truoc khi doi bat cu thu gi ===================
+mksys; mkpayload; mklib; LS0=$(snap)
+rm -f "$USB/lib/gui.sh"; runit 1; [ "$?" -ne 0 ] && ok || bad "6d: thieu module phai fail"
+has "6d: thong bao thieu module" "lib/gui.sh missing" "$SB/stderr.txt"
+eq "6d: thieu module khong doi he thong" "$(snap)" "$LS0"
+mklib; echo "# tamper" >> "$USB/lib/data.sh"; runit 1; [ "$?" -ne 0 ] && ok || bad "6d: module sua phai fail"
+has "6d: thong bao lech checksum" "lib/data.sh size mismatch" "$SB/stderr.txt"
+eq "6d: module sua khong doi he thong" "$(snap)" "$LS0"
+mklib; sed '2s/^# /#_/' "$USB/lib/data.sh" > "$USB/lib/data.sh.x"; mv "$USB/lib/data.sh.x" "$USB/lib/data.sh"   # cung size, khac md5
+runit 1; [ "$?" -ne 0 ] && ok || bad "6d: module cung size khac md5 phai fail"
+has "6d: thong bao md5" "lib/data.sh md5 mismatch" "$SB/stderr.txt"
+eq "6d: md5 lech khong doi he thong" "$(snap)" "$LS0"
+mklib; rm -f "$USB/lib/checksums.txt"; runit 1; [ "$?" -ne 0 ] && ok || bad "6d: thieu lib/checksums.txt phai fail"
+eq "6d: thieu checksums khong doi he thong" "$(snap)" "$LS0"
+mklib; runit 1; eq "6d: lib nguyen ven -> install rc" "$?" 0
+# file phang cu (stale) trong app/ bi bo qua: khong duoc cai thanh binary
+cmp -s "$DP/usercfg/usercfg" "$USB/app/usercfg" && bad "6d: stale usercfg phang bi cai" || ok
+cmp -s "$DP/usercfg/usercfg" "$USB/app/bin/usercfg" && ok || bad "6d: bin/usercfg khong duoc cai"
+mksys; mkpayload
 
 # =================== 7. Chung song voi MZD Tweaks (footprint gia) ===================
 # MZD Tweaks 2.0.0: /tmp/mnt/data/integration/developer_mode_GuiConfig.js + /data_persist/mzd-tweaks. Ta KHONG duoc dong vao.

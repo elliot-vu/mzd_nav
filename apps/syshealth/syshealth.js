@@ -1,5 +1,5 @@
 /* System Health GUI (ES5, 800x480). Nap boi khoi chen trong systemApp.js; noi chuyen voi health_svc 127.0.0.1:47670.
- * Phim: mui ten/nui xoay di chuyen, Enter/chon = mo/bam, Back (27/8) = lui. Cam ung: cham. Hinh ve = SVG noi tuyen (khong anh/font ngoai). */
+ * Phim: mui ten/nui xoay di chuyen, Enter/chon = mo/bam, Back (27/8) = lui. Cam ung: cham. Hinh ve = PNG sprite dac (khong SVG, khong alpha, khong scale). */
 (function () {
     'use strict';
     var BASE = 'http://127.0.0.1:47670', POLL_MS = 2000, LOG_MS = 4000, PAGE = 4, STEP = 195;
@@ -28,81 +28,87 @@
     function num(v) { var n = Number(v); return (v === undefined || v === '' || isNaN(n)) ? 0 : n; }
     function has(v) { return v !== undefined && v !== ''; }
 
-    /* ---------- SVG ---------- */
-    /* the-cu-the dong tuong minh (khong /> ) de parser non-HTML5 cua Opera cu khong bo sot */
-    function xclose(t) { return String(t).replace(/<(path|rect|circle|line|polyline|polygon|ellipse)\b([^>]*?)\s*\/>/g, '<$1$2></$1>'); }
-    function svg(w, h, vb, inner) { return '<svg xmlns="http://www.w3.org/2000/svg" width="' + Math.round(w) + '" height="' + Math.round(h) + '" viewBox="' + vb + '">' + xclose(inner) + '</svg>'; }
-    var P = {
-        nav: '<path d="M12 3L19 20L12 16L5 20Z" fill="@"/>',
-        road: '<path d="M7 22L10 2M17 22L14 2M12 4V7M12 11V14M12 18V21"/>',
-        bt: '<path d="M7 7L17 17L12 22V2L17 7L7 17"/>',
-        phone: '<rect x="6.5" y="2" width="11" height="20" rx="2.5"/><path d="M12 17.2C9.8 14.6 9.2 13.4 9.2 12.2A2.8 2.8 0 0 1 14.8 12.2C14.8 13.4 14.2 14.6 12 17.2Z"/><circle cx="12" cy="12" r=".9" fill="@"/>',
-        chip: '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3V7M14 3V7M10 17V21M14 17V21M3 10H7M3 14H7M17 10H21M17 14H21"/>',
-        heart: '<path d="M2 12H7L9.5 6L13 18L15.5 12H22"/>',
-        logs: '<path d="M5 6H19M5 11H19M5 16H14"/>',
-        restart: '<path d="M19 12A7 7 0 1 1 16.5 6.7M19 3V8H14"/>',
-        ack: '<path d="M4 13L9.5 18.5L20 6.5"/>',
-        back: '<path d="M10 5L3.5 12L10 19M4 12H21"/>',
-        raw: '<path d="M8 6L3 12L8 18M16 6L21 12L16 18"/>',
-        tiles: '<rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/>',
-        gps: '<path d="M12 22C6 15 5 12 5 9.5A7 7 0 0 1 19 9.5C19 12 18 15 12 22Z"/><circle cx="12" cy="9.5" r="2.5"/>',
-        lane: '<path d="M12 21V8M7 12L12 6L17 12"/>',
-        sw: '<path d="M4 8H20M4 16H20"/>',
-        car: '<path d="M3 15V11L5.5 6H18.5L21 11V15M3 15H21M3 15V18H6V15M18 15V18H21V15"/><circle cx="7.5" cy="12" r="1" fill="@"/><circle cx="16.5" cy="12" r="1" fill="@"/>'
-    };
-    (function () { var g = '<circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="6.6"/>', i; for (i = 0; i < 8; i++) { g += '<path d="M12 2.5V5.4" transform="rotate(' + (i * 45) + ' 12 12)"/>'; } P.gear = g; P.clock = '<circle cx="12" cy="12" r="9"/><path d="M12 7V12L15.5 14"/>'; }());
-    function icon(name, size, c, sw) {
-        var b = (P[name] || '').split('@').join(c);
-        return svg(size, size, '0 0 24 24', '<g fill="none" stroke="' + c + '" stroke-width="' + (sw || 2) + '" stroke-linecap="round" stroke-linejoin="round">' + b + '</g>');
+    /* ---------- hinh: PNG sprite DAC (RGB, khong alpha), sinh boi scripts/gen_icon_png.py ----------
+       Moi nen (card c / card focus f / the t / trang p / nut b,bf,bw,bwf,bo / chip ch) co 1 bien the; JS chon theo nen hien tai.
+       Khong SVG, khong scale, khong border-radius (nhu GUI goc Mazda). */
+    /*SPR-BEGIN*/
+    var IMGS = {icons:{'123|green|c':'heart','123|green|f':'heart','123|grey|c':'heart','123|grey|f':'heart','123|red|c':'heart','123|red|f':'heart','123|yellow|c':'heart','123|yellow|f':'heart','14|dim|ch':'road gps ack','14|ok|bo':'road gps ack','20|dim|f':'nav road bt phone chip heart logs restart ack gps lane sw car clock','20|dim|p':'nav road bt phone chip heart logs restart ack gps lane sw car clock','20|green|t':'nav road bt phone chip heart gear','20|grey|t':'nav road bt phone chip heart gear','20|red|t':'nav road bt phone chip heart gear','20|yellow|t':'nav road bt phone chip heart gear','22|btn|b':'back logs raw tiles','22|btn|bf':'logs raw tiles','22|btn|bo':'ack','22|btn|bw':'restart','22|btn|bwf':'restart','43|blue|c':'bt','43|blue|f':'bt','43|gblue|c':'bt','43|gblue|f':'bt','49|off|c':'road','49|off|f':'road','78|off|c':'nav road bt phone chip gear heart','78|off|f':'nav road bt phone chip gear heart','92|bad|c':'chip','92|bad|f':'chip','92|ok|c':'chip','92|ok|f':'chip'},arrows:{'34':'none dest uL uR tL tR r-150 r-120 r-90 r-60 r-30 r0 r30 r60 r90 r120 r150 o0 o30 o60 o90 o120 o150 o180 o210 o240 o270 o300 o330','56':'none r0','88':'none dest uL uR tL tR r-150 r-120 r-90 r-60 r-30 r0 r30 r60 r90 r120 r150 o0 o30 o60 o90 o120 o150 o180 o210 o240 o270 o300 o330'},lanes:{'24|off':'00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23','24|on':'00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23','28|off':'00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23','28|on':'00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23'},signs:{'32':'r_f r_p n_f n_p','56':'r_c r_f n_c n_f'}};
+/*SPR-END*/
+    var IMGDIR = 'apps/syshealth/img/';
+    /* moi anh = 1 file PNG rieng, hien o kich thuoc nguyen (background-position 0 0); IMGS liet ke file nao co that (bang sinh boi scripts/gen_icon_png.py) */
+    function imgFile(sh, key, name) {
+        var p = key.split('|');
+        return sh === 'icons' ? 'sign_ic_' + name + '_' + p[0] + '_' + p[1] + '_' + p[2] : sh === 'arrows' ? 'sign_ar_' + name + '_' + key
+            : sh === 'lanes' ? 'sign_ln_' + p[0] + '_' + p[1] + '_' + name : 'sign_sg_' + name + '_' + key;
     }
-    /* bien toc do: PNG anti-aliased dung kich thuoc nguyen (apps/syshealth/img, sinh boi scripts/gen_sign_png.py) + so la text HTML.
-       Kich thuoc PHAI thuoc SIGN_SIZES (62/69, 44/49, 48/54, 32); khong scale de Opera khong bi rang cua. */
-    var SIGN_SIZES = [32, 44, 48, 49, 54, 62, 69];
+    function spr(sh, key, name, extra, inner) {
+        var T = IMGS[sh], z;
+        if (!T || !T[key] || (' ' + T[key] + ' ').indexOf(' ' + name + ' ') < 0) { return ''; }
+        z = Number(key.split('|')[0]);
+        return '<span class="sh-i' + (extra && extra.cls ? ' ' + extra.cls : '') + '" style="width:' + z + 'px;height:' + z + 'px;background:url(' + IMGDIR + imgFile(sh, key, name) + '.png) no-repeat 0 0' + (extra && extra.css ? ';' + extra.css : '') + '">' + (inner || '') + '</span>';
+    }
+    /* nen hien tai khi dung HTML (c card, f card focus, t tile, p trang, b/bf/bw/bwf/bo nut, ch chip); icon/bien toc do chon bien the theo nen */
+    var BGC = 'c', IXD = null;
+    var FGMAP = { '#4cd27a': ['green'], '#f0b43c': ['yellow'], '#ff6b6b': ['red'], '#6b7076': ['grey'], '#9aa0a6': ['grey'], '#3fb950': ['ok', 'green'], '#f85149': ['bad', 'red'], '#8b949e': ['dim'], '#6e7681': ['gblue', 'dim'], '#58a6ff': ['blue'], '#484f58': ['off'], '#e6e6e6': ['btn'], '#e6edf3': ['btn'] };
+    function iconIndex() {
+        var k, p, o = {};
+        if (IXD) { return IXD; }
+        for (k in IMGS.icons) { if (IMGS.icons.hasOwnProperty(k)) { p = k.split('|'); (o[p[1] + '|' + p[2]] = o[p[1] + '|' + p[2]] || []).push({ k: k, z: Number(p[0]), n: ' ' + IMGS.icons[k] + ' ' }); } }
+        IXD = o; return o;
+    }
+    function icon(name, size, fg) {
+        var f = FGMAP[fg] || ['grey', 'dim'], i, j, l, best = null, ix = iconIndex();
+        for (i = 0; i < f.length && !best; i++) {
+            l = ix[f[i] + '|' + BGC] || [];
+            for (j = 0; j < l.length; j++) { if (l[j].n.indexOf(' ' + name + ' ') >= 0 && (!best || Math.abs(l[j].z - size) < Math.abs(best.z - size))) { best = l[j]; } }
+        }
+        return best ? spr('icons', best.k, name) : '';
+    }
+    function chipIcon(name, on) { var o = BGC, r; BGC = on ? 'bo' : 'ch'; r = icon(name, 14, on ? '#3fb950' : '#8b949e'); BGC = o; return r; }
+    function nearest(list, z) { var i, best = list[0]; z = Math.round(z); for (i = 0; i < list.length; i++) { if (Math.abs(list[i] - z) < Math.abs(best - z)) { best = list[i]; } } return best; }
+    /* bien toc do: sprite nen phang (bg = c|f|p) + so la text HTML */
+    var SIGN_Z = 56, SIGN_ROW_Z = 32;   /* 56 cho the (nen c/f); 32 cho hang chi tiet (nen p/f) */
     function sign(limit, size) {
-        var n = num(limit), z = Math.round(size), i, best = SIGN_SIZES[0], none = (n < 5 || n > 200), fs, css;
-        for (i = 0; i < SIGN_SIZES.length; i++) { if (Math.abs(SIGN_SIZES[i] - z) < Math.abs(best - z)) { best = SIGN_SIZES[i]; } }
-        z = best;
+        var n = num(limit), row = size !== undefined && size <= SIGN_ROW_Z, z = row ? SIGN_ROW_Z : SIGN_Z, none = (n < 5 || n > 200), fs, css, bg = BGC === 'f' ? 'f' : (row ? 'p' : 'c');
         fs = Math.round(z * (none ? 0.34 : (n > 99 ? 0.31 : 0.38)));
-        css = 'display:inline-block;width:' + z + 'px;height:' + z + 'px;line-height:' + z + 'px;text-align:center;vertical-align:middle;overflow:hidden;font-family:Tipperary,Arial,sans-serif;font-weight:bold;font-size:' + fs + 'px;color:' + (none ? '#6b7076' : '#222') + ';background:url(apps/syshealth/img/sign_' + (none ? 'none_' : '') + z + '.png) no-repeat 0 0';
-        return '<span class="sh-sign" style="' + css + '">' + (none ? '--' : n) + '</span>';
+        css = 'line-height:' + z + 'px;text-align:center;overflow:hidden;font-family:Tipperary,Arial,sans-serif;font-weight:bold;font-size:' + fs + 'px;color:' + (none ? '#6b7076' : '#222');
+        return spr('signs', String(z), (none ? 'n_' : 'r_') + bg, { cls: 'sh-sign', css: css }, none ? '--' : String(n));
     }
-    /* mui ten re: ev=turn_event (3 slight, 4 turn, 5 sharp, 6 U, 13 roundabout, 14 straight, 19 dest), side 1=L 2=R, ang=turn_angle */
-    function arrow(ev, side, ang, size, c) {
-        var st = 'fill="none" stroke="' + c + '" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"', a = Math.abs(num(ang)), sd = (side === 1 ? -1 : 1), g, str, fit, rot;
-        str = '<path d="M50 88V22M32 40L50 22L68 40" ' + st + '/>';
-        fit = function (inner, cx, cy, s) { return '<g transform="translate(50 50) scale(' + s + ') translate(-' + cx + ' -' + cy + ')">' + inner + '</g>'; };
-        rot = function (r) { return fit('<g transform="rotate(' + r + ' 50 55)">' + str + '</g>', 50, 55, 0.7); };
-        if (!ev) { g = '<path d="M30 50H70" ' + st + '/>'; }
-        else if (ev === 19) { g = fit('<path d="M50 88C24 58 28 16 50 16C72 16 76 58 50 88Z" fill="' + c + '"/><circle cx="50" cy="44" r="9" fill="#1a1c20"/>', 50, 52, 0.66); }
-        else if (ev === 13) { g = fit('<circle cx="50" cy="64" r="21" fill="none" stroke="#555a60" stroke-width="8"/><path d="M50 96V85" ' + st + '/><g transform="rotate(' + num(ang) + ' 50 64)"><path d="M50 44V12M36 26L50 10L64 26" ' + st + '/></g>', 50, 50, 0.6); }
-        else if (ev === 6) { g = fit('<g' + (side === 2 ? ' transform="translate(100 0) scale(-1 1)"' : '') + '><path d="M30 90V44Q30 18 50 18Q70 18 70 44V64M56 52L70 68L84 52" ' + st + '/></g>', 57, 54, 0.6); }
-        else if (side !== 1 && side !== 2) { g = fit(str, 50, 55, 0.7); }
-        else if (ev === 5) { g = rot(sd * (a > 100 ? a : 125)); }
-        else if (ev === 3) { g = rot(sd * (a >= 15 && a <= 70 ? a : 40)); }
-        else if (ev === 14 || ev === 1 || ev === 9 || ev === 10) { g = rot(sd * 22); }
-        else { g = fit('<g' + (side === 1 ? ' transform="translate(100 0) scale(-1 1)"' : '') + '><path d="M34 90V58Q34 38 54 38H76M62 22L80 38L62 54" ' + st + '/></g>', side === 1 ? 43 : 57, 56, 0.66); }
-        return svg(size, size, '0 0 100 100', '<rect x="2" y="2" width="96" height="96" rx="20" fill="#1c1f23"/>' + g);
+    function qrot(r) { r = Math.round(r / 30) * 30; return r < -150 ? -150 : r > 150 ? 150 : r; }
+    /* mui ten re (o vuong dac): ev=turn_event (3 slight, 4 turn, 5 sharp, 6 U, 13 roundabout, 14 straight, 19 dest), side 1=L 2=R, ang=turn_angle */
+    function arrow(ev, side, ang, size) {
+        var a = Math.abs(num(ang)), sd = (side === 1 ? -1 : 1), nm;
+        if (!ev) { nm = 'none'; }
+        else if (ev === 19) { nm = 'dest'; }
+        else if (ev === 13) { nm = 'o' + ((((Math.round(num(ang) / 30) * 30) % 360) + 360) % 360); }
+        else if (ev === 6) { nm = side === 2 ? 'uR' : 'uL'; }
+        else if (side !== 1 && side !== 2) { nm = 'r0'; }
+        else if (ev === 5) { nm = 'r' + qrot(sd * (a > 100 ? a : 125)); }
+        else if (ev === 3) { nm = 'r' + qrot(sd * (a >= 15 && a <= 70 ? a : 40)); }
+        else if (ev === 14 || ev === 1 || ev === 9 || ev === 10) { nm = 'r' + qrot(sd * 22); }
+        else { nm = side === 1 ? 'tL' : 'tR'; }
+        return spr('arrows', String(nearest([34, 56, 88], size)), nm);
     }
     function laneDecode(hex, count) { var out = [], i; hex = String(hex || ''); for (i = 0; i + 1 < hex.length && out.length < (count || 0) && out.length < 12; i += 2) { out.push(parseInt(hex.substr(i, 2), 16) || 0); } return out; }
-    function laneStrip(dirs, rec, w, h) {
-        var n = dirs.length, i, k, o = '', on, c, ar;
-        if (!n) { return svg(w, h, '0 0 40 64', ''); }
-        for (i = 0; i < n; i++) {
-            on = (rec & (1 << i)) !== 0; c = on ? '#fff' : '#8b9097'; ar = '';
-            for (k = 0; k < 8; k++) { if (dirs[i] & (1 << k)) { ar += '<g transform="rotate(' + LDEG[k] + ' 20 33.5)"><path d="M20 48V19M11 29L20 19L29 29" fill="none" stroke="' + c + '" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g>'; } }
-            o += '<g transform="translate(' + (i * 40) + ' 0)"><rect x="3" y="2" width="34" height="60" rx="5" fill="' + (on ? '#2f5fa3' : '#1f2226') + '"/><g transform="translate(20 32) scale(.5) translate(-20 -33.5)">' + ar + '</g></g>';
-        }
-        return svg(w, h, '0 0 ' + (n * 40) + ' 64', o);
+    /* bitmask huong lan (bit0 thang,1 trai,2 phai,3 chech trai,4 chech phai,5 quay dau,6 gat trai,7 gat phai) -> khoa mui ten co san.
+     * Bo dan: gat->trai/phai, chech->trai/phai, roi bo quay dau; con lai chi la tap con {thang,trai,phai} (deu co san). */
+    var LANE_OK = ' 00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23 ';
+    function laneKey(m) { return (m < 16 ? '0' : '') + m.toString(16); }
+    function laneGlyph(mask) {
+        var m = Number(mask) & 255, k = laneKey(m);
+        if (LANE_OK.indexOf(' ' + k + ' ') >= 0) { return k; }
+        if (m & 0xC0) { m = (m & 0x3F) | ((m & 0x40) ? 2 : 0) | ((m & 0x80) ? 4 : 0); k = laneKey(m); if (LANE_OK.indexOf(' ' + k + ' ') >= 0) { return k; } }
+        if (m & 0x18) { m = (m & 0xE7) | ((m & 0x08) ? 2 : 0) | ((m & 0x10) ? 4 : 0); k = laneKey(m); if (LANE_OK.indexOf(' ' + k + ' ') >= 0) { return k; } }
+        return laneKey(m & 0xDF);
     }
-    function laneRow(dirs, rec) {
-        var n = dirs.length, i, k, o = '', on, c, ar, w = n * 26 - 2;
-        for (i = 0; i < n; i++) {
-            on = (rec & (1 << i)) !== 0; c = on ? '#fff' : '#8b9097'; ar = '';
-            for (k = 0; k < 8; k++) { if (dirs[i] & (1 << k)) { ar += '<g transform="rotate(' + LDEG[k] + ' 20 33.5)"><path d="M20 48V19M11 29L20 19L29 29" fill="none" stroke="' + c + '" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></g>'; } }
-            o += '<g transform="translate(' + (i * 26) + ' 0)"><rect x="0" y="0" width="24" height="24" rx="5" fill="' + (on ? '#2f5fa3' : '#1f2226') + '"/><g transform="translate(12 12) scale(.46) translate(-20 -33.5)">' + ar + '</g></g>';
-        }
-        return svg(w, 24, '0 0 ' + w + ' 24', o);
+    /* o lan = 1 PNG dac (nen xanh neu duoc chon + cac mui ten theo bitmask); z=28 hoac 20 */
+    function laneCells(dirs, rec, z) {
+        var i, o = '';
+        for (i = 0; i < dirs.length; i++) { o += spr('lanes', z + '|' + ((rec & (1 << i)) !== 0 ? 'on' : 'off'), laneGlyph(dirs[i]), { css: 'margin-right:2px' }); }
+        return o;
     }
+    function laneStrip(dirs, rec) { return laneCells(dirs, rec, dirs.length <= 5 ? 28 : 24); }
+    function laneRow(dirs, rec) { return laneCells(dirs, rec, 24); }
     function navLanes(m) {
         var hex = String(m.lanes || ''), marks = [], i, b, da = null, l = services(), dirs = [], rec = 0, d;
         for (i = 0; i + 1 < hex.length && marks.length < 8; i += 2) { b = parseInt(hex.substr(i, 2), 16) || 0; if (!b) { break; } marks.push(b); }
@@ -112,14 +118,14 @@
         for (i = 0; i < marks.length; i++) { d = dirs[i] || 1; dirs[i] = d; if (marks[i] === 1) { rec |= (1 << i); } }
         return laneRow(dirs, rec);
     }
-    function chev(left) { return svg(30, 30, '0 0 30 30', '<path d="' + (left ? 'M19 5L9 15L19 25' : 'M11 5L21 15L11 25') + '" fill="none" stroke="#e6e6e6" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'); }
-    function laneBar(hex, w, h) {
+    /* thanh lan khi khong co huong: o phang bang CSS (khong anh) */
+    function laneBar(hex) {
         var n = [], i, b, o = '';
         hex = String(hex || '');
         for (i = 0; i + 1 < hex.length && n.length < 12; i += 2) { b = parseInt(hex.substr(i, 2), 16) || 0; if (!b) { break; } n.push(b); }
-        if (!n.length) { return svg(w, h, '0 0 100 20', '<path d="M10 10H90" stroke="#3a3e44" stroke-width="3" stroke-dasharray="6 6"/>'); }
-        for (i = 0; i < n.length; i++) { o += '<rect x="' + (i * 18 + 2) + '" y="2" width="14" height="16" rx="3" fill="' + (n[i] === 1 ? '#5aa2ff' : '#2e3237') + '"/>'; }
-        return svg(w, h, '0 0 ' + (n.length * 18 + 2) + ' 20', o);
+        if (!n.length) { return '<span style="display:inline-block;width:80px;height:3px;background:#3a3e44"></span>'; }
+        for (i = 0; i < n.length; i++) { o += '<span style="display:inline-block;width:12px;height:16px;margin-right:4px;background:' + (n[i] === 1 ? '#5aa2ff' : '#2e3237') + '"></span>'; }
+        return o;
     }
 
     /* ---------- tinh toan gia tri ---------- */
@@ -140,14 +146,14 @@
         }
         if (n === 'navigation_hud_svc') {
             o.icon = 'nav'; ev = num(m.turn_event); sd = num(m.turn_side); an = m.turn_angle;
-            o.vis = rr(H - 28 * k, arrow(ev, sd, an, 78 * k, '#e6edf3') + '<span style="display:inline-block;width:' + (6 * k) + 'px"></span>' + sign(m.limit, 62 * k)) + rr(28 * k, (navLanes(m) || laneBar(m.lanes, 130 * k, 20 * k)));
+            o.vis = rr(H - 28 * k, arrow(ev, sd, an, 78 * k, '#e6edf3') + '<span style="display:inline-block;width:' + (6 * k) + 'px"></span>' + sign(m.limit)) + rr(28 * k, (navLanes(m) || laneBar(m.lanes, 130 * k, 20 * k)));
             du = unitName(m.unit); o.num = has(m.dist) ? String(m.dist) : '--'; o.unit = du;
             o.status = m.nav_owner ? 'Nav: ' + m.nav_owner : 'No route'; o.sub = m.street || '';
         } else if (n === 'drive_assist_svc') {
             o.icon = 'road'; lanes = laneDecode(m.lane_dirs, num(m.lane_count)); rec = has(m.lane_rec) ? num(m.lane_rec) : 0;
             pk = num(m.fix_age_s);
             o.vis = rr(H * 0.58, lanes.length ? laneStrip(lanes, rec, Math.min(lanes.length * 36 * k, 160 * k), H * 0.52) : icon('road', 44 * k, '#484f58', 1.6))
-                + rr(H * 0.42, sign(has(m.limit) ? m.limit : m.match_val, 44 * k) + '<span class="sh-chip' + (m.fix_age_s >= 0 && pk < 3 ? ' on' : '') + '">' + icon('gps', 14, m.fix_age_s >= 0 && pk < 3 ? '#3fb950' : '#8b949e', 2.4) + (m.fix_age_s >= 0 ? pk + 's' : 'No fix') + '</span>');
+                + rr(H * 0.42, sign(has(m.limit) ? m.limit : m.match_val) + '<span class="sh-chip' + (m.fix_age_s >= 0 && pk < 3 ? ' on' : '') + '">' + chipIcon('gps', m.fix_age_s >= 0 && pk < 3) + (m.fix_age_s >= 0 ? pk + 's' : 'No fix') + '</span>');
             if (num(m.lane_count) > 0) { o.num = String(num(m.lane_dist_m)); o.unit = 'm'; o.status = 'Lane ahead'; } else { o.num = '--'; o.status = 'No lane'; }
             o.sub = (m.source ? String(m.source).toUpperCase() : '') + (has(m.speed_kmh) ? ' \u00b7 ' + m.speed_kmh + ' km/h' : '');
         } else if (n === 'btle_svc') {
@@ -164,8 +170,8 @@
         } else if (n === 'usercfg') {
             o.icon = 'gear'; var src = num(m.enabled) ? String(m.source || '-').toLowerCase() : 'off', bc = { waze: ['#5ac8fa', '#17323d'], vietmap: ['#6ea8ff', '#1b2a42'], hkt: ['#b39ddb', '#2a2438'], off: ['#9aa0a6', '#25282c'] };
             o.vis = rr(H * 0.5, '<span class="sh-badge" style="background:' + (bc[src] || bc.off)[1] + ';color:' + (bc[src] || bc.off)[0] + ';font-size:' + (src === 'vietmap' ? 20 * k : 26 * k) + 'px;height:' + (44 * k) + 'px;line-height:' + (44 * k) + 'px">' + esc(src.toUpperCase()) + '</span>')
-                + rr(H * 0.25, '<span class="sh-chip' + (num(m.lanes) ? ' on' : '') + '">' + icon('road', 14, num(m.lanes) ? '#3fb950' : '#8b949e', 2.4) + 'Lanes</span>')
-                + rr(H * 0.25, '<span class="sh-chip' + (num(m.alertdemo) ? ' on' : '') + '">' + icon('ack', 14, num(m.alertdemo) ? '#3fb950' : '#8b949e', 2.6) + 'Alert demo</span>');
+                + rr(H * 0.25, '<span class="sh-chip' + (num(m.lanes) ? ' on' : '') + '">' + chipIcon('road', num(m.lanes)) + 'Lanes</span>')
+                + rr(H * 0.25, '<span class="sh-chip' + (num(m.alertdemo) ? ' on' : '') + '">' + chipIcon('ack', num(m.alertdemo)) + 'Alert demo</span>');
             o.num = num(m.enabled) ? 'ON' : 'OFF'; o.status = 'Speed data'; o.sub = num(m.autostreet) ? 'Auto street ' + m.autostreet : 'Auto street off';
         } else if (n === 'btle_shim') {
             o.icon = 'chip'; up = num(s.lib_loaded);
@@ -187,43 +193,52 @@
     }
     function headHtml() {
         var s = view === 'detail' ? cur() : null, o = s ? safeModel(s, false) : null, col = s ? (s.color || 'grey') : 'green';
-        return (s ? '<span class="sh-btn sh-hb" data-a="back">' + icon('back', 22, '#e6e6e6', 2.6) + '</span>' : '') + '<span class="sh-tile sh-ht' + (s ? '' : ' nb') + '">' + (s ? icon(o.icon, 20, COL[col] || '#9aa0a6', 2) : icon('heart', 20, '#4cd27a', 2)) + '</span><span class="sh-tx' + (s ? '' : ' nb') + '"><span class="sh-hero">' + (s ? esc(s.label || s.name) + '<span class="sh-sd in ' + col + '"></span>' : 'System Health') + '</span></span>' + (s ? '<span class="sh-cp big ' + col + ' sh-hc">' + esc(o.status || s.state || DASH) + '</span>' : '');
+        return (s ? '<span class="sh-btn sh-hb" data-a="back">' + (BGC = 'b', icon('back', 22, '#e6e6e6')) + '</span>' : '') + '<span class="sh-tile sh-ht' + (s ? '' : ' nb') + '">' + (BGC = 't', (s ? icon(o.icon, 20, COL[col] || '#9aa0a6') : icon('heart', 20, '#4cd27a'))) + '</span><span class="sh-tx' + (s ? '' : ' nb') + '"><span class="sh-hero">' + (s ? esc(s.label || s.name) + '<span class="sh-sd in ' + col + '"></span>' : 'System Health') + '</span></span>' + (s ? '<span class="sh-cp big ' + col + ' sh-hc">' + esc(o.status || s.state || DASH) + '</span>' : '');
     }
     var failName = null, ERRS = [];
-    function cardInner(s) {
+    function cardInner(s, foc) {
         if (failName !== null && s && s.name === failName) { throw new Error('injected'); }
-        var o = safeModel(s, true), col = s.color || 'grey';
-        return '<span class="sh-sd ' + col + '"></span><div class="sh-ch"><span class="sh-tile">' + icon(o.icon, 18, COL[col] || '#9aa0a6', 2) + '</span><span class="sh-ct">' + esc(short(s.label || s.name || DASH)) + '</span></div>'
+        var o, col = s.color || 'grey', tile;
+        BGC = foc ? 'f' : 'c'; o = safeModel(s, true); BGC = 't'; tile = icon(o.icon, 20, COL[col] || '#9aa0a6'); BGC = 'c';
+        return '<span class="sh-sd ' + col + '"></span><div class="sh-ch"><span class="sh-tile">' + tile + '</span><span class="sh-ct">' + esc(short(s.label || s.name || DASH)) + '</span></div>'
             + '<div class="sh-vis">' + o.vis + '</div><div class="sh-num"><b>' + esc(o.num === '' || o.num === undefined || o.num === '--' ? DASH : o.num) + '</b>' + (o.unit ? '<i>' + esc(o.unit) + '</i>' : '') + '</div>'
             + '<div class="sh-stat">' + esc(o.status || DASH) + '</div><div class="sh-sub">' + esc(o.sub) + '</div>';
     }
-    function cardCls(s, i) { return 'sh-card ' + (s.color || 'grey') + (i === focus ? ' focus' : ''); }
+    function cardCls(s, i) { return 'sh-card ' + (s ? (s.color || 'grey') : 'hide') + (s && i === focus ? ' focus' : ''); }
     function byCls(p, c) { var r = [], k, q = p.getElementsByClassName(c); for (k = 0; k < q.length; k++) { r.push(q[k]); } return r; }
     var L = null;   /* tham chieu node cua man list */
+    /* PAGE o (slot) co dinh, KHONG BAO GIO dich chuyen/ra ngoai view; slot k hien service off+k. */
     function buildList(body) {
-        var l = services(), i, h = '<div class="sh-view"><div class="sh-track">', d = '';
-        for (i = 0; i < l.length; i++) { h += '<div class="' + cardCls(l[i], i) + '" data-i="' + i + '" style="left:' + (i * STEP + 4) + 'px"></div>'; d += '<span></span>'; }
-        h += '</div></div><div class="sh-fade-l"></div><div class="sh-fade-r"></div><div class="sh-dots">' + d + '</div>';
+        var l = services(), i, h = '<div class="sh-view">', d = '';
+        for (i = 0; i < PAGE; i++) { h += '<div class="sh-card hide" data-i="" style="left:' + (i * STEP + 4) + 'px"></div>'; }
+        for (i = 0; i < l.length; i++) { d += '<span></span>'; }
+        h += '</div><div class="sh-fade-l"></div><div class="sh-fade-r"></div><div class="sh-dots">' + d + '</div>';
         body.innerHTML = h;
-        L = { track: byCls(body, 'sh-track')[0], cards: byCls(body, 'sh-card'), dots: byCls(body, 'sh-dots')[0].getElementsByTagName('span'), fl: byCls(body, 'sh-fade-l')[0], fr: byCls(body, 'sh-fade-r')[0], sig: [], names: names() };
+        L = { cards: byCls(body, 'sh-card'), dots: byCls(body, 'sh-dots')[0].getElementsByTagName('span'), fl: byCls(body, 'sh-fade-l')[0], fr: byCls(body, 'sh-fade-r')[0], sig: [], idx: [], cls: [], names: names() };
     }
     function names() { var l = services(), i, a = []; for (i = 0; i < l.length; i++) { a.push(l[i].name); } return a.join(','); }
     function updateList() {
-        var l = services(), n = l.length, i, sg, cl;
-        for (i = 0; i < n; i++) {
-            try { sg = cardInner(l[i]); } catch (e) {
-                sg = '<div class="sh-ch"><span class="sh-ct">' + esc(String((l[i] && (l[i].label || l[i].name)) || DASH)) + '</span></div><div class="sh-stat">' + esc(String((l[i] && (l[i].state || l[i].note)) || DASH)) + '</div><div class="sh-sub">render error: ' + esc(String(e && e.message)) + '</div>';
-                if (ERRS.length < 10) { ERRS.push(String(e && e.message)); }
+        var l = services(), n = l.length, i, k, sg, cl, si, sv;
+        for (k = 0; k < PAGE; k++) {
+            i = off + k; sv = i < n ? l[i] : null; sg = '';
+            if (sv) {
+                try { sg = cardInner(sv, i === focus); } catch (e) {
+                    sg = '<div class="sh-ch"><span class="sh-ct">' + esc(String(sv.label || sv.name || DASH)) + '</span></div><div class="sh-stat">' + esc(String(sv.state || sv.note || DASH)) + '</div><div class="sh-sub">render error: ' + esc(String(e && e.message)) + '</div>';
+                    if (ERRS.length < 10) { ERRS.push(String(e && e.message)); }
+                }
             }
-            if (L.sig[i] !== sg) { L.sig[i] = sg; L.cards[i].innerHTML = sg; }
-            cl = cardCls(l[i], i);
-            if (L.cards[i].className !== cl) { L.cards[i].className = cl; }
+            si = sv ? String(i) : '';
+            if (L.idx[k] !== si) { L.idx[k] = si; L.cards[k].setAttribute('data-i', si); }
+            if (L.sig[k] !== sg) { L.sig[k] = sg; L.cards[k].innerHTML = sg; }
+            cl = cardCls(sv, i);
+            if (L.cls[k] !== cl) { L.cls[k] = cl; L.cards[k].className = cl; }
+        }
+        for (i = 0; i < n; i++) {
             cl = i === focus ? 'on' : '';
             if (L.dots[i].className !== cl) { L.dots[i].className = cl; }
         }
-        L.track.style.left = (-off * STEP) + 'px';
-        L.fl.style.display = off > 0 ? 'block' : 'none';
-        L.fr.style.display = off + PAGE < n ? 'block' : 'none';
+        cl = off > 0 ? 'block' : 'none'; if (L.fls !== cl) { L.fls = cl; L.fl.style.display = cl; }
+        cl = off + PAGE < n ? 'block' : 'none'; if (L.frs !== cl) { L.frs = cl; L.fr.style.display = cl; }
     }
 
     /* ---------- chi tiet ---------- */
@@ -250,7 +265,7 @@
             row('nav', 'Next turn', arrow(ev, sd, m.turn_angle, 34, '#e6edf3') + '<span style="display:inline-block;width:8px"></span>' + esc(turnName(ev, sd)), ['turn_event', 'turn_side', 'turn_angle']);
             if (def('dist')) { row('gps', 'Distance', esc(m.dist + ' ' + unitName(m.unit)), ['dist', 'unit']); }
             row('road', 'Street', esc(m.street || '-'), ['street']);
-            row('car', 'Speed limit', sign(m.limit, 32), ['limit']);
+            row('car', 'Speed limit', function () { return sign(m.limit, 32); }, ['limit']);
             row('lane', 'Lanes', (navLanes(m) || laneBar(m.lanes, 110, 20)), ['lanes']);
             sec('Sources');
             row('nav', 'Navigation from', esc(ownerName(m.nav_owner)), ['nav_owner']);
@@ -262,7 +277,7 @@
             if (def('splim_age_ms')) { row('clock', 'Speed limit', esc(ago(m.splim_age_ms)), ['splim_age_ms']); }
             if (def('lane_age_ms')) { row('clock', 'Lane guide', esc(ago(m.lane_age_ms)), ['lane_age_ms']); }
         } else if (n === 'drive_assist_svc') {
-            row('car', 'Matched limit', sign(has(m.limit) ? m.limit : m.match_val, 32), ['limit', 'match_val']);
+            row('car', 'Matched limit', function () { return sign(has(m.limit) ? m.limit : m.match_val, 32); }, ['limit', 'match_val']);
             if (def('speed_kmh')) { row('car', 'Speed', esc(m.speed_kmh + ' km/h'), ['speed_kmh']); }
             if (def('heading')) { row('nav', 'Heading', esc(m.heading + '\u00b0'), ['heading']); }
             row('gps', 'GPS fix', num(m.fix_age_s) < 3 && num(m.fix_age_s) >= 0 ? chip('Fix ' + m.fix_age_s + ' s', 'green') : chip(num(m.fix_age_s) < 0 ? 'No fix' : 'Stale ' + m.fix_age_s + ' s', 'red'), ['fix_age_s']);
@@ -277,7 +292,7 @@
         } else if (n === 'btle_svc') {
             row('bt', 'Link', num(m.link) ? chip('Connected', 'green') : chip('Down', 'red'), ['link']);
             if (def('nav_age_s')) { row('clock', 'Last packet', esc(agoS(m.nav_age_s)), ['nav_age_s']); }
-            row('car', 'Speed limit', sign(m.lim, 32), ['lim']);
+            row('car', 'Speed limit', function () { return sign(m.lim, 32); }, ['lim']);
             ev = num(m.icon); row('nav', 'Next turn', arrow(ev > 0 && ev < 250 ? 14 : 0, 0, 0, 34, '#e6edf3') + ' ' + esc(ev > 0 && ev < 250 ? 'Guidance' : 'None'), ['icon']);
             if (def('ndist')) { row('gps', 'Distance', esc(num(m.ndist) >= 4294967295 ? '-' : fmtM(m.ndist)), ['ndist']); }
             row('road', 'Street', esc(m.street || '-'), ['street']);
@@ -322,28 +337,49 @@
     function clampPx(px, total) { var mx = total > AVAIL ? total - AVAIL : 0; return px < 0 ? 0 : px > mx ? mx : px; }
     function reveal(px, top, h, total) { if (top < px) { px = top; } else if (top + h > px + AVAIL) { px = top + h - AVAIL; } return clampPx(px, total); }
     function firstRow(rows) { var i; for (i = 0; i < rows.length; i++) { if (!rows[i].sec) { return i; } } return 0; }
-    function rowHtml(r) {
+    var POOL = 14;   /* so node dong toi da trong DOM (chi dong nhin thay moi duoc ghi); 14 > ceil(AVAIL/SECH)+1 */
+    function rowInner(r, sel) {
         var v;
-        if (r.sec) { return '<div class="sh-sec">' + esc(r.sec) + '</div>'; }
-        v = (r.v === undefined || r.v === null || r.v === '') ? DASH : r.v;
-        return '<div class="sh-row"><span class="ri">' + icon(r.ic, 20, '#8b949e', 2) + '</span><span class="rl">' + esc(r.l) + '</span><span class="rv">' + v + '</span></div>';
+        if (r.sec) { return esc(r.sec); }
+        BGC = sel ? 'f' : 'p';
+        v = typeof r.v === 'function' ? r.v() : r.v;
+        v = (v === undefined || v === null || v === '') ? DASH : v;
+        v = '<span class="ri">' + icon(r.ic, 20, '#8b949e') + '</span><span class="rl">' + esc(r.l) + '</span><span class="rv">' + v + '</span>';
+        BGC = 'c';
+        return v;
     }
     function safeRows(s) {
         try { return rowsFor(s); } catch (e) { return { rows: [{ sec: 'Status' }, { ic: 'heart', l: 'Error', v: esc(String(e && e.message || e)) }], raw: [] }; }
     }
-    function btnHtml(a, label, ic, cls) { return '<span class="sh-btn' + (cls ? ' ' + cls : '') + '" data-a="' + a + '">' + icon(ic, 22, '#e6edf3', 2.2) + esc(label) + '</span>'; }
+    function btnHtml(a, label, ic, cls, foc) {
+        var o;
+        BGC = cls === 'warn' ? (foc ? 'bwf' : 'bw') : cls === 'ok' ? 'bo' : (foc ? 'bf' : 'b');
+        o = '<span class="sh-btn' + (cls ? ' ' + cls : '') + (foc ? ' focus' : '') + '" data-a="' + a + '">' + icon(ic, 22, '#e6edf3') + esc(label) + '</span>';
+        BGC = 'c';
+        return o;
+    }
     function actions() { var s = cur(), a = ['logs']; if (s && s.restartable) { a.push('restart'); } if (s && s.color === 'yellow') { a.push('ack'); } if (!showLog) { a.push('raw'); } return a; }
 
     var D = null, headSig = '', bodyKind = '', errSig = '', dzone = 'rows', dpx = 0;
+    function poolHtml() { var i, h = ''; for (i = 0; i < POOL; i++) { h += '<div class="sh-row hide"></div>'; } return h; }
     function setErr(body, t) { if (bodyKind !== 'err' || errSig !== t) { body.innerHTML = '<div class="sh-err">' + esc(t) + '</div>'; bodyKind = 'err'; errSig = t; } }
+    /* ao hoa nhu List2Ctrl: chi cac dong nhin thay duoc gan vao POOL node co dinh (slot = i % POOL) va chi ghi khi chu ky doi */
     function applyRows() {
-        var i, n = D.nodes, cl, mx = D.total > AVAIL ? D.total - AVAIL : 0, z;
-        for (i = 0; i < n.length; i++) {
-            if (D.rows[i].sec) { continue; }
-            cl = 'sh-row' + (i === drow && dzone === 'rows' ? ' sel' : '');
-            if (n[i].className !== cl) { n[i].className = cl; }
+        var rows, tops, i, k, f, r, sel, sg, cl, st, nd, mx, z;
+        if (!D || D.mode !== 'S') { return; }
+        rows = D.rows; tops = D.tops; mx = D.total > AVAIL ? D.total - AVAIL : 0; D.pass++;
+        for (f = 0; f < rows.length; f++) { if (tops[f] + rh(rows[f]) > dpx) { break; } }
+        for (i = f; i < rows.length && tops[i] < dpx + AVAIL && i - f < POOL; i++) {
+            k = i % POOL; r = rows[i]; st = D.st[k]; nd = D.pool[k];
+            sel = (!r.sec && i === drow && dzone === 'rows');
+            sg = rowInner(r, sel); cl = r.sec ? 'sh-sec' : 'sh-row' + (sel ? ' sel' : '');
+            st.p = D.pass;
+            if (st.sg !== sg) { st.sg = sg; nd.innerHTML = sg; }
+            if (st.cl !== cl) { st.cl = cl; nd.className = cl; }
+            if (st.t !== tops[i]) { st.t = tops[i]; nd.style.top = tops[i] + 'px'; }
         }
-        D.rin.style.top = (-dpx) + 'px';
+        for (k = 0; k < POOL; k++) { st = D.st[k]; if (st.p !== D.pass && st.cl !== 'sh-row hide') { st.cl = 'sh-row hide'; st.sg = null; D.pool[k].className = st.cl; D.pool[k].innerHTML = ''; } }
+        if (D.rt !== -dpx) { D.rt = -dpx; D.rin.style.top = (-dpx) + 'px'; }
         z = dpx > 0 ? 'block' : 'none'; if (D.up.style.display !== z) { D.up.style.display = z; }
         z = dpx < mx ? 'block' : 'none'; if (D.dn.style.display !== z) { D.dn.style.display = z; }
     }
@@ -355,23 +391,18 @@
         b.scrollTop = mx - logScroll * LOGSTEP;
     }
     function updateDetail(body) {
-        var s = cur(), mode = showLog ? 'L' : showRaw ? 'R' : 'S', key, dt, sg, i, a, ic, lab, cls, bs, nodes, bc;
+        var s = cur(), mode = showLog ? 'L' : showRaw ? 'R' : 'S', key, dt, sg, i, a, ic, lab, cls, bs, nodes;
         if (!s) { setErr(body, 'No service'); return; }
         key = s.name + '|' + mode;
         if (bodyKind !== 'detail' || !D || D.key !== key) {
-            body.innerHTML = (mode === 'S' ? '<div class="sh-rows"><div class="sh-rin"></div></div><div class="sh-more up">\u25b2</div><div class="sh-more dn">\u25bc</div>' : mode === 'R' ? '<div class="sh-raw"></div>' : '<div class="sh-logw"><div class="sh-log"></div></div>') + '<div class="sh-bar"></div>';
-            D = { key: key, mode: mode, mainSig: null, barSig: null, rows: [], tops: [], total: 0, nodes: [], bc: [], bar: body.lastChild };
-            if (mode === 'S') { D.rin = byCls(body, 'sh-rin')[0]; nodes = byCls(body, 'sh-more'); D.up = nodes[0]; D.dn = nodes[1]; D.up.style.display = 'none'; D.dn.style.display = 'none'; }
+            body.innerHTML = (mode === 'S' ? '<div class="sh-rows"><div class="sh-rin">' + poolHtml() + '</div></div><div class="sh-more up">\u25b2</div><div class="sh-more dn">\u25bc</div>' : mode === 'R' ? '<div class="sh-raw"></div>' : '<div class="sh-logw"><div class="sh-log"></div></div>') + '<div class="sh-bar"></div>';
+            D = { key: key, mode: mode, mainSig: null, barSig: null, rows: [], tops: [], total: 0, pool: [], st: [], pass: 0, rt: null, bar: body.lastChild };
+            if (mode === 'S') { D.rin = byCls(body, 'sh-rin')[0]; D.pool = D.rin.childNodes; for (i = 0; i < POOL; i++) { D.st.push({ sg: null, cl: 'sh-row hide', t: null, p: -1 }); } nodes = byCls(body, 'sh-more'); D.up = nodes[0]; D.dn = nodes[1]; D.up.style.display = 'none'; D.dn.style.display = 'none'; }
             else { D.box = mode === 'R' ? byCls(body, 'sh-raw')[0] : byCls(body, 'sh-log')[0]; }
             bodyKind = 'detail';
         }
         if (mode === 'S') {
-            dt = safeRows(s); sg = '';
-            for (i = 0; i < dt.rows.length; i++) { sg += rowHtml(dt.rows[i]); }
-            if (sg !== D.mainSig) {
-                D.mainSig = sg; D.rows = dt.rows; i = layout(dt.rows); D.tops = i.tops; D.total = i.total;
-                D.rin.innerHTML = sg; D.nodes = D.rin.childNodes;
-            }
+            dt = safeRows(s); D.rows = dt.rows; i = layout(dt.rows); D.tops = i.tops; D.total = i.total;
             if (drow < 0 || drow >= D.rows.length || D.rows[drow].sec) { drow = firstRow(D.rows); }
             dpx = clampPx(dpx, D.total);
             applyRows();
@@ -382,23 +413,21 @@
             sg = logText || 'Loading log...';
             if (sg !== D.mainSig) { D.mainSig = sg; D.box.innerHTML = esc(sg); applyLog(); }
         }
-        a = actions(); bs = ''; D.bc = [];
+        a = actions(); bs = '';
         for (i = 0; i < a.length; i++) {
             ic = a[i]; lab = ic === 'logs' ? 'Logs' : ic === 'restart' ? 'Restart' : ic === 'ack' ? 'Ack' : ic === 'raw' ? 'Advanced' : ''; cls = '';
             if (ic === 'restart') { cls = 'warn'; if (confirmRestart) { lab = 'Confirm?'; } } else if (ic === 'ack') { cls = 'ok'; }
             if (ic === 'logs' && showLog) { lab = 'Status'; ic = 'tiles'; } else if (ic === 'raw' && showRaw) { lab = 'Status'; ic = 'tiles'; }
-            bs += btnHtml(a[i], lab, ic, cls); D.bc.push('sh-btn' + (cls ? ' ' + cls : ''));
+            bs += btnHtml(a[i], lab, ic, cls, dzone === 'bar' && i === dfocus);
         }
         if (msg) { bs += '<span class="sh-msg">' + esc(msg) + '</span>'; }
         if (bs !== D.barSig) { D.barSig = bs; D.bar.innerHTML = bs; }
-        nodes = D.bar.getElementsByClassName('sh-btn');
-        for (i = 0; i < nodes.length && i < D.bc.length; i++) {
-            bc = D.bc[i] + (dzone === 'bar' && i === dfocus ? ' focus' : '');
-            if (nodes[i].className !== bc) { nodes[i].className = bc; }
-        }
     }
+    var suspended = false;
+    function isHidden() { return !!(document.hidden || document.webkitHidden); }
+    function live() { return !!root && !suspended && !isHidden(); }
     function render() {
-        if (!root) { return; }
+        if (!live()) { return; }
         try {
             var hd = root.firstChild, body = hd.nextSibling, a = actions(), hs;
             if (dfocus >= a.length) { dfocus = a.length - 1; }
@@ -417,6 +446,7 @@
         }
     }
     function poll() {
+        if (!live()) { return; }
         xhr('GET', '/services', null, function (ok, t) {
             if (!root) { return; }
             if (ok) { try { var j = JSON.parse(t); if (j && j.services && j.services.length !== undefined) { state = j; failed = 0; } else { failed = 1; } } catch (e) { failed = 1; } } else { failed = 1; }
@@ -425,7 +455,7 @@
         });
     }
     function fetchLog() {
-        var s = cur(); if (!s) { return; }
+        var s = cur(); if (!s || !live()) { return; }
         logSvc = s.name;
         xhr('GET', '/logs?svc=' + s.name + '&lines=60', null, function (ok, t) {
             if (!root || !showLog || logSvc !== s.name) { return; }
@@ -446,6 +476,16 @@
             render();
         }
     }
+    /* an/bi che (document hidden / khong con la app dang hien): ngung poll + khong ghi DOM; quay lai: bo cache va ve day du 1 lan */
+    function setActive(a) {
+        if (!root || a === !suspended) { return; }
+        suspended = !a;
+        if (suspended) { if (pollT) { window.clearInterval(pollT); pollT = null; } if (logT) { window.clearInterval(logT); logT = null; } return; }
+        headSig = ''; bodyKind = ''; L = null; D = null;
+        render(); poll(); pollT = window.setInterval(poll, POLL_MS);
+        if (showLog) { fetchLog(); logT = window.setInterval(fetchLog, LOG_MS); }
+    }
+    function onVis() { setActive(!isHidden()); }
     function resetDetail() { D = null; bodyKind = ''; dpx = 0; drow = -1; dzone = 'rows'; }
     function goList() { view = 'list'; showLog = false; showRaw = false; confirmRestart = false; msg = ''; L = null; bodyKind = ''; if (logT) { window.clearInterval(logT); logT = null; } render(); }
     function goDetail() { if (!cur()) { return; } view = 'detail'; dfocus = 0; showLog = false; showRaw = false; confirmRestart = false; msg = ''; resetDetail(); render(); }
@@ -591,12 +631,14 @@
         root.addEventListener('mousedown', onMD, false); window.addEventListener('mousemove', onMM, false); window.addEventListener('mouseup', onMU, false);
         root.addEventListener('mousewheel', onWheel, false); root.addEventListener('DOMMouseScroll', onWheel, false);
         window.addEventListener('keydown', onDown, true); window.addEventListener('keyup', onUp, true);
+        suspended = false; if (document.addEventListener) { document.addEventListener('visibilitychange', onVis, false); document.addEventListener('webkitvisibilitychange', onVis, false); }
         view = 'list'; focus = 0; off = 0; failed = 0; headSig = ''; bodyKind = ''; L = null; D = null; dr = null; render(); poll();
         pollT = window.setInterval(poll, POLL_MS);
         if (window.framework) { ctxApp = fwv('getCurrentApp'); ctxId = fwv('getCurrCtxtId'); ctxSeq = fwv('getCurrCtxtSeqNo'); ctxT = window.setInterval(ctxCheck, 280); }
     }
     function close() {
         if (!root) { return; }
+        if (document.removeEventListener) { document.removeEventListener('visibilitychange', onVis, false); document.removeEventListener('webkitvisibilitychange', onVis, false); }
         if (pollT) { window.clearInterval(pollT); pollT = null; }
         if (ctxT) { window.clearInterval(ctxT); ctxT = null; }
         if (logT) { window.clearInterval(logT); logT = null; }
@@ -605,5 +647,5 @@
         if (root.parentNode) { root.parentNode.removeChild(root); }
         root = null; showLog = false;
     }
-    window.SysHealth = { open: open, close: close, _errs: ERRS, _t: { fail: function (n) { failName = n; },  layout: layout, clampPx: clampPx, reveal: reveal, key: key, pStart: pStart, pMove: pMove, pEnd: pEnd, st: function () { return { view: view, focus: focus, off: off, drow: drow, dpx: dpx, dzone: dzone, dfocus: dfocus, total: D ? D.total : 0 }; } } };
+    window.SysHealth = { open: open, close: close, _errs: ERRS, _t: { setActive: setActive, fail: function (n) { failName = n; },  laneGlyph: laneGlyph, sign: sign, layout: layout, clampPx: clampPx, reveal: reveal, key: key, pStart: pStart, pMove: pMove, pEnd: pEnd, st: function () { return { view: view, focus: focus, off: off, drow: drow, dpx: dpx, dzone: dzone, dfocus: dfocus, total: D ? D.total : 0 }; } } };
 }());
