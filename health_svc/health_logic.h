@@ -108,13 +108,21 @@ typedef struct {
     long   acked_s;        /* system uptime seconds when acknowledged (restarts up to then are forgiven), -1 never */
 } HlTrack;
 void hl_track_init(HlTrack *t);
-/* One observation. Counts a restart when: the pid/start time changed while running, or it came back after being
- * seen up and then down (a first start of an on-demand process, e.g. bds, is NOT a restart), or (first observation) it was started later than HL_LATE_START_S after boot. 1 = a restart was counted. */
-/* health_svc's own start time (seconds after boot). The first-seen-late rule only applies when health_svc itself
- * started later than HL_LATE_START_S (it was restarted, so it may have missed a restart) and the process started
- * BEFORE health_svc (otherwise it is a normal first start we watched). 0/unset disables the rule. */
-void hl_track_set_self_start(long self_start_s);
-int  hl_track_update(HlTrack *t, int running, int pid, long start_ticks, long hz, long sys_up_s);
+#define HL_BOOT_S         120      /* always-on service first seen down: a start within this many s of boot is boot ordering, never a restart */
+#define HL_SELF_SLACK_S   3        /* ... or started within this slack after health_svc itself */
+#define HL_SELF_MIN_RUN_S 5        /* ... or while health_svc has run less than this */
+/* Why a restart was counted (hl_track_update return value; 0 = none). */
+enum { HL_RS_NONE = 0, HL_RS_PID_CHANGE, HL_RS_WAS_DOWN, HL_RS_FIRST_LATE, HL_RS_DOWN_AT_FIRST };
+const char *hl_restart_reason(int r);
+/* 1 for on-demand processes (jciCARPLAY, bds/btle_shim): their first start after we began watching is never a restart. */
+int  hl_svc_on_demand(int idx);
+/* One observation (self_start_s = health_svc's own start, seconds after boot; 0 = unknown). Counts a restart when:
+ *  - pid/start time changed while running; or it came back after being seen up then down;
+ *  - first seen running, started before health_svc and later than HL_LATE_START_S after boot (only if health_svc itself started late);
+ *  - ALWAYS-ON only: first seen down, later up, with start > self_start+slack, > HL_BOOT_S after boot and health_svc running > HL_SELF_MIN_RUN_S
+ *    (on-demand processes never count here).
+ * Returns an HL_RS_* reason (nonzero = a restart was counted). */
+int  hl_track_update(HlTrack *t, int running, int pid, long start_ticks, long hz, long sys_up_s, int on_demand, long self_start_s);
 /* 1 while the last restart is newer than the acknowledgement and younger than HL_RESTART_HOLD_S. */
 int  hl_track_hold(const HlTrack *t, long sys_up_s);
 void hl_track_ack(HlTrack *t, long sys_up_s);

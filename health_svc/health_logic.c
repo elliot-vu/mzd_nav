@@ -347,25 +347,40 @@ void hl_track_init(HlTrack *t)
     t->acked_s = -1;
 }
 
-static long g_self_start_s = 0;
-void hl_track_set_self_start(long self_start_s) { g_self_start_s = self_start_s; }
-
-int hl_track_update(HlTrack *t, int running, int pid, long start_ticks, long hz, long sys_up_s)
+const char *hl_restart_reason(int r)
 {
-    int counted = 0;
+    switch (r) {
+    case HL_RS_PID_CHANGE: return "pid-change";
+    case HL_RS_WAS_DOWN: return "was-down";
+    case HL_RS_FIRST_LATE: return "first-seen-late";
+    case HL_RS_DOWN_AT_FIRST: return "down-at-first-sight";
+    default: return "none";
+    }
+}
+
+int hl_svc_on_demand(int idx) { return idx == HL_CARPLAY || idx == HL_SHIM; }
+
+int hl_track_update(HlTrack *t, int running, int pid, long start_ticks, long hz, long sys_up_s, int on_demand, long self_start_s)
+{
+    int why = HL_RS_NONE;
     if (hz <= 0) hz = 100;
     if (running) {
+        long ps = start_ticks / hz;
         if (!t->seen) {
-            long ps = start_ticks / hz;
-            if (g_self_start_s > HL_LATE_START_S && ps > HL_LATE_START_S && ps < g_self_start_s) { t->restarts++; t->last_restart_s = sys_up_s; counted = 1; }
-        } else if ((!t->up && t->ever_up) || (t->up && (t->pid != pid || t->start_ticks != start_ticks))) {
-            t->restarts++; t->last_restart_s = sys_up_s; counted = 1;
+            if (self_start_s > HL_LATE_START_S && ps > HL_LATE_START_S && ps < self_start_s) why = HL_RS_FIRST_LATE;
+        } else if (t->up && (t->pid != pid || t->start_ticks != start_ticks)) {
+            why = HL_RS_PID_CHANGE;
+        } else if (!t->up) {
+            if (t->ever_up) why = HL_RS_WAS_DOWN;
+            else if (!on_demand && ps > self_start_s + HL_SELF_SLACK_S && ps > HL_BOOT_S && sys_up_s - self_start_s > HL_SELF_MIN_RUN_S)
+                why = HL_RS_DOWN_AT_FIRST;
         }
+        if (why) { t->restarts++; t->last_restart_s = sys_up_s; }
         t->pid = pid; t->start_ticks = start_ticks; t->ever_up = 1;
     }
     t->seen = 1;
     t->up = running ? 1 : 0;
-    return counted;
+    return why;
 }
 
 int hl_track_hold(const HlTrack *t, long sys_up_s)

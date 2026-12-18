@@ -108,6 +108,8 @@ static int probe(int port, const char *path, char *kv, size_t cap)
     return -1;
 }
 
+static long g_self_start_s = 0;   /* health_svc own start, s after boot (0 unknown) */
+
 static void collect(void)
 {
     static char out[sizeof g_cache];
@@ -130,7 +132,7 @@ static void collect(void)
         char sb[512]; long sst = -1;
         for (i = 0; i < HL_NSVC; i++) hl_track_init(&g_track[i]);
         if (hl_read_file("/proc/self/stat", sb, sizeof sb) > 0 && hl_parse_stat(sb, &sst) && sst >= 0)
-            hl_track_set_self_start(sst / (hz > 0 ? hz : 100));
+            g_self_start_s = sst / (hz > 0 ? hz : 100);
         g_track_init = 1;
     }
     g_sys_up_s = (long)sysup;
@@ -229,10 +231,11 @@ static void collect(void)
         if (i != HL_SELF) {
             pthread_mutex_lock(&g_tmu);
             {
-                int o_pid = g_track[i].pid, o_up = g_track[i].up, o_seen = g_track[i].seen;
-                if (hl_track_update(&g_track[i], f.running, f.pid, st, hz, (long)sysup))
+                int o_pid = g_track[i].pid;
+                int why = hl_track_update(&g_track[i], f.running, f.pid, st, hz, (long)sysup, hl_svc_on_demand(i), g_self_start_s);
+                if (why)
                     ulog("restart counted %s: pid %d->%d start=%lds sysup=%lds reason=%s", HL_SVCS[i].name, o_pid, f.pid,
-                         hz > 0 ? st / hz : 0, (long)sysup, !o_seen ? "first-seen-late" : !o_up ? "was-down" : "pid-change");
+                         hz > 0 ? st / hz : 0, (long)sysup, hl_restart_reason(why));
             }
             f.restarts = g_track[i].restarts;
             f.hold = hl_track_hold(&g_track[i], (long)sysup);

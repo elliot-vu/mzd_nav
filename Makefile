@@ -263,7 +263,7 @@ core_test: $(BUILD)/core_test $(BUILD)/crash_log_test
 
 $(BUILD)/crash_log_test: tools/crash_log_test.c core/crash_log.h
 	@mkdir -p $(BUILD)
-	cc -std=gnu99 -D_GNU_SOURCE -O0 -g -Wall -Wextra -Icore -o $@ tools/crash_log_test.c
+	cc -std=gnu99 -D_GNU_SOURCE -O0 -g -Wall -Wextra -Icore -o $@ tools/crash_log_test.c -lpthread
 
 $(BUILD)/core_test: tools/core_test.c $(CORE_TEST_SRCS) $(wildcard core/*.h)
 	@mkdir -p $(BUILD)

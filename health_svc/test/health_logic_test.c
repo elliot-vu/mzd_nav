@@ -129,26 +129,36 @@ int main(void)
     {
         HlTrack t; char o[128], note[96]; HlFacts g;
         hl_track_init(&t);
-        CK(!hl_track_update(&t, 1, 10, 500, 100, 20));           /* first seen, started 5 s after boot */
-        CK(!hl_track_update(&t, 1, 10, 500, 100, 30) && t.restarts == 0 && !hl_track_hold(&t, 30));
-        CK(hl_track_update(&t, 1, 11, 4000, 100, 60) && t.restarts == 1 && t.last_restart_s == 60);   /* new pid */
+        CK(!hl_track_update(&t, 1, 10, 500, 100, 20, 0, 0));           /* first seen, started 5 s after boot */
+        CK(!hl_track_update(&t, 1, 10, 500, 100, 30, 0, 0) && t.restarts == 0 && !hl_track_hold(&t, 30));
+        CK(hl_track_update(&t, 1, 11, 4000, 100, 60, 0, 0) && t.restarts == 1 && t.last_restart_s == 60);   /* new pid */
         CK(hl_track_hold(&t, 100) && !hl_track_hold(&t, 60 + HL_RESTART_HOLD_S));
         hl_track_ack(&t, 120);
         CK(!hl_track_hold(&t, 130));
-        CK(!hl_track_update(&t, 0, 0, 0, 100, 140));              /* down: not a restart */
-        CK(hl_track_update(&t, 1, 12, 14000, 100, 150) && t.restarts == 2 && hl_track_hold(&t, 160));
+        CK(!hl_track_update(&t, 0, 0, 0, 100, 140, 0, 0));              /* down: not a restart */
+        CK(hl_track_update(&t, 1, 12, 14000, 100, 150, 0, 0) && t.restarts == 2 && hl_track_hold(&t, 160));
         hl_track_init(&t);
-        hl_track_set_self_start(0);
-        CK(!hl_track_update(&t, 1, 5, 100 * (HL_LATE_START_S + 5), 100, 400) && t.restarts == 0);  /* health_svc started at boot: late first start is NOT a restart */
+        CK(!hl_track_update(&t, 1, 5, 100 * (HL_LATE_START_S + 5), 100, 400, 0, 0) && t.restarts == 0);  /* health_svc started at boot: late first start is NOT a restart */
         hl_track_init(&t);
-        hl_track_set_self_start(300);                              /* health_svc itself restarted at 300 s */
-        CK(hl_track_update(&t, 1, 5, 100 * (HL_LATE_START_S + 5), 100, 400) && t.restarts == 1);   /* started before us, late -> counted */
+        CK(hl_track_update(&t, 1, 5, 100 * (HL_LATE_START_S + 5), 100, 400, 0, 300) == HL_RS_FIRST_LATE && t.restarts == 1);   /* health restarted at 300; started before us, late */
         hl_track_init(&t);
-        CK(!hl_track_update(&t, 1, 5, 100 * 350, 100, 400) && t.restarts == 0);                   /* started after us: normal first start */
-        hl_track_set_self_start(8);
-        hl_track_init(&t);                                         /* on-demand process (bds): absent, then appears */
-        CK(!hl_track_update(&t, 0, 0, 0, 100, 10) && !hl_track_update(&t, 1, 9, 100 * 200, 100, 210) && t.restarts == 0);
-        CK(!hl_track_update(&t, 1, 9, 100 * 200, 100, 220) && hl_track_update(&t, 1, 10, 100 * 300, 100, 310) && t.restarts == 1);  /* real pid change */
+        CK(!hl_track_update(&t, 1, 5, 100 * 350, 100, 400, 0, 300) && t.restarts == 0);            /* started after us: normal first start */
+        hl_track_init(&t);                                         /* on-demand (bds): absent, then appears late -> not counted */
+        CK(!hl_track_update(&t, 0, 0, 0, 100, 10, 1, 8) && !hl_track_update(&t, 1, 9, 100 * 200, 100, 210, 1, 8) && t.restarts == 0);
+        CK(!hl_track_update(&t, 1, 9, 100 * 200, 100, 220, 1, 8) && hl_track_update(&t, 1, 10, 100 * 300, 100, 310, 1, 8) && t.restarts == 1);  /* real pid change */
+        /* boot race: health (8 s) samples at 8.5 s before usercfg (start 8.6 s) exists -> no restart */
+        hl_track_init(&t);
+        CK(!hl_track_update(&t, 0, 0, 0, 100, 8, 0, 8) && !hl_track_update(&t, 1, 20, 861, 100, 10, 0, 8) && t.restarts == 0);
+        /* slow always-on boot start (btle_svc at 30 s) still boot ordering */
+        hl_track_init(&t);
+        CK(!hl_track_update(&t, 0, 0, 0, 100, 9, 0, 8) && !hl_track_update(&t, 1, 21, 100 * 30, 100, 32, 0, 8) && t.restarts == 0);
+        /* real always-on crash while health watching -> counted */
+        hl_track_init(&t);
+        CK(!hl_track_update(&t, 1, 20, 100 * 9, 100, 20, 0, 8) && !hl_track_update(&t, 0, 0, 0, 100, 300, 0, 8) && hl_track_update(&t, 1, 22, 100 * 305, 100, 310, 0, 8) == HL_RS_WAS_DOWN && t.restarts == 1);
+        /* always-on down at first sight (late), restarted later -> counted */
+        hl_track_init(&t);
+        CK(!hl_track_update(&t, 0, 0, 0, 100, 400, 0, 8) && hl_track_update(&t, 1, 23, 100 * 410, 100, 412, 0, 8) == HL_RS_DOWN_AT_FIRST && t.restarts == 1);
+        CK(hl_svc_on_demand(HL_SHIM) && hl_svc_on_demand(HL_CARPLAY) && !hl_svc_on_demand(HL_USERCFG));
         memset(&g, 0, sizeof g); g.running = g.count = 1; g.hold = 1; g.restarts = 2; g.since_restart_s = 30; g.probed = 1;
         CKS(hl_eval(HL_USERCFG, &g, note, sizeof note), "warn"); CK(strstr(note, "restarted 2x"));
         g.hold = 0; snprintf(g.kv, sizeof g.kv, "alertfailed=1");

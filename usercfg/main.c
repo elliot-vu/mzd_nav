@@ -108,6 +108,7 @@ static void notify_one(int port, const char *path)
 static void *push_main(void *arg)
 {
     (void)arg;
+    crash_log_thread_init();
     for (;;) {
         UcSubs snap;
         int all, one_n, i;
@@ -298,6 +299,7 @@ static void reply(int c, int code, const char *body);
 static void *alert_main(void *arg)
 {
     (void)arg;
+    crash_log_thread_init();
     for (;;) {
         int fd, op, target, mode, failed = 0;
         char out[64];
@@ -489,9 +491,11 @@ int main(int argc, char **argv)
             rename(cp, cp1);
         }
         paths[0] = g_logpath; paths[1] = cp;
-        crash_log_install(paths, 2, "usercfg");
-        if (stat(cp, &cs) == 0 && cs.st_size > 0)
-            ulog("crash.log present: %ld bytes, mtime=%ld (%s)", (long)cs.st_size, (long)cs.st_mtime, cp);
+        if (crash_log_install(paths, 2, "usercfg") < 2)
+            ulog("ERROR crash_log: only some of the 2 log paths accepted (path too long?)");
+        crash_log_thread_init();   /* main thread uses the install-time stack; harmless */
+        if (stat(cp, &cs) == 0 && cs.st_size > 0 && crash_log_has_crash(cp))
+            ulog("crash.log present: %ld bytes, mtime=%ld (%s) contains CRASH", (long)cs.st_size, (long)cs.st_mtime, cp);
     }
     if (uc_config_migrate(g_cfgpath, g_legacy)) ulog("config migrated from %s", g_legacy);
     had = splim_config_read(g_cfgpath, &cfg);
@@ -500,13 +504,19 @@ int main(int argc, char **argv)
     g_set.cfg = cfg;
     uc_subs_init(&g_subs);
     {
-        char pst[256]; long long st = 0; long hz = sysconf(_SC_CLK_TCK);
+        char pst[512]; long long st = 0; long hz = sysconf(_SC_CLK_TCK);
+        int ok = 0;
         FILE *pf = fopen("/proc/self/stat", "r");
         if (pf) {
-            if (fgets(pst, sizeof pst, pf)) { char *rp = strrchr(pst, ')'); if (rp) { long long dummy; (void)dummy; sscanf(rp + 2, "%*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %lld", &st); } }
+            if (fgets(pst, sizeof pst, pf)) {
+                char *rp = strrchr(pst, ')');
+                if (rp && rp[1] == ' ' &&
+                    sscanf(rp + 2, "%*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %lld", &st) == 1) ok = 1;
+            }
             fclose(pf);
         }
-        ulog("usercfg pid=%d proc_start=%llds (clk %ld)", (int)getpid(), hz > 0 ? st / hz : 0, hz);
+        if (ok && hz > 0) ulog("usercfg pid=%d proc_start=%llds (clk %ld)", (int)getpid(), st / hz, hz);
+        else ulog("usercfg pid=%d proc_start=? (clk %ld)", (int)getpid(), hz);
     }
     ulog("usercfg start: config %s enabled=%d source=%s lanes=%d autostreet=%d port=%d", had ? "loaded" : "defaulted",
          cfg.enabled, splim_source_name(cfg.source), cfg.lanes, cfg.autostreet, g_port);

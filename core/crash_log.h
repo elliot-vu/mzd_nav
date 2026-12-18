@@ -1,6 +1,7 @@
 /* crash_log.h - header-only C99 crash / kill-signal logger (async-signal-safe handler).
  * crash_log_install(paths, npaths, tag): on SIGSEGV/BUS/ILL/FPE/ABRT/SYS write one block
- *   CRASH <tag> pid= tid= sig=N(NAME) code= addr=0x.. up=S.mmm  [+ ARM regs + 32 stack words]
+ *   CRASH <tag> pid= tid= sig=N(NAME) code= addr=0x.. up=S.mmm  [+ ARM regs]
+ *   then a second line "  stack: ..." (<= 128 B, clamped to the sp page, read via write() into a pipe so a bad sp gives EFAULT, never a fault)
  * to every path (O_APPEND, paths[0..npaths-1]; the LAST path is fsync'ed = the persistent one),
  * then restore SIG_DFL and re-raise (process still dies; sm restarts it).
  * On SIGTERM/SIGINT/SIGHUP/SIGQUIT: "SIGNAL <tag> sig=.. from pid= uid= up=" (who killed us), then default.
@@ -12,7 +13,9 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #ifdef __linux__
@@ -25,11 +28,18 @@
 
 #define CRASH_LOG_MAXP 4
 #define CRASH_LOG_BUF 2048
+#define CRASH_LOG_CAP (128 * 1024)   /* persistent (last) path: no more writes once it is this big */
+#define CRASH_LOG_NTSTACK 8          /* per-thread alt stacks (crash_log_thread_init) */
+#define CRASH_LOG_TSTACK_SZ 16384
+#define CRASH_LOG_STACK_DUMP 128
 
 static char crash_log_paths_[CRASH_LOG_MAXP][160];
 static int crash_log_np_;
 static char crash_log_tag_[24];
 static char crash_log_stack_[32768] __attribute__((aligned(16)));
+static char crash_log_tstacks_[CRASH_LOG_NTSTACK][CRASH_LOG_TSTACK_SZ] __attribute__((aligned(16)));
+static volatile int crash_log_tnext_;
+static int crash_log_pfd_[2] = { -1, -1 };   /* probe pipe: write(pfd[1], sp, n) fails with EFAULT instead of faulting */
 
 static inline size_t crash_log_str_(char *o, size_t n, size_t cap, const char *s)
 {
@@ -94,6 +104,10 @@ static inline void crash_log_out_(const char *b, size_t n)
     for (i = 0; i < crash_log_np_; i++) {
         int fd = open(crash_log_paths_[i], O_WRONLY | O_APPEND | O_CREAT, 0644);
         if (fd < 0) continue;
+        if (i == crash_log_np_ - 1) {   /* persistent path: bounded size (fstat is async-signal-safe) */
+            struct stat st;
+            if (fstat(fd, &st) == 0 && st.st_size > CRASH_LOG_CAP) { close(fd); continue; }
+        }
         if (write(fd, b, n) < 0) { /* best effort */ }
         if (i == crash_log_np_ - 1) fsync(fd);
         close(fd);
@@ -139,16 +153,37 @@ static void crash_log_handler_(int sig, siginfo_t *si, void *uc)
         n = crash_log_str_(b, n, cap, " r2="); n = crash_log_hex_(b, n, cap, m->arm_r2);
         n = crash_log_str_(b, n, cap, " r3="); n = crash_log_hex_(b, n, cap, m->arm_r3);
         n = crash_log_str_(b, n, cap, " fp="); n = crash_log_hex_(b, n, cap, m->arm_fp);
-        if (m->arm_sp) {
-            const unsigned long *sp = (const unsigned long *)m->arm_sp;
-            int i;
-            n = crash_log_str_(b, n, cap, "\n  stack:");
-            for (i = 0; i < 32; i++) { n = crash_log_str_(b, n, cap, " "); n = crash_log_hex_(b, n, cap, sp[i]); }
-        }
     }
 #endif
     if (n + 2 < cap) b[n++] = '\n';
     crash_log_out_(b, n);
+#ifdef CRASH_LOG_HAVE_REGS
+    if (fatal && uc) {   /* second block: stack words, fault-safe */
+        const ucontext_t *u = (const ucontext_t *)uc;
+        unsigned long sp = u->uc_mcontext.arm_sp;
+        char sb[CRASH_LOG_BUF];
+        size_t m = 0, k;
+        long got = -1;
+        unsigned char raw[CRASH_LOG_STACK_DUMP];
+        m = crash_log_str_(sb, m, sizeof sb, "  stack:");
+        if (sp && crash_log_pfd_[0] >= 0) {
+            size_t len = CRASH_LOG_STACK_DUMP, room = 4096 - (sp & 4095);
+            char drain[64];
+            if (len > room) len = room;
+            while (read(crash_log_pfd_[0], drain, sizeof drain) > 0) { }
+            got = (long)write(crash_log_pfd_[1], (const void *)sp, len);   /* EFAULT if unreadable */
+            if (got > 0) got = (long)read(crash_log_pfd_[0], raw, (size_t)got);
+        }
+        if (got <= 0) m = crash_log_str_(sb, m, sizeof sb, " unreadable");
+        else for (k = 0; k + 4 <= (size_t)got; k += 4) {
+            unsigned long w;
+            memcpy(&w, raw + k, 4);
+            m = crash_log_str_(sb, m, sizeof sb, " "); m = crash_log_hex_(sb, m, sizeof sb, w);
+        }
+        if (m + 2 < sizeof sb) sb[m++] = '\n';
+        crash_log_out_(sb, m);
+    }
+#endif
     errno = saved;
     signal(sig, SIG_DFL);
     if (fatal && sig != SIGABRT && si && si->si_code > 0) return;   /* fault re-executes -> default action */
@@ -158,7 +193,24 @@ static void crash_log_handler_(int sig, siginfo_t *si, void *uc)
     }
 }
 
-static inline void crash_log_install(const char *const *paths, int npaths, const char *tag)
+/* Per-thread alt stack (static pool, no malloc). Call at the start of every thread that may fault (stack overflow
+ * included). Safe from any thread, idempotent per thread. 1 = installed, 0 = pool exhausted / failed. */
+static inline int crash_log_thread_init(void)
+{
+    static __thread int done;
+    stack_t ss;
+    int idx;
+    if (done) return 1;
+    idx = __sync_fetch_and_add(&crash_log_tnext_, 1);
+    if (idx < 0 || idx >= CRASH_LOG_NTSTACK) return 0;
+    ss.ss_sp = crash_log_tstacks_[idx]; ss.ss_size = CRASH_LOG_TSTACK_SZ; ss.ss_flags = 0;
+    if (sigaltstack(&ss, NULL) != 0) return 0;
+    done = 1;
+    return 1;
+}
+
+/* Returns the number of paths accepted (paths longer than the slot, or beyond CRASH_LOG_MAXP, are dropped). */
+static inline int crash_log_install(const char *const *paths, int npaths, const char *tag)
 {
     static const int sigs[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT,
 #ifdef SIGSYS
@@ -176,6 +228,12 @@ static inline void crash_log_install(const char *const *paths, int npaths, const
         memcpy(crash_log_paths_[crash_log_np_], paths[k], l + 1);
         crash_log_np_++;
     }
+    if (crash_log_pfd_[0] < 0 && pipe(crash_log_pfd_) == 0) {
+        for (k = 0; k < 2; k++) {
+            fcntl(crash_log_pfd_[k], F_SETFL, fcntl(crash_log_pfd_[k], F_GETFL) | O_NONBLOCK);
+            fcntl(crash_log_pfd_[k], F_SETFD, FD_CLOEXEC);
+        }
+    } else if (crash_log_pfd_[0] < 0) { crash_log_pfd_[0] = crash_log_pfd_[1] = -1; }
     strncpy(crash_log_tag_, tag ? tag : "?", sizeof crash_log_tag_ - 1);
     crash_log_tag_[sizeof crash_log_tag_ - 1] = 0;
     ss.ss_sp = crash_log_stack_; ss.ss_size = sizeof crash_log_stack_; ss.ss_flags = 0;
@@ -185,6 +243,29 @@ static inline void crash_log_install(const char *const *paths, int npaths, const
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
     for (i = 0; i < sizeof sigs / sizeof sigs[0]; i++) sigaction(sigs[i], &sa, NULL);
+    return crash_log_np_;
+}
+
+/* Startup helper (not for the handler): 1 if the file contains a "CRASH " line within its first/last 128 KB (bounded scan). */
+static inline int crash_log_has_crash(const char *path)
+{
+    char buf[4096];
+    size_t keep = 0, r;
+    int found = 0;
+    long total = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    while (!found && total < CRASH_LOG_CAP + 4096 && (r = fread(buf + keep, 1, sizeof buf - 1 - keep, f)) > 0) {
+        size_t n = keep + r, i;
+        total += (long)r;
+        buf[n] = 0;
+        for (i = 0; i + 6 <= n; i++)
+            if ((i == 0 || buf[i - 1] == '\n') && !memcmp(buf + i, "CRASH ", 6)) { found = 1; break; }
+        keep = n > 6 ? 6 : n;
+        memmove(buf, buf + n - keep, keep);
+    }
+    fclose(f);
+    return found;
 }
 
 #endif

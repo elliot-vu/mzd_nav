@@ -1,10 +1,10 @@
 474c973eee07c73e1a3ae633db2fc587 34891 bin/libpatch-blmjcicarplay.so
 987405fbbc666121777d37c8463cf059 42979 bin/libbtle_shim.so
-8b6b0ab35f0736e9b56a50bef8d9fa51 99748 bin/usercfg
+2f167e7b8f09d1ee6280b5dc7011a999 99804 bin/usercfg
 df404ff11629186a7032cb3e348ecf00 48159 bin/navigation_hud_svc
 deef7ec77bc2cc48140612dc1dd5da3c 86519 bin/drive_assist_svc
 300fdcb6fb0ad28f4946b2f259bb5c83 51759 bin/btle_svc
-a27faa458d2c1e8502635988232926da 103892 bin/health_svc
+70caeb995c4f22933614f39f19c64f52 103892 bin/health_svc
 5e77efe0b3cc651c0371415a88f6857e 46636 bin/installer_ui
 5ef5264dc5c39dd2c266ea6f31ee5351 3093 ui/ui_index.html
 f5a32497382493a766c36c4503f2b6a2 28699 ui/ui.css
