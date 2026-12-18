@@ -15,11 +15,11 @@ html,body{margin:0;padding:0;width:800px;height:480px;overflow:hidden;background
 .iu-scr.on{display:block}
 .iu-center{position:absolute;left:60px;right:60px;top:0;bottom:0;text-align:center}
 .iu-lead{position:absolute;left:36px;top:26px;font-size:22px;font-weight:300;color:#c9ccd0}
-.iu-card{position:absolute;top:76px;width:172px;height:244px;padding:26px 14px 0;text-align:center;border:2px solid #212326;background:#1a1c1f}
-#c-install{left:36px}#c-uninstall{left:222px}#c-logs{left:408px}#c-optimizer{left:594px}
+.iu-card{position:absolute;top:76px;width:232px;height:244px;padding:26px 14px 0;text-align:center;border:2px solid #212326;background:#1a1c1f}
+#c-install{left:36px}#c-uninstall{left:284px}#c-logs{left:532px}
 .iu-card.focus{background:#242628;border-color:#7fb4ff}
 .iu-ic{height:96px;line-height:96px;width:96px;margin:0 auto 14px;background:#1c1e21}
-.iu-ct{font-size:20px;color:#f0f0f0;margin-bottom:10px}
+.iu-ct{font-size:24px;color:#f0f0f0;margin-bottom:10px}
 .iu-cd{font-size:14px;line-height:19px;color:#9aa0a6;padding:0 6px}
 .iu-foot{position:absolute;left:36px;right:36px;bottom:16px;height:44px;line-height:44px}
 .iu-hint{font-size:14px;color:#6f757c}

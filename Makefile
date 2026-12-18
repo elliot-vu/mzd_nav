@@ -401,6 +401,8 @@ test: apps_test installer_ui_test hudlog_test core_test lane_test match_test hud
 CKSUM_FILES := bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc bin/installer_ui ui/ui_index.html ui/ui.css ui/ui.js scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.tar data/vn_speed_waze.idx data/vn_lanes_waze.idx data/vn_speed_hkt.idx data/vn_lanes_hkt.idx
 # Module installer/lib/*.sh nằm trên USB cạnh run.sh (KHÔNG trong app/); checksum riêng installer/lib/checksums.txt.
 LIB_FILES := $(notdir $(wildcard installer/lib/*.sh))
+# CMU Service Optimizer (installer/optimizer/): cạnh run.sh trên USB, checksum riêng installer/optimizer/checksums.txt.
+OPTIMIZER_FILES := recipe smedit.awk optimizer.sh
 
 payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc installer_ui
 	@mkdir -p $(APP)/bin $(APP)/scripts $(APP)/ui $(APP)/data $(APP)/syshealth
@@ -436,6 +438,10 @@ checksums:
 	 LK=installer/lib/checksums.txt; printf '' > $$LK; \
 	 for f in $(LIB_FILES); do \
 	   echo "$$(md5 "installer/lib/$$f") $$(wc -c < "installer/lib/$$f" | tr -d ' ') $$f" >> $$LK; \
+	 done; \
+	 OK=installer/optimizer/checksums.txt; printf '' > $$OK; \
+	 for f in $(OPTIMIZER_FILES); do \
+	   echo "$$(md5 "installer/optimizer/$$f") $$(wc -c < "installer/optimizer/$$f" | tr -d ' ') $$f" >> $$OK; \
 	 done
 
 

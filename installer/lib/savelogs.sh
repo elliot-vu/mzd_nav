@@ -448,6 +448,10 @@ run_logs() { # Save Logs (MODE=logs); ends with exit 0
     [ -f "$MOD_DIR/boot.log" ] && cp -f "$MOD_DIR/boot.log" "$MYDIR/logs/boot.log" 2>/dev/null || :
     [ -f "$MOD_DIR/config" ] && cp -f "$MOD_DIR/config" "$MYDIR/logs/splimd_config.txt" 2>/dev/null || :
     [ -f "$UCDIR/config" ] && cp -f "$UCDIR/config" "$MYDIR/logs/usercfg_config.txt" 2>/dev/null || :
+    # CMU Service Optimizer state (read only)
+    [ -f /data_persist/cmu-service-trim/update.log ] && cp -f /data_persist/cmu-service-trim/update.log "$MYDIR/logs/optimizer_update.log" 2>/dev/null || :
+    { echo "state: $(opt_state)"; ls -la /data_persist/cmu-service-trim /data_persist/cmu-service-trim/active 2>&1
+      cat /data_persist/cmu-service-trim/active/checksums.md5 2>&1; } > "$MYDIR/logs/optimizer_state.txt" 2>&1 || :
     ls -la "$UCDIR" "$UCBAK" > "$MYDIR/logs/usercfg_dir.txt" 2>&1 || :
     grep -n -B1 -A3 'name="usercfg"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/usercfg_sm_entry.txt" 2>&1 || :
     ls -la "$NHDIR" "$NHBAK" > "$MYDIR/logs/navigation_hud_svc_dir.txt" 2>&1 || :

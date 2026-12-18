@@ -7,13 +7,12 @@
 # Why suspend/resume: our own installer edits sm*.conf, so a byte snapshot of the confs would stop matching
 # after any Install/Update/Uninstall. opt_suspend (before the first conf edit) puts the ORIGINAL confs back,
 # opt_resume (after the last edit) regenerates original/patched from the NEW confs and applies patched again.
-# Install/Update AUTO-APPLY the optimizer (also on a fresh install) unless the optout marker exists.
+# Install/Update ALWAYS apply the optimizer (part of the same pass as the CarPlay hook); Uninstall restores services.
 # Functions with a *_core suffix or opt_prepare/opt_commit/opt_archive return 1 and set OPT_ERR (never exit);
-# opt_enable/opt_disable/opt_suspend are fatal (fail); opt_resume is never fatal (falls back to services ON).
+# opt_suspend is fatal (fail); opt_resume is never fatal (falls back to services ON).
 OPT_BASE=/data_persist/cmu-service-trim
 OPT_ACTIVE="$OPT_BASE/active"
 OPT_LOG="$OPT_BASE/update.log"
-OPT_OPTOUT="$OPT_BASE/optout"   # explicit user opt-out (menu "Optimizer: Disable"): Install/Update then does not auto-enable
 OPT_CONF=/jci/sm
 OPT_FILES="sm.conf sm_WCP.conf"
 OPT_ERR=""; OPT_ROLLBACK=""; OPT_STAGING=""; OPT_PREPARE=""; OPT_WAS_ON=0; OPT_STATE=off; OPT_NOTE=""
@@ -152,32 +151,6 @@ opt_apply_core() { # opt_apply_core original|patched: stage + commit with undo r
     return 0
 }
 
-opt_enable() { # fatal. off -> prepare from CURRENT confs + apply patched
-    OPT_STATE=$(opt_state)
-    case "$OPT_STATE" in
-        foreign) fail "$(opt_foreign_msg)" ;;
-        on) rm -f "$OPT_OPTOUT"; opt_log "enable: already on"; return 0 ;;
-    esac
-    opt_prepare && opt_commit && opt_apply_core patched || fail "$OPT_ERR"
-    rm -f "$OPT_OPTOUT"
-    DONE_NOTE="\nService Optimizer enabled: 14 unused services will not start."
-}
-opt_disable() { # fatal. on -> original confs back, active archived
-    OPT_STATE=$(opt_state)
-    case "$OPT_STATE" in
-        foreign) fail "$(opt_foreign_msg)" ;;
-        on) opt_apply_core original && opt_archive || fail "$OPT_ERR" ;;
-        *) opt_archive || fail "$OPT_ERR" ;;
-    esac
-    mkdir -p "$OPT_BASE" && : > "$OPT_OPTOUT" || log "WARN: cannot write $OPT_OPTOUT"
-    DONE_NOTE="\nService Optimizer disabled: the original service configuration is restored."
-}
-
-opt_preflight() { # optimizer action: firmware, mounts, state sanity (fatal, before any change)
-    mkdir -p "$OPT_BASE" 2>/dev/null || :
-    opt_check_mount || fail "$OPT_ERR"
-    [ "$(opt_state)" != foreign ] || fail "$(opt_foreign_msg)"
-}
 opt_preflight_state() { # install/update/uninstall: refuse BEFORE changing anything when the state is unrecognised
     [ "$(opt_state)" != foreign ] || fail "$(opt_foreign_msg)"
 }
@@ -192,12 +165,7 @@ opt_suspend() { # call BEFORE the first sm*.conf edit: state on -> original conf
         *) opt_archive || fail "$OPT_ERR" ;;   # stale active (confs == original): nothing to resume
     esac
 }
-opt_resume() { # call AFTER the last sm*.conf edit; never fatal. Applies when it was on OR the user has not opted out
-    if [ "$OPT_WAS_ON" != 1 ] && [ -e "$OPT_OPTOUT" ]; then
-        opt_log "auto-apply skipped (user opted out)"
-        DONE_NOTE="$DONE_NOTE\nService Optimizer is off (your choice)."
-        return 0
-    fi
+opt_resume() { # call AFTER the last sm*.conf edit; never fatal. Always applies (fresh install, update, was-on)
     OPT_WAS_ON=0
     mkdir -p "$OPT_BASE" 2>/dev/null || :
     if ! opt_check_mount; then
@@ -212,25 +180,11 @@ opt_resume() { # call AFTER the last sm*.conf edit; never fatal. Applies when it
         opt_log "resume FAILED ($OPT_ERR): optimizer switched off, all services stay enabled"
         opt_undo
         opt_archive || :
-        DONE_NOTE="$DONE_NOTE\nService Optimizer could not be applied (all services stay enabled); run Optimizer: Enable later."
+        DONE_NOTE="$DONE_NOTE\nService Optimizer could not be applied (all services stay enabled); it will be retried on the next Install/Update."
     fi
 }
 opt_off_for_uninstall() { # uninstall: services back on, active archived
     opt_suspend
     opt_archive || fail "$OPT_ERR"
-    rm -f "$OPT_OPTOUT"
     [ "$OPT_WAS_ON" != 1 ] || OPT_NOTE="\nService Optimizer was turned off (all services run again)."
-}
-
-opt_run() { # MODE=optimizer: toggle by current state
-    ui_stage 0 "Checking system"
-    opt_preflight
-    ui_fix
-    ui_stage 1 "Updating services"
-    case "$(opt_state)" in
-        on) opt_disable ;;
-        *) opt_enable ;;
-    esac
-    ui_fix
-    log "optimizer finished"
 }

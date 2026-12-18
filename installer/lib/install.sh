@@ -208,6 +208,7 @@ run_install() {
     ui_fix
     ui_stage 6 "Service optimizer"
     opt_resume             # after the last sm*.conf edit: regenerate original/patched from the NEW confs, apply patched
+    ui_fix
     log "$MODE finished"
     # One-line service state (cheap; the full dump_runtime_diag is Save Logs only)
     log "post-install: $(ps 2>/dev/null | grep -c -E '[u]sercfg|[n]avigation_hud_svc|[d]rive_assist_svc|[b]tle_svc|[h]ealth_svc') of 5 services running (may start after reboot)"

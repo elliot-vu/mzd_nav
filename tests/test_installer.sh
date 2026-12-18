@@ -18,7 +18,7 @@ has() { grep -qF -- "$2" "$3" 2>/dev/null && ok || bad "$1: thieu '$2' trong $3"
 hasnt() { grep -qF -- "$2" "$3" 2>/dev/null && bad "$1: con '$2' trong $3" || ok; }
 cnt() { grep -cF -- "$1" "$2" 2>/dev/null; }
 
-LIBSRC="$ROOT/installer/lib"
+LIBSRC="$ROOT/installer/lib"; OPTSRC="$ROOT/installer/optimizer"
 sh -n "$RUN" && ok || bad "sh -n run.sh"
 if command -v dash >/dev/null 2>&1; then dash -n "$RUN" && ok || bad "dash -n run.sh"; fi
 for m in "$LIBSRC"/*.sh; do
@@ -56,6 +56,17 @@ mklib() {
             -e "s#/jci/tools#$JCI/tools#g" -e "s#/etc/devmgr#$ETC/devmgr#g" -e "s#/tmp/#$SB/tmp/#g" "$m" > "$USB/lib/$(basename "$m")"
     done
     libsums
+    mkopt
+}
+optsums() { : > "$USB/optimizer/checksums.txt"; for m in recipe smedit.awk optimizer.sh; do
+    printf '%s %s %s\n' "$(md5sum "$USB/optimizer/$m" | awk '{print $1}')" "$(wc -c < "$USB/optimizer/$m" | tr -d ' ')" "$m" >> "$USB/optimizer/checksums.txt"; done; }
+mkopt() { # CMU Service Optimizer files next to run.sh (same sandbox seds)
+    rm -rf "$USB/optimizer"; mkdir -p "$USB/optimizer"
+    for m in recipe smedit.awk optimizer.sh; do
+        sed -e "s#/data_persist#$DP#g" -e "s#/jci/sm#$JCI/sm#g" -e "s#/jci/version.ini#$JCI/version.ini#g" \
+            -e "s#/proc/self/mountinfo#$SB/mountinfo#g" -e "s#/tmp/#$SB/tmp/#g" "$OPTSRC/$m" > "$USB/optimizer/$m"
+    done
+    optsums
 }
 mklib
 REBOOT_LOG="$SB/reboots"; export REBOOT_LOG
@@ -697,6 +708,98 @@ has "gui tar: tampered -> rc 1" "rc4=1" "$UT/out"; has "gui tar: missing -> rc 1
 has "sums_verify ok" "sv1=0" "$UT/out"; has "sums_verify bad" "sv2=1" "$UT/out"; has "sums_verify ten file" "BAD bin/btle_svc" "$UT/out"
 has "preflight ok" "pf1=0" "$UT/out"; has "preflight idx skip" "idx-skip=ok" "$UT/out"
 has "preflight idx da cai khong bi hash" "pf2=0" "$UT/out"; has "preflight idx can copy bi hash -> fail" "pf3=1" "$UT/out"
+
+# =================== 9. CMU Service Optimizer (phan cua Install/Update/Uninstall) ===================
+OPTD="$DP/cmu-service-trim"
+mkoptconf() { # 14 dich vu recipe + stage_ir + dich vu phu thuoc (1 cai tro blm_ira_aha -> chuyen sang stage_ir) + bds + jciCARPLAY
+    {
+    echo '<services autorun="yes">'
+    for n in jcitv jcidvd jciCD jciDAB jciSXMS jciXMMGR jcitraffic blm_ira_pandora irs_server blm_ira_stitcher irsstitcher_server blm_ira_aha offboard_service kapture; do
+        printf '    <service type="process" name="%s" path="/jci/bin/%s" autorun="yes">\n    </service>\n' "$n" "$n"
+    done
+    printf '    <service type="process" name="stage_ir" path="/jci/bin/stage_ir" autorun="yes">\n    </service>\n'
+    printf '    <service type="process" name="needsaha" path="/jci/bin/needsaha" autorun="yes">\n        <dependency type="service" value="blm_ira_aha"/>\n    </service>\n'
+    printf '    <service type="process" name="needstv" path="/jci/bin/needstv" autorun="yes">\n        <dependency type="service" value="jcitv"/>\n    </service>\n'
+    printf '    <service name="jciCARPLAY" path="/jci/bin/jciCARPLAY" reset_board="yes">\n    </service>\n'
+    printf '    <service name="bds" path="/usr/bin/bds">\n        <environ_var env_name="BAR" env_value="2"/>\n    </service>\n'
+    echo '</services>'
+    } > "$1"
+}
+mkoptsys() { mksys; mkoptconf "$JCI/sm/sm.conf"; mkoptconf "$JCI/sm/sm_WCP.conf"
+    printf 'JCI_SW_VER="cmu150_ADR_74.00.324"\nJCI_SW_FLAVOR="cmu150_ADR"\n' > "$JCI/version.ini"
+    printf '1 0 0:1 / / rw - ext4 /dev/root rw\n' > "$SB/mountinfo"; }
+noauto() { grep -c 'autorun="no"' "$1"; }
+mkoptsys; mkpayload; mklib
+mkoptconf "$SB/opt.orig"
+HUD_PROGRESS_FILE="$SB/prog.txt"; export HUD_PROGRESS_FILE
+runit 1; eq "9: install (optimizer auto) rc" "$?" 0
+for c in sm.conf sm_WCP.conf; do f="$JCI/sm/$c"
+    eq "9 $c: 14 dich vu autorun=no" "$(noauto "$f")" 14
+    has "9 $c: stage_ir van chay" 'name="stage_ir" path="/jci/bin/stage_ir" autorun="yes"' "$f"
+    hasnt "9 $c: dep jcitv bi go" 'value="jcitv"' "$f"
+    has "9 $c: dep aha -> stage_ir" 'value="stage_ir"' "$f"
+    hasnt "9 $c: khong con dep blm_ira_aha" 'value="blm_ira_aha"' "$f"
+    eq "9 $c: usercfg marker x2 con nguyen" "$(cnt '<!--usercfg-->' "$f")" 2
+    eq "9 $c: hook jciCARPLAY x1" "$(cnt "$HOOK" "$f")" 1
+    has "9 $c: original luu (co usercfg)" 'name="usercfg"' "$OPTD/active/original.$c"
+    hasnt "9 $c: original khong autorun=no" 'autorun="no"' "$OPTD/active/original.$c"
+done
+[ -f "$OPTD/active/checksums.md5" ] && ok || bad "9: thieu checksums.md5"
+has "9: DONE note" "14 unused services disabled" "$SB/prog.txt"
+[ -s "$OPTD/update.log" ] && ok || bad "9: thieu update.log"
+# cap nhat khi dang ON: van ON, sm moi duoc sinh lai tu conf moi
+runit 1; eq "9: update rc" "$?" 0
+eq "9: update giu 14 autorun=no" "$(noauto "$JCI/sm/sm.conf")" 14
+eq "9: update khong nhan doi usercfg" "$(cnt '<!--usercfg-->' "$JCI/sm/sm.conf")" 2
+eq "9: update khong nhan doi hook" "$(cnt "$HOOK" "$JCI/sm/sm.conf")" 1
+# uninstall khi ON: dich vu bat lai, active luu tru
+runit 2; eq "9: uninstall rc" "$?" 0
+for c in sm.conf sm_WCP.conf; do
+    eq "9 $c: uninstall -> khong autorun=no" "$(noauto "$JCI/sm/$c")" 0
+    cmp -s "$JCI/sm/$c" "$SB/opt.orig" && ok || bad "9 $c: uninstall khong tra ve conf goc"
+done
+[ ! -d "$OPTD/active" ] && ok || bad "9: active phai duoc luu tru"
+ls -d "$OPTD"/restored.*/backup >/dev/null 2>&1 && ok || bad "9: thieu restored.*/backup"
+# format standalone duoc nhan ra: dung state do ban goc tao (active/original.* patched.* checksums.md5) -> Install suspend/resume
+mkoptsys; mkpayload; mklib
+mkdir -p "$OPTD/active"; for c in sm.conf sm_WCP.conf; do cp "$JCI/sm/$c" "$OPTD/active/original.$c"; done
+for c in sm.conf sm_WCP.conf; do awk -v RECIPE="$USB/optimizer/recipe" -f "$USB/optimizer/smedit.awk" "$JCI/sm/$c" "$JCI/sm/$c" > "$OPTD/active/patched.$c" 2>/dev/null; done
+(cd "$OPTD/active" && md5sum original.sm.conf original.sm_WCP.conf patched.sm.conf patched.sm_WCP.conf > checksums.md5)
+for c in sm.conf sm_WCP.conf; do cp "$OPTD/active/patched.$c" "$JCI/sm/$c"; done
+eq "9: standalone state: dang ON" "$(noauto "$JCI/sm/sm.conf")" 14
+runit 1; eq "9: install tren state standalone rc" "$?" 0
+eq "9: standalone -> sau install van ON" "$(noauto "$JCI/sm/sm.conf")" 14
+has "9: standalone -> hook co mat" "$HOOK" "$JCI/sm/sm.conf"
+# foreign: sua tay conf khi dang ON -> tu choi, khong doi gi
+mkoptsys; mkpayload; mklib; runit 1 >/dev/null
+sed 's/name="needstv" path="\/jci\/bin\/needstv"/name="needstv" path="\/jci\/bin\/needstv2"/' "$JCI/sm/sm.conf" > "$SB/foreign" && cp "$SB/foreign" "$JCI/sm/sm.conf"
+F0=$(snap); runit 1; [ "$?" -ne 0 ] && ok || bad "9: foreign -> install phai fail"
+eq "9: foreign: khong doi gi (install)" "$(snap)" "$F0"
+runit 2; [ "$?" -ne 0 ] && ok || bad "9: foreign -> uninstall phai fail"
+eq "9: foreign: khong doi gi (uninstall)" "$(snap)" "$F0"
+# firmware la -> optimizer bo qua (fail-soft), install van thanh cong
+mkoptsys; mkpayload; mklib; printf 'JCI_SW_VER="x"\n' > "$JCI/version.ini"
+rm -f "$SB/prog.txt"; runit 1; eq "9: firmware la: install van rc 0" "$?" 0
+eq "9: firmware la: khong autorun=no" "$(noauto "$JCI/sm/sm.conf")" 0
+has "9: firmware la: ghi chu" "Service Optimizer not applied" "$SB/prog.txt"
+# conf khong sua an toan duoc (thieu dich vu recipe) -> fail-soft, conf giu nguyen (khong autorun=no), install ok
+mkoptsys; mkpayload; mklib; grep -v 'jcitv' "$JCI/sm/sm.conf" > "$SB/x" ; mkconf "$JCI/sm/sm.conf"; mkconf "$JCI/sm/sm_WCP.conf"
+runit 1; eq "9: conf khong an toan: install rc 0" "$?" 0
+eq "9: conf khong an toan: khong autorun=no" "$(noauto "$JCI/sm/sm.conf")" 0
+[ ! -d "$OPTD/active" ] && ok || bad "9: conf khong an toan: active phai duoc luu tru"
+unset HUD_PROGRESS_FILE
+# lib optimizer bi sua -> thoat 1, khong doi gi
+mkoptsys; mkpayload; mklib; echo "# tamper" >> "$USB/optimizer/optimizer.sh"; F1=$(snap); runit 1; [ "$?" -ne 0 ] && ok || bad "9: optimizer sua phai fail"
+eq "9: optimizer sua: khong doi gi" "$(snap)" "$F1"
+mklib; rm -f "$USB/optimizer/checksums.txt"; runit 1; [ "$?" -ne 0 ] && ok || bad "9: thieu optimizer/checksums.txt phai fail"
+mklib; rm -f "$USB/optimizer/recipe"; runit 1; [ "$?" -ne 0 ] && ok || bad "9: thieu recipe phai fail"
+mklib
+# smedit check-mode: conf da vá pass; chua vá fail; dep con tro dich vu da tat fail
+mkoptconf "$SB/u.conf"; awk -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$SB/u.conf" "$SB/u.conf" > "$SB/u.patched" 2>/dev/null; eq "9 smedit: edit rc" "$?" 0
+awk -v MODE=check -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$SB/u.patched" >/dev/null 2>&1; eq "9 smedit: check patched ok" "$?" 0
+awk -v MODE=check -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$SB/u.conf" >/dev/null 2>&1; [ "$?" -ne 0 ] && ok || bad "9 smedit: check chua va phai fail"
+sed 's#<service type="process" name="needstv" path="/jci/bin/needstv" autorun="yes">#&\n        <dependency type="service" value="jcitv"/>#' "$SB/u.patched" > "$SB/u.bad"
+awk -v MODE=check -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$SB/u.bad" >/dev/null 2>&1; [ "$?" -ne 0 ] && ok || bad "9 smedit: dep con lai phai fail"
 
 echo "installer: $PASS pass, $FAIL fail"
 [ "$FAIL" -eq 0 ]

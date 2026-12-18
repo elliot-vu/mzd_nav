@@ -34,7 +34,7 @@ ui_popup_text() { # current state from the UI status file -> kind|text (kind: me
     _pp=$(sed -n 's/^pct=//p' "$UI_STATUS" 2>/dev/null | head -n 1)
     _pst=$(sed -n 's/^step=//p' "$UI_STATUS" 2>/dev/null | head -n 1)
     _pa=$(sed -n 's/^action=//p' "$UI_STATUS" 2>/dev/null | head -n 1)
-    case "$_pa" in uninstall) _pv=Uninstall ;; optimizer) _pv=Optimizer ;; logs) _pv="Save Logs" ;; update) _pv=Update ;; *) _pv=Install ;; esac
+    case "$_pa" in uninstall) _pv=Uninstall ;; logs) _pv="Save Logs" ;; update) _pv=Update ;; *) _pv=Install ;; esac
     case "$_ps" in
         menu) echo "menu|Installer is waiting for your choice." ;;
         running) case "$_pp" in ''|*[!0-9]*) _pp=0 ;; esac
@@ -145,7 +145,7 @@ ui_stop() {
 ui_req_take() { # consume the request file written by the helper; REQ = its word
     [ -n "$UI_REQ" ] && [ -f "$UI_REQ" ] || return 1
     REQ=$(cat "$UI_REQ" 2>/dev/null); rm -f "$UI_REQ"
-    case "$REQ" in install|update|uninstall|logs|optimizer|reboot|exit|yes|no) return 0 ;; esac
+    case "$REQ" in install|update|uninstall|logs|reboot|exit|yes|no) return 0 ;; esac
     return 1
 }
 ui_wait_req() { # ui_wait_req <word> <max seconds>: wait for that page request (or the helper dying)
@@ -215,7 +215,6 @@ ui_menu() { # wait for the page's choice -> MODE (or exit); helper/opera death -
                 install|update) MODE=$ACT_MODE ;;
                 uninstall) MODE=uninstall ;;
                 logs) MODE=logs ;;
-                optimizer) MODE=optimizer ;;
                 exit) exit 0 ;;
             esac
             if [ -n "$MODE" ]; then
@@ -245,8 +244,6 @@ ui_begin() { # per-operation step list + work weights (payload KB + fixed units)
             done ;;
         uninstall)
             UI_STEPS="Removing services|Applications menu & Settings|HUD library & Bluetooth hook|Cleaning up"; _un=11 ;;
-        optimizer)
-            UI_STEPS="Checking system|Updating services"; _un=4 ;;
         *) UI_STEPS=""; _un=1 ;;
     esac
     UI_FIX=$((_ub / 40 + 50))

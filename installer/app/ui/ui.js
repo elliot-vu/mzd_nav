@@ -24,7 +24,7 @@
 
     var SCR = { wait: 's-wait', menu: 's-menu', confirm: 's-confirm', ask: 's-ask', prog: 's-prog', done: 's-done' };
     function focusables() {
-        if (screen === 'menu') { return [$('c-install'), $('c-uninstall'), $('c-logs'), $('c-optimizer'), $('b-exit')]; }
+        if (screen === 'menu') { return [$('c-install'), $('c-uninstall'), $('c-logs'), $('b-exit')]; }
         if (screen === 'confirm') { return [$('b-cancel'), $('b-doun')]; }
         if (screen === 'ask') { return [$('b-no'), $('b-yes')]; }
         if (screen === 'done') { var r = [], b = $('b-reboot'), e = $('b-exit2'); if (b.className.indexOf('hide') < 0) { r.push(b); } r.push(e); return r; }
@@ -49,7 +49,7 @@
     function act(a) {
         if (a === 'confirm') { show('confirm', 0); return; }
         if (a === 'cancel') { show('menu', 1); return; }
-        if (a === 'install' || a === 'uninstall' || a === 'logs' || a === 'optimizer') {
+        if (a === 'install' || a === 'uninstall' || a === 'logs') {
             lastAct = a; pending = 1; errHold = false; started = false; runAt = new Date().getTime(); pendingAt = new Date().getTime();
             target = 0; shown = 0;
             show('prog');
@@ -66,7 +66,7 @@
         var t = Math.floor((new Date().getTime() - runAt) / 1000), m = Math.floor(t / 60), r = t % 60;
         return m + ':' + (r < 10 ? '0' : '') + r;
     }
-    var TITLES = { install: 'Installing', update: 'Updating', uninstall: 'Uninstalling', logs: 'Saving logs', optimizer: 'Optimizing' };
+    var TITLES = { install: 'Installing', update: 'Updating', uninstall: 'Uninstalling', logs: 'Saving logs' };
     // DOM is built once per step list; updates touch only nodes whose value changed (software-rendered Opera).
     var C = {}, listKey = '', rows = [], rowCache = [];
     function setTxt(id, v) { if (C[id] !== v) { C[id] = v; $(id).innerHTML = v; } }
@@ -109,8 +109,8 @@
         setCls('p-fill', 'iu-fill' + (s.state === 'error' ? ' err' : ''));
     }
     function renderDone(s) {
-        var ok = s.state === 'done', b = $('b-reboot'), e = $('b-exit2'), rb = ok && (s.action === 'install' || s.action === 'update' || s.action === 'uninstall' || s.action === 'optimizer');
-        var lbl = { install: 'Install', update: 'Update', uninstall: 'Uninstall', logs: 'Save Logs', optimizer: 'Optimizer' }[s.action] || 'Operation';
+        var ok = s.state === 'done', b = $('b-reboot'), e = $('b-exit2'), rb = ok && (s.action === 'install' || s.action === 'update' || s.action === 'uninstall');
+        var lbl = { install: 'Install', update: 'Update', uninstall: 'Uninstall', logs: 'Save Logs' }[s.action] || 'Operation';
         $('d-ic').className = 'iu-bigic ' + (ok ? 'ok' : 'err');
         $('d-ic').innerHTML = '<span class="iu-g-' + (ok ? 'ok' : 'err') + '"></span>';
         $('d-h').innerHTML = esc(ok ? lbl + ' complete' : lbl + ' failed');
@@ -143,9 +143,6 @@
         pending = 0;
         $('t-install').innerHTML = s.installed ? 'Update' : 'Install';
         $('d-install').innerHTML = s.installed ? 'Update to the version on this USB drive' : 'Install the HUD and Speed Limit mod';
-        var oOn = s.optimizer === 'on' || s.optimizer === 'foreign';
-        setTxt('t-optimizer', oOn ? 'Optimizer: Disable' : 'Optimizer: Enable');
-        setTxt('d-optimizer', oOn ? 'Restore the 14 services at startup' : 'Stop 14 unused services at startup');
         if (s.state === 'menu') {
             pill(s.installed ? 'green' : '', (s.installed ? 'Installed' : 'Not installed') + (s.version ? ' · ' + s.version : ''));
             if (screen !== 'confirm') { show('menu', screen === '' || screen === 'wait' ? 0 : fi); }

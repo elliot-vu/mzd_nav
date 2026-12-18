@@ -6,7 +6,7 @@
 # (/data_persist/usercfg, HTTP 127.0.0.1:47650, launched by an sm.conf process entry); the .so
 # no longer has a settings client (Vietmap BLE lives in btle_svc).
 # Code lives in lib/*.sh (sourced below; verified against lib/checksums.txt BEFORE anything is changed).
-# Single menu: Install/Update | Uninstall | Save Logs.
+# Single menu: Install/Update | Uninstall | Save Logs. The CMU Service Optimizer is part of Install/Update/Uninstall (optimizer/).
 # UI: when /jci/opera/opera + installer_ui + ui files are present and verified, a full-screen page
 #   (secondary Opera, loopback bridge `installer_ui`) shows the menu and a progress percentage; any failure
 #   falls back to the jci-dialog flow. Progress state is a key=value status file written atomically.
@@ -27,22 +27,29 @@ LIBDIR="$MYDIR/lib"
 # --- Modules (lib/ sits next to run.sh on the USB). Fail-closed: every module must exist and match
 # lib/checksums.txt (md5 + size) BEFORE anything is sourced or changed. ---
 LIB_MODULES="common ui savelogs preflight cphud btle_shim services legacy gui data install uninstall"
+# optimizer/ (CMU Service Optimizer: recipe + smedit.awk + optimizer.sh) is verified the same way, against optimizer/checksums.txt.
+OPTDIR="$MYDIR/optimizer"
+OPT_PARTS="recipe smedit.awk optimizer.sh"
 lib_bad() { echo "[hud-installer] installer module problem: $1; nothing changed" >&2; exit 1; }
-[ -s "$LIBDIR/checksums.txt" ] || lib_bad "lib/checksums.txt missing"
-for _m in $LIB_MODULES; do
-    _lf="$LIBDIR/$_m.sh"
-    [ -f "$_lf" ] && [ -s "$_lf" ] && [ -r "$_lf" ] || lib_bad "lib/$_m.sh missing"
-    _le=$(awk -v f="$_m.sh" '$3==f {print $1, $2; exit}' "$LIBDIR/checksums.txt")
-    [ -n "$_le" ] || lib_bad "lib/$_m.sh has no checksum entry"
+lib_check() { # lib_check <dir> <file name> <label>: exists, md5 + size match <dir>/checksums.txt
+    _lf="$1/$2"
+    [ -f "$_lf" ] && [ -s "$_lf" ] && [ -r "$_lf" ] || lib_bad "$3/$2 missing"
+    _le=$(awk -v f="$2" '$3==f {print $1, $2; exit}' "$1/checksums.txt")
+    [ -n "$_le" ] || lib_bad "$3/$2 has no checksum entry"
     _ls=$(ls -ln "$_lf" 2>/dev/null | awk '{print $5; exit}')
-    [ "$_ls" = "${_le#* }" ] || lib_bad "lib/$_m.sh size mismatch"
+    [ "$_ls" = "${_le#* }" ] || lib_bad "$3/$2 size mismatch"
     if command -v md5sum >/dev/null 2>&1; then
-        [ "$(md5sum "$_lf" 2>/dev/null | awk '{print $1}')" = "${_le%% *}" ] || lib_bad "lib/$_m.sh md5 mismatch"
+        [ "$(md5sum "$_lf" 2>/dev/null | awk '{print $1}')" = "${_le%% *}" ] || lib_bad "$3/$2 md5 mismatch"
     fi
-done
+}
+[ -s "$LIBDIR/checksums.txt" ] || lib_bad "lib/checksums.txt missing"
+for _m in $LIB_MODULES; do lib_check "$LIBDIR" "$_m.sh" lib; done
+[ -s "$OPTDIR/checksums.txt" ] || lib_bad "optimizer/checksums.txt missing"
+for _m in $OPT_PARTS; do lib_check "$OPTDIR" "$_m" optimizer; done
 for _m in $LIB_MODULES; do
     . "$LIBDIR/$_m.sh"
 done
+. "$OPTDIR/optimizer.sh"
 
 trap cleanup 0
 trap 'exit 1' 1 2 15
