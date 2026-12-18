@@ -34,15 +34,11 @@ void vm_map_h50_icon(int icon, uint32_t *ev, uint32_t *side, int32_t *angle)
         case 0x0F: e = 10; s = 1; break;               // mergeSlightLeft
         case 0x10: e = 10; s = 2; break;               // mergeSlightRight
         case 0x11: e = 14; s = 3; break;               // mergeStraight
-        // 0x17/0x18: car log 2026-12-18 showed Vietmap sends 0x18 ("Right", dist 500, text
-        // "Tai vong xuyen, di the..." cut at 28 B so the exit number is lost) for a roundabout
-        // whose real exit is LEFT -> plain Left/Right is the entry/circulation tag, NOT the exit
-        // direction. Exit unknown -> neutral straight-through glyph instead of a wrong side.
-        case 0x17: e = 13; s = 2; a = 0;   break;      // roundaboutLeft (exit unknown)
-        case 0x18: e = 13; s = 2; a = 0;   break;      // roundaboutRight (exit unknown)
-        case 0x19: e = 13; s = 2; a = 225; break;      // roundaboutSharpLeft
+        case 0x17: e = 13; s = 2; a = -90; break;      // roundaboutLeft
+        case 0x18: e = 13; s = 2; a = 90;  break;      // roundaboutRight
+        case 0x19: e = 13; s = 2; a = -135; break;     // roundaboutSharpLeft
         case 0x1A: e = 13; s = 2; a = 135; break;      // roundaboutSharpRight
-        case 0x1B: e = 13; s = 2; a = 315; break;      // roundaboutSlightLeft
+        case 0x1B: e = 13; s = 2; a = -45; break;      // roundaboutSlightLeft
         case 0x1C: e = 13; s = 2; a = 45;  break;      // roundaboutSlightRight
         case 0x1D: e = 13; s = 2; a = 0;   break;      // roundaboutStraight
         case 0x1E: e = 13; s = 2; a = 180; break;      // roundaboutUturn
@@ -54,8 +50,8 @@ void vm_map_h50_icon(int icon, uint32_t *ev, uint32_t *side, int32_t *angle)
         case 0x24: e = 3;  s = 2; break;               // turnSlightRight
         case 0x25: e = 14; s = 3; break;               // turnStraight
         case 0x27: e = 6;  s = 1; break;               // uturn -> U_TURN (left, RHT)
-        case 0x28: e = 4;  s = 1; break;               // roadIconLeft
-        case 0x29: e = 4;  s = 2; break;               // roadIconRight
+        case 0x28: e = 19; s = 1; break;               // roadIconLeft (pin)
+        case 0x29: e = 19; s = 2; break;               // roadIconRight (pin)
         default: break;                                // 0x00 none / unknown -> ev 0
     }
     *ev = e; *side = s; *angle = a;

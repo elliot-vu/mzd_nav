@@ -46,14 +46,28 @@ void *client_main(void *)
             vmhud_rx_tick(true);   // always receive: link/health state must not depend on the speed source
             VmhudNav vn = {};
             NaviSnapshot vs = {};
-            const bool nav = vmhud_rx_get_nav(&vn) && vm_build_snap(vn, &vs);
+            const bool received = vmhud_rx_get_nav(&vn);
+            const bool nav = received && vm_build_snap(vn, &vs);
+            const uint8_t empty_lanes[sizeof vn.lanes] = {};
+            const bool have_lanes = received && settings_lanes_enabled() &&
+                                    memcmp(vn.lanes, empty_lanes, sizeof vn.lanes) != 0;
             const VmPlan plan = vm_plan(nav, gate, settings_alertdemo(), gate ? vmhud_rx_limit() : 0);
             std::string vb;
-            if (plan.want) {
+            const bool want = plan.want || have_lanes;
+            if (want) {
                 vb = vm_limit_part(plan);
                 if (nav) nh_body_add_nav(vb, vs); else vb += "&clear=nav";
+                if (have_lanes) {
+                    char hex[2 * sizeof vn.lanes + 1];
+                    for (size_t i = 0; i < sizeof vn.lanes; i++)
+                        snprintf(hex + 2 * i, 3, "%02x", static_cast<unsigned>(vn.lanes[i]));
+                    vb += "&h50_lanes=";
+                    vb += hex;
+                } else {
+                    vb += "&clear=lanes";
+                }
             }
-            nh_source_sync(vm, plan.want, vb, now);
+            nh_source_sync(vm, want, vb, now);
         } catch (...) {
             LOGE("navhud client: exception swallowed");
             usleep(200 * 1000);

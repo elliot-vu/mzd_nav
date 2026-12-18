@@ -90,17 +90,26 @@ static void test_merge()
     nh::resolve(s, &f);
     CK(f.nav_owner == nh::S_CARPLAY && f.nav.turn_event == 5 && f.limit_owner == nh::S_VIETMAP);
     CK(s.carplay_armed);
-    // lanes: chi nguon lane
+    // H50 lane slots and SPLIM HUD bytes are published independently.
     CK(call(&s, "PUT", "/hud/data", "source=carplay&lanes=0100000000000000", 2) == 400);
     CK(call(&s, "POST", "/hud/active", "source=lane", 2) == 200);
     CK(call(&s, "PUT", "/hud/data", "source=lane&lanes=01", 2) == 400);
     CK(call(&s, "PUT", "/hud/data", "source=lane&lanes=0102030405060708", 2) == 200);
     nh::resolve(s, &f);
     CK(f.lanes_owner == nh::S_LANE && f.lanes[0] == 1 && f.lanes[7] == 8 && f.nav_owner == nh::S_CARPLAY);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&turn_side=2&h50_lanes=00000606050a000000", 2) == 200);
+    nh::resolve(s, &f);
+    const uint8_t h50_right[] = {22, 22, 22, 1, 0, 0, 0, 0};
+    CK(f.lanes_owner == nh::S_VIETMAP && f.nav_owner == nh::S_CARPLAY &&
+       memcmp(f.lanes, h50_right, sizeof h50_right) == 0);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&h50_lanes=000000000000000000", 2) == 200);
+    nh::resolve(s, &f);
+    CK(f.lanes_owner == nh::S_LANE && f.lanes[7] == 8);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&h50_lanes=00000606050a000000", 2) == 200);
     // deactive vietmap -> limit ve splim
     CK(call(&s, "POST", "/hud/deactive", "source=vietmap", 3) == 200);
     nh::resolve(s, &f);
-    CK(f.limit == 50 && f.limit_owner == nh::S_SPLIM);
+    CK(f.limit == 50 && f.limit_owner == nh::S_SPLIM && f.lanes_owner == nh::S_LANE);
     // lease: carplay khong het han, nguon khac het han
     CK(!nh::expire(&s, 5000));
     CK(nh::expire(&s, 20000));

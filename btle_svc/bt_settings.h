@@ -14,5 +14,6 @@ void settings_client_start(void);
 bool settings_vietmap_active(void);
 // usercfg `alertdemo` (HUD speed-alert demo: 10 km/h)
 bool settings_alertdemo(void);
+bool settings_lanes_enabled(void);
 
 #endif

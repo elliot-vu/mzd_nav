@@ -372,6 +372,21 @@ static void test_flow(void) {
     CHECK(C.gatt.vm.icon == 0xFE && C.gatt.vm.nav_dist == 0x00FFFFFFu);
     CHECK(C.gatt.vm.street[0] == 0);
   }
+  /* H50 lane packet from capture: byte 1 is the nine-slot width, not four active lanes. */
+  {
+    const uint8_t lanes[] = {1, 9, 0, 0, 6, 6, 5, 10, 0, 0, 0};
+    const uint8_t clear[] = {0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    int c0 = g_vm_calls;
+    write_h50(0x40, 0x05, lanes, sizeof lanes);
+    CHECK(g_vm_calls == c0 + 1 && memcmp(C.gatt.vm.lanes, lanes + 2, 9) == 0);
+    write_h50(0x40, 0x05, clear, sizeof clear - 1);
+    CHECK(g_vm_calls == c0 + 1 && memcmp(C.gatt.vm.lanes, lanes + 2, 9) == 0);
+    write_h50(0x40, 0x05, clear, sizeof clear);
+    CHECK(g_vm_calls == c0 + 2 && memcmp(C.gatt.vm.lanes, clear + 2, 9) == 0);
+    write_h50(0x40, 0x05, lanes, sizeof lanes);
+    write_h50(0x40, 0x06, (uint8_t[]){0, 0, 0, 0, 1, 0}, 6);
+    CHECK(memcmp(C.gatt.vm.lanes, clear + 2, 9) == 0);
+  }
   /* SMP -> pairing failed, signaling -> reject */
   { uint8_t a[40], q[8] = {0x01, 3, 0, 0, 0, 0, 0, 0}; size_t m = mk_acl(a, 0x40, 2, 6, q, 7); ctrl_send(a, m);
     k = pop_sdu(pk, 0x40); CHECK(k == 2 && pk[0] == 5 && pk[1] == 5);

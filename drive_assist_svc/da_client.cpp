@@ -63,10 +63,11 @@ bool lane_nonzero(const uint8_t b[8])
 
 // GET /hud/snapshot: guid = CarPlay guidance owns the nav fields; *cp = that maneuver.
 // Service unreachable / malformed -> guid=false, blank.
-bool read_snapshot(NaviSnapshot *cp)
+bool read_snapshot(NaviSnapshot *cp, bool *vietmap_lanes)
 {
     char resp[1200];
     memset(cp, 0, sizeof *cp);
+    *vietmap_lanes = false;
     if (nh_call("GET", "/hud/snapshot", "", resp, sizeof resp) != 200) return false;
     bool guid = false;
     for (char *line = resp; line && *line;) {
@@ -77,6 +78,7 @@ bool read_snapshot(NaviSnapshot *cp)
             *eq = 0;
             const char *k = line, *v = eq + 1;
             if (!strcmp(k, "nav_owner")) guid = !strcmp(v, "carplay");
+            else if (!strcmp(k, "lanes_owner")) *vietmap_lanes = !strcmp(v, "vietmap");
             else if (!strcmp(k, "turn_event")) cp->turn_event = (uint32_t)strtoul(v, nullptr, 10);
             else if (!strcmp(k, "turn_side")) cp->turn_side = (uint32_t)strtoul(v, nullptr, 10);
             else if (!strcmp(k, "turn_angle")) cp->turn_angle = atoi(v);
@@ -149,7 +151,9 @@ void *client_main(void *)
         try {
             const long long now = splim_now_ms();
             NaviSnapshot cps;
-            const bool guid = read_snapshot(&cps);
+            bool vietmap_lanes;
+            const bool guid = read_snapshot(&cps, &vietmap_lanes);
+            if (vietmap_lanes) g_lanes_wanted_ms.store(now ? now : 1, std::memory_order_release);
 
             // speed limit (never while source=vietmap: btle_svc owns it)
             const uint16_t limit = splim_engine_limit();

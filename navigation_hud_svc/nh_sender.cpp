@@ -122,7 +122,7 @@ static void reassert(NhPainter *p, uint16_t splim, bool splim_changed)
 }
 
 static void paint_frame(NhPainter *p, const NaviSnapshot &cur, uint32_t seq, uint16_t splim, bool lane_mode,
-                        bool vm_nav_mode, bool keep)
+                        bool vm_nav_mode, bool keep, bool lanes_changed)
 {
     const bool splim_changed = (splim != p->prev_splim);
     const bool hold = settle_decide(p->settle, cur, p->prev, p->sink.now_ms(p->sink.ud));
@@ -134,9 +134,9 @@ static void paint_frame(NhPainter *p, const NaviSnapshot &cur, uint32_t seq, uin
     }
     const bool lane_diff = lane_diff_pred(lane_mode, p->was_lane_mode, cur, p->prev);
     const bool vm_diff = vm_diff_pred(vm_nav_mode, p->was_vm_nav_mode, cur, p->prev);
-    if (seq != p->last_processed || splim_changed || p->settle.pend || lane_diff || vm_diff) {
+    if (seq != p->last_processed || splim_changed || p->settle.pend || lane_diff || vm_diff || lanes_changed) {
         p->settle.pend = false;
-        send_one(p, cur, p->prev, splim, splim_changed, /*force=*/false);
+        send_one(p, cur, p->prev, splim, splim_changed, /*force=*/lanes_changed);
         p->prev = cur;
         p->prev_splim = splim;
         p->last_processed = seq;
@@ -215,16 +215,16 @@ void nh_painter_step(NhPainter *p, const Frame &f, uint32_t seq, bool carplay_ar
     const NaviSnapshot blank = {};
     const NaviSnapshot &cur = f.nav_owner == nh::S_NONE ? blank : f.nav;
     const uint16_t splim = f.limit;
-    paint_frame(p, cur, seq, splim, lane_mode, vm_nav_mode, f.nav_owner != nh::S_NONE || lanes_nz || lane_nonzero(p->lane_last));
+    const bool lanes_changed = lanes_nz && memcmp(f.lanes, p->lane_last, sizeof f.lanes) != 0;
+    paint_frame(p, cur, seq, splim, lane_mode, vm_nav_mode,
+                f.nav_owner != nh::S_NONE || lanes_nz || lane_nonzero(p->lane_last), lanes_changed);
 
     // Lanes ngay sau Msg2 vua gui.
-    if (p->msg2_sent) {
-        p->msg2_sent = false;
-        if (!absent(p) && (lanes_nz || lane_nonzero(p->lane_last))) {
-            if (lanes_nz) lane_navisig_once(p);
-            lane_send(p, f.lanes);
-        }
+    if (p->msg2_sent && lanes_nz && !absent(p)) {
+        lane_navisig_once(p);
+        lane_send(p, f.lanes);
     }
+    p->msg2_sent = false;
     // Hop lanes rong (moi ly do: clear/deactive/timeout/doi uu tien/doi nav owner): gui 0 lan tuong minh 1 lan,
     // ke ca khi khung nav khong doi (khong co Msg2) hoac trang thai HUD khong ro (khoi dong/present/yield).
     if (!lanes_nz && !absent(p) && (lane_nonzero(p->lane_last) || p->lane_dirty)) {

@@ -28,6 +28,7 @@ struct SrcData {
     uint16_t              limit;
     bool                  has_lanes;
     uint8_t               lanes[8];
+    uint8_t               h50_lanes[9]; // Vietmap CMD 05 direction slots
 };
 
 // Frame da giai quyet (cai HUD phai ve).
@@ -49,7 +50,7 @@ struct State {
 
 void init(State *st, long long lease_ms);
 // Uu tien: nav carplay>vietmap>lane (chu phai ACTIVE va co nav), limit vietmap>splim (ACTIVE va da ghi limit),
-// lanes chi lane (ACTIVE va da ghi lanes).
+// lanes vietmap > lane (SPLIM), resolved independently of navigation ownership.
 void resolve(const State &st, Frame *f);
 // Lease: deactive nguon khac carplay qua han. Tra true neu co thay doi.
 bool expire(State *st, long long now_ms);

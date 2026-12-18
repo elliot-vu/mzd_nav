@@ -44,6 +44,23 @@ ck "street" "$(snap street)" "Nguyen Trai"
 ck "health turn_event=14 (mapped like HUD, icon 254 unknown -> straight)" "$(hl turn_event)" 14
 ck "health turn_side=3" "$(hl turn_side)" 3
 
+# Captured nine-slot H50 payload (0x05) -> four lanes -> choose lanes allowing a right turn.
+udp_for "VMHUD1 link=1 lim=50 icon=32 ndist=300 st=Nguyen Trai" 4
+curl -s -o /dev/null -X POST -d 'source=lane' http://127.0.0.1:$NHP/hud/active
+curl -s -o /dev/null -X PUT -d 'source=lane&lanes=0116000000000000' http://127.0.0.1:$NHP/hud/data
+ck "H50 nav without lane payload keeps SPLIM lanes" "$(wait_snap lanes_owner lane 4)" lane
+ck "SPLIM lane bytes without H50 lanes" "$(snap lanes)" 0116000000000000
+udp_for "VMHUD1 link=1 lim=50 icon=32 ndist=300 lanes=00000606050a000000 st=Nguyen Trai" 4
+ck "H50 overrides SPLIM lanes" "$(wait_snap lanes_owner vietmap 4)" vietmap
+ck "H50 right lane" "$(snap lanes)" 1616160100000000
+ck "H50 lanes sent to HUD" "$(grep -c 'STUB lanes 1616160100000000' "$T/nh.log" | awk '{print ($1 > 0)}')" 1
+udp_for "VMHUD1 link=1 lim=50 icon=32 ndist=300 lanes=000000000000000000 st=Nguyen Trai" 4
+ck "H50 clear restores SPLIM lanes" "$(wait_snap lanes_owner lane 4)" lane
+ck "restored SPLIM lane bytes" "$(snap lanes)" 0116000000000000
+udp_for "VMHUD1 link=1 lim=50 icon=0 ndist=4294967295 lanes=00000606050a000000 st=" 4
+ck "H50 lanes without a maneuver" "$(wait_snap lanes_owner vietmap 4)" vietmap
+ck "H50 lanes without direction are neutral" "$(snap lanes)" 1616161600000000
+
 # UDP sai: bi bo, gia tri cu khong doi
 udp_for "GARBAGE link=1 lim=99" 4
 udp_for "VMHUD1 link=1 lim=999" 2

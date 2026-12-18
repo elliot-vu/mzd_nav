@@ -305,14 +305,16 @@ static void udp_send(const vmhud_state *st, int link) {
     fcntl(g_udp, F_SETFL, O_NONBLOCK);
   }
   if (link) {
+    char lanes[2 * sizeof st->lanes + 1];
+    for (i = 0; i < sizeof st->lanes; i++) snprintf(lanes + 2 * i, 3, "%02x", (unsigned)st->lanes[i]);
     for (i = 0; st->street[i] && k < sizeof street - 1; i++) {
       unsigned char ch = (unsigned char)st->street[i];
       street[k++] = (char)(ch < 0x20 ? ' ' : ch);
     }
     street[k] = 0;
     n = snprintf(msg, sizeof msg,
-                 "VMHUD1 link=1 lim=%d cam=%u spd=%d icon=%d ndist=%u st=%s",
-                 st->limit, st->cam_dist, st->speed, st->icon, st->nav_dist, street);
+                 "VMHUD1 link=1 lim=%d cam=%u spd=%d icon=%d ndist=%u lanes=%s st=%s",
+                 st->limit, st->cam_dist, st->speed, st->icon, st->nav_dist, lanes, street);
   } else {
     n = snprintf(msg, sizeof msg, "VMHUD1 link=0 lim=0 cam=100000 spd=-1 icon=254 ndist=4294967295 st=");
   }
@@ -335,7 +337,7 @@ static void udp_send(const vmhud_state *st, int link) {
 static int vm_changed(const vmhud_state *s) {
   return !g_last_sent_valid || !g_last_sent.link || g_last_sent.limit != s->limit || g_last_sent.cam_dist != s->cam_dist ||
          g_last_sent.speed != s->speed || g_last_sent.icon != s->icon || g_last_sent.nav_dist != s->nav_dist ||
-         strcmp(g_last_sent.street, s->street) != 0;
+         memcmp(g_last_sent.lanes, s->lanes, sizeof s->lanes) != 0 || strcmp(g_last_sent.street, s->street) != 0;
 }
 
 /* ---------------------------------------------------------------- proxy state */

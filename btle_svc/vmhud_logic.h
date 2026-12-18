@@ -19,6 +19,7 @@ struct VmhudMsg {
     bool icon_ok, ndist_ok;
     char street[160];
     bool st_ok;
+    uint8_t lanes[9];         // optional H50 slots, zero when absent
 };
 
 // buf must start with "VMHUD1 " and len is its length (< VMHUD_MAX_LEN); buf need not be NUL-terminated

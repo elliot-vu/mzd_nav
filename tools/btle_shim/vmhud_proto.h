@@ -10,6 +10,7 @@ typedef struct {
   int speed;          /* km/h from heartbeat, -1 = none */
   int icon;           /* NAV icon, 0xFE = none */
   unsigned nav_dist;  /* 0xFFFFFFFF = none */
+  uint8_t lanes[9];    /* H50 direction codes in wire order, zero = empty/unknown */
   char street[96];
   int link;           /* BLE link up (managed by btle_core) */
 } vmhud_state;

@@ -22,6 +22,7 @@ std::atomic<bool> g_started(false);
 std::atomic<int>  g_uc_enabled(1);
 std::atomic<int>  g_source(0);
 std::atomic<int>  g_demo(0);
+std::atomic<int>  g_lanes(1);
 
 void apply(const UcSettings *u)
 {
@@ -30,6 +31,7 @@ void apply(const UcSettings *u)
     g_uc_enabled.store(u->cfg.enabled);
     g_source.store(u->cfg.source);
     g_demo.store(u->alertdemo != 0);
+    g_lanes.store(u->cfg.lanes != 0);
 }
 
 void ulog(char lvl, const char *msg)
@@ -81,3 +83,4 @@ bool settings_vietmap_active(void)
 }
 
 bool settings_alertdemo(void) { return g_demo.load() != 0; }
+bool settings_lanes_enabled(void) { return g_lanes.load() != 0; }

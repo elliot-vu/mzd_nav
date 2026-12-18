@@ -37,6 +37,14 @@ bool parse_u32(const char *s, size_t n, uint32_t *out)
     return true;
 }
 
+int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
 } // namespace
 
 // buf starts with "VMHUD1 ", len < VMHUD_MAX_LEN.
@@ -75,6 +83,15 @@ bool vmhud_parse_msg(const char *buf, size_t len, VmhudMsg *m)
             else if (kl == 3 && memcmp(p, "lim", 3) == 0) { if (parse_int(eq + 1, vl, &v)) { m->lim = v; m->lim_ok = true; } }
             else if (kl == 4 && memcmp(p, "icon", 4) == 0) { if (parse_int(eq + 1, vl, &v)) { m->icon = v; m->icon_ok = true; } }
             else if (kl == 5 && memcmp(p, "ndist", 5) == 0) { if (parse_u32(eq + 1, vl, &uv)) { m->ndist = uv; m->ndist_ok = true; } }
+            else if (kl == 5 && memcmp(p, "lanes", 5) == 0) {
+                if (vl != 2 * sizeof m->lanes) return false;
+                for (size_t i = 0; i < sizeof m->lanes; i++) {
+                    const int hi = hex_digit(eq[1 + 2 * i]);
+                    const int lo = hex_digit(eq[2 + 2 * i]);
+                    if (hi < 0 || lo < 0) return false;
+                    m->lanes[i] = static_cast<uint8_t>(16 * hi + lo);
+                }
+            }
         }
         p = q;
         while (p < end && (*p == '\n' || *p == '\r')) p++;

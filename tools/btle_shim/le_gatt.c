@@ -284,6 +284,7 @@ static void h50_on_nav(le_gatt *g, const uint8_t *p, size_t plen) {
   g->vm.icon = p[0];
   unsigned distance = ((unsigned)p[1] << 16) | ((unsigned)p[2] << 8) | p[3];
   g->vm.nav_dist = p[0] == 0 ? UINT32_MAX : distance;
+  if (p[0] == 0) memset(g->vm.lanes, 0, sizeof g->vm.lanes);
   nlen = p[5];
   g->vm.street[0] = 0;
   g->h50_nav_street = 0;
@@ -298,6 +299,18 @@ static void h50_on_nav(le_gatt *g, const uint8_t *p, size_t plen) {
   hx[hn * 2] = 0;
   snprintf(l, sizeof l, "h50: nav icon=%d dist=%u street=%s plen=%u raw=%s", g->vm.icon, g->vm.nav_dist, g->vm.street, (unsigned)plen, hx);
   glog(g, l);
+  if (g->io.vm_state) g->io.vm_state(g->io.u, &g->vm);
+}
+
+static void h50_on_lanes(le_gatt *g, const uint8_t *p, size_t plen) {
+  uint8_t lanes[sizeof g->vm.lanes] = {0};
+  size_t count, start, i;
+  if (plen != 2 + sizeof lanes || p[0] > 1 || p[1] > sizeof lanes) return;
+  count = p[0] ? p[1] : 0;
+  start = (sizeof lanes - count) / 2;
+  for (i = start; i < start + count; i++) lanes[i] = p[2 + i];
+  if (memcmp(lanes, g->vm.lanes, sizeof lanes) == 0) return;
+  memcpy(g->vm.lanes, lanes, sizeof lanes);
   if (g->io.vm_state) g->io.vm_state(g->io.u, &g->vm);
 }
 
@@ -334,6 +347,10 @@ static void feed_h50(le_gatt *g, const uint8_t *v, size_t n) {
   if (g->io.cap) g->io.cap(g->io.u, cmd, dec + 9, (size_t)(end - 11));
   if (cmd == 0x02) {
     h50_on_speed(g, dec + 9, end - 2 - 9);
+    return;
+  }
+  if (cmd == 0x05) {
+    h50_on_lanes(g, dec + 9, end - 11);
     return;
   }
   if (cmd == 0x06) {

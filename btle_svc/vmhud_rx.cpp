@@ -43,7 +43,7 @@ std::atomic<int>  g_link(0);
 std::atomic<uint32_t> g_lim(0);       // packed limit (splim_pack_value), 0 = none
 
 pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
-VmhudNav        g_nav = {0, 0, 0xFFFFFFFFu, "", 0};   // guarded by g_mu
+VmhudNav        g_nav = {0, 0, 0xFFFFFFFFu, "", 0, {}};   // guarded by g_mu
 bool            g_lg_nav = false;
 char            g_lg_street[160] = "";
 bool            g_lg_dist_active = false;
@@ -63,6 +63,7 @@ void handle(const char *buf, size_t len)
         g_nav.icon  = m.icon_ok ? static_cast<int>(m.icon) : 0;
         g_nav.ndist = m.ndist;
         memcpy(g_nav.street, m.street, sizeof g_nav.street);
+        memcpy(g_nav.lanes, m.lanes, sizeof g_nav.lanes);
         g_nav.at_ms = now;
         pthread_mutex_unlock(&g_mu);
 
