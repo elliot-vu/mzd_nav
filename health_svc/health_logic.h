@@ -100,6 +100,7 @@ const char *hl_color(const char *state);
 typedef struct {
     int    seen;           /* observed at least once */
     int    up;             /* running at the last observation */
+    int    ever_up;        /* was seen running at least once while we watched */
     int    pid;
     long   start_ticks;
     int    restarts;
@@ -108,7 +109,11 @@ typedef struct {
 } HlTrack;
 void hl_track_init(HlTrack *t);
 /* One observation. Counts a restart when: the pid/start time changed while running, or it came back after being
- * down, or (first observation) it was started later than HL_LATE_START_S after boot. 1 = a restart was counted. */
+ * seen up and then down (a first start of an on-demand process, e.g. bds, is NOT a restart), or (first observation) it was started later than HL_LATE_START_S after boot. 1 = a restart was counted. */
+/* health_svc's own start time (seconds after boot). The first-seen-late rule only applies when health_svc itself
+ * started later than HL_LATE_START_S (it was restarted, so it may have missed a restart) and the process started
+ * BEFORE health_svc (otherwise it is a normal first start we watched). 0/unset disables the rule. */
+void hl_track_set_self_start(long self_start_s);
 int  hl_track_update(HlTrack *t, int running, int pid, long start_ticks, long hz, long sys_up_s);
 /* 1 while the last restart is newer than the acknowledgement and younger than HL_RESTART_HOLD_S. */
 int  hl_track_hold(const HlTrack *t, long sys_up_s);

@@ -36,6 +36,22 @@ int main(void)
     CK(hl_cmdline_is("usercfg\0-x\0", 11, "usercfg"));
     CK(!hl_cmdline_is("/bin/usercfg2\0", 14, "usercfg") && !hl_cmdline_is("/bin/xusercfg\0", 14, "usercfg") && !hl_cmdline_is("", 0, "usercfg"));
     CK(hl_cmdline_is("jciCARPLAY\0", 11, "jciCARPLAY"));
+    {
+        static const char L[] = "/jci/sm/sm_svclauncher\0-l\0jciCARPLAY\0/jci/carplay/blmjcicarplay.so\0" "0\0-a\0wcp";
+        static const char X[] = "/jci/sm/sm_svclauncher\0-l\0jciCARPLAYX\0-a\0wcp";
+        static const char E[] = "/jci/sm/sm_svclauncher\0-a\0wcp\0-l";
+        static const char O[] = "/jci/sm/sm_svclauncher\0-l\0jciOTHER\0x";
+        static const char N[] = "/bin/other\0-l\0jciCARPLAY\0";
+        CK(hl_cmdline_is(L, sizeof L - 1, "jciCARPLAY"));
+        CK(hl_cmdline_is("/jci/sm/sm_svclauncher\0-l\0jciCARPLAY", 36, "jciCARPLAY"));   /* no trailing NUL */
+        CK(!hl_cmdline_is(X, sizeof X - 1, "jciCARPLAY"));
+        CK(!hl_cmdline_is(E, sizeof E - 1, "jciCARPLAY"));
+        CK(!hl_cmdline_is(O, sizeof O - 1, "jciCARPLAY"));
+        CK(!hl_cmdline_is(N, sizeof N - 1, "jciCARPLAY"));
+        CK(!hl_cmdline_is("/jci/sm/sm_svclauncher\0-l\0jciCARP", 33, "jciCARPLAY"));      /* truncated */
+        CK(!hl_cmdline_is("/jci/sm/sm_svclauncher\0-l", 25, "jciCARPLAY"));
+        CK(hl_cmdline_is("/jci/bds/bds\0-interface\0dbus\0-wcp\0", 33, "bds"));
+    }
 
     /* kv + form */
     CK(hl_kv_get("a=1;b=two;c=3", "b", o, sizeof o) && !strcmp(o, "two"));
@@ -122,7 +138,17 @@ int main(void)
         CK(!hl_track_update(&t, 0, 0, 0, 100, 140));              /* down: not a restart */
         CK(hl_track_update(&t, 1, 12, 14000, 100, 150) && t.restarts == 2 && hl_track_hold(&t, 160));
         hl_track_init(&t);
-        CK(hl_track_update(&t, 1, 5, 100 * (HL_LATE_START_S + 5), 100, 400) && t.restarts == 1);   /* late start at first sight */
+        hl_track_set_self_start(0);
+        CK(!hl_track_update(&t, 1, 5, 100 * (HL_LATE_START_S + 5), 100, 400) && t.restarts == 0);  /* health_svc started at boot: late first start is NOT a restart */
+        hl_track_init(&t);
+        hl_track_set_self_start(300);                              /* health_svc itself restarted at 300 s */
+        CK(hl_track_update(&t, 1, 5, 100 * (HL_LATE_START_S + 5), 100, 400) && t.restarts == 1);   /* started before us, late -> counted */
+        hl_track_init(&t);
+        CK(!hl_track_update(&t, 1, 5, 100 * 350, 100, 400) && t.restarts == 0);                   /* started after us: normal first start */
+        hl_track_set_self_start(8);
+        hl_track_init(&t);                                         /* on-demand process (bds): absent, then appears */
+        CK(!hl_track_update(&t, 0, 0, 0, 100, 10) && !hl_track_update(&t, 1, 9, 100 * 200, 100, 210) && t.restarts == 0);
+        CK(!hl_track_update(&t, 1, 9, 100 * 200, 100, 220) && hl_track_update(&t, 1, 10, 100 * 300, 100, 310) && t.restarts == 1);  /* real pid change */
         memset(&g, 0, sizeof g); g.running = g.count = 1; g.hold = 1; g.restarts = 2; g.since_restart_s = 30; g.probed = 1;
         CKS(hl_eval(HL_USERCFG, &g, note, sizeof note), "warn"); CK(strstr(note, "restarted 2x"));
         g.hold = 0; snprintf(g.kv, sizeof g.kv, "alertfailed=1");

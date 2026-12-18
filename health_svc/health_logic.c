@@ -78,7 +78,23 @@ int hl_cmdline_is(const char *cmdline, size_t len, const char *name)
     base = cmdline;
     for (i = 0; i < n; i++) if (cmdline[i] == '/') base = cmdline + i + 1;
     nl = strlen(name);
-    return (size_t)(cmdline + n - base) == nl && !memcmp(base, name, nl);
+    if ((size_t)(cmdline + n - base) == nl && !memcmp(base, name, nl)) return 1;
+    /* sm_svclauncher -l <name> ... : services hosted by the SM launcher (e.g. jciCARPLAY) */
+    if ((size_t)(cmdline + n - base) == 14 && !memcmp(base, "sm_svclauncher", 14)) {
+        size_t pos = n + 1;
+        while (pos < len) {
+            size_t e = pos, al;
+            while (e < len && cmdline[e]) e++;
+            al = e - pos;
+            if (al == 2 && cmdline[pos] == '-' && cmdline[pos + 1] == 'l' && e < len) {
+                size_t ns = e + 1, ne = ns;
+                while (ne < len && cmdline[ne]) ne++;
+                if (ne - ns == nl && !memcmp(cmdline + ns, name, nl)) return 1;
+            }
+            pos = e + 1;
+        }
+    }
+    return 0;
 }
 
 int hl_kv_get(const char *kv, const char *key, char *out, size_t cap)
@@ -331,17 +347,21 @@ void hl_track_init(HlTrack *t)
     t->acked_s = -1;
 }
 
+static long g_self_start_s = 0;
+void hl_track_set_self_start(long self_start_s) { g_self_start_s = self_start_s; }
+
 int hl_track_update(HlTrack *t, int running, int pid, long start_ticks, long hz, long sys_up_s)
 {
     int counted = 0;
     if (hz <= 0) hz = 100;
     if (running) {
         if (!t->seen) {
-            if (start_ticks / hz > HL_LATE_START_S) { t->restarts++; t->last_restart_s = sys_up_s; counted = 1; }
-        } else if (!t->up || t->pid != pid || t->start_ticks != start_ticks) {
+            long ps = start_ticks / hz;
+            if (g_self_start_s > HL_LATE_START_S && ps > HL_LATE_START_S && ps < g_self_start_s) { t->restarts++; t->last_restart_s = sys_up_s; counted = 1; }
+        } else if ((!t->up && t->ever_up) || (t->up && (t->pid != pid || t->start_ticks != start_ticks))) {
             t->restarts++; t->last_restart_s = sys_up_s; counted = 1;
         }
-        t->pid = pid; t->start_ticks = start_ticks;
+        t->pid = pid; t->start_ticks = start_ticks; t->ever_up = 1;
     }
     t->seen = 1;
     t->up = running ? 1 : 0;
