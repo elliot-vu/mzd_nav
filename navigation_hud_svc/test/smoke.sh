@@ -16,6 +16,14 @@ code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 PID=$!
 sleep 1.2
 
+# startup full clear (truoc moi frame active): msg1 rong, msg2, lanes 0, navisig 0 - dung 1 lan
+SC=$(grep -n 'STUB msg1 icon=0 dist=0 unit=0 limit=0' "$T/log" | head -1 | cut -d: -f1)
+ck "startup clear msg1" "$([ -n "$SC" ] && echo y)" y
+grep -q 'STUB msg2 name=" "' "$T/log"; ck "startup clear msg2" $? 0
+grep -q 'STUB lanes 0000000000000000' "$T/log"; ck "startup clear lanes0" $? 0
+grep -q 'STUB navisig 0' "$T/log"; ck "startup clear navisig0" $? 0
+ck "startup clear once" "$(grep -c 'FULL CLEAR' "$T/log")" 1
+
 ck "no source: data 409" "$(code -X PUT -d 'source=carplay&dist=5' $u/hud/data)" 409
 ck "bad source 400" "$(code -X POST -d 'source=zzz' $u/hud/active)" 400
 ck "unknown 404" "$(code $u/nope)" 404

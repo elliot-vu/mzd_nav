@@ -94,12 +94,19 @@ static void test_merge()
     CK(call(&s, "POST", "/hud/sources", "", 21000) == 405);
 }
 
+static void test_full_clear_logic()
+{
+    CK(nh_present_edge(false, true) && !nh_present_edge(true, true) && !nh_present_edge(true, false) && !nh_present_edge(false, false));
+    CK(nh_full_clear_due(true, false, false));
+    CK(!nh_full_clear_due(false, false, false) && !nh_full_clear_due(true, true, false) && !nh_full_clear_due(true, false, true));
+}
+
 // ---- painter
 struct Rec { std::vector<std::string> ev; bool absent; bool nng; long long now; };
 static int s_m1(void *u, const NhMsg1 *m) { char b[128]; snprintf(b, sizeof b, "m1 %u %u %u %u s%u", m->icon, m->dist, m->unit, m->limit, m->sync); ((Rec *)u)->ev.push_back(b); return 0; }
 static int s_m2(void *u, const NhMsg2 *m) { char b[300]; snprintf(b, sizeof b, "m2 %s s%u", m->name, m->sync); ((Rec *)u)->ev.push_back(b); return 0; }
 static int s_ln(void *u, const uint8_t *l) { char b[64]; snprintf(b, sizeof b, "ln %u", l[0]); ((Rec *)u)->ev.push_back(b); return 0; }
-static int s_ns(void *u) { ((Rec *)u)->ev.push_back("ns"); return 0; }
+static int s_ns(void *u, uint8_t v) { ((Rec *)u)->ev.push_back(v ? "ns" : "ns0"); return 0; }
 static bool s_ab(void *u) { return ((Rec *)u)->absent; }
 static bool s_ng(void *u) { return ((Rec *)u)->nng; }
 static long long s_now(void *u) { return ((Rec *)u)->now; }
@@ -111,13 +118,52 @@ static int count(const Rec &r, const char *prefix)
     return n;
 }
 
+static void test_full_clear_events()
+{
+    Rec r; r.absent = false; r.nng = false; r.now = 100000;
+    NhSink sk = { &r, s_m1, s_m2, s_ln, s_ns, s_ab, s_ng, s_now, NULL };
+    NhPainter p; nh_painter_init(&p, sk);
+    nh::State s; nh::init(&s, 10000); nh::Frame f;
+    call(&s, "POST", "/hud/active", "source=vietmap", 0);
+    call(&s, "PUT", "/hud/data", "source=vietmap&limit=40&turn_event=3&dist=100&unit=1", 0);
+    nh::resolve(s, &f);
+    nh_painter_startup_clear(&p, false);   // clear truoc, roi step ve frame active
+    CK(r.ev.size() == 4 && r.ev[3] == "ns0");
+    r.ev.clear();
+    nh_painter_step(&p, f, 2, false);
+    CK(count(r, "m1 0 0 0 0") == 0 && count(r, "m1") >= 1);   // khung active hien lai sau clear
+    nh_painter_step(&p, f, 2, false);
+    r.ev.clear(); nh_painter_step(&p, f, 2, false);
+    CK(count(r, "ns0") == 0);                                   // khong spam clear
+    // absent -> present: dung 1 full clear roi ve lai
+    r.absent = true; nh_painter_step(&p, f, 2, false);
+    r.absent = false; r.ev.clear();
+    nh_painter_step(&p, f, 2, false);
+    CK(count(r, "ns0") == 1);
+    CK(r.ev.size() >= 5 && r.ev[0].compare(0, 8, "m1 0 0 0") == 0 && r.ev[3] == "ns0" && r.ev[4].compare(0, 2, "m1") == 0);
+    r.ev.clear(); nh_painter_step(&p, f, 2, false);
+    CK(count(r, "ns0") == 0);
+    // chua co HUD luc khoi dong: khong gui, cho present roi clear dung 1 lan
+    Rec r2; r2.absent = true; r2.nng = false; r2.now = 100000;
+    NhSink sk2 = { &r2, s_m1, s_m2, s_ln, s_ns, s_ab, s_ng, s_now, NULL };
+    NhPainter p2; nh_painter_init(&p2, sk2);
+    nh_painter_startup_clear(&p2, false);
+    CK(r2.ev.empty());
+    nh::resolve(s, &f);
+    nh_painter_step(&p2, f, 2, false);
+    CK(r2.ev.empty());
+    r2.absent = false;
+    nh_painter_step(&p2, f, 2, false);
+    CK(count(r2, "ns0") == 1);
+}
+
 static void test_painter()
 {
     Rec r; r.absent = false; r.nng = false; r.now = 100000;
-    NhSink sk = { &r, s_m1, s_m2, s_ln, s_ns, s_ab, s_ng, s_now };
+    NhSink sk = { &r, s_m1, s_m2, s_ln, s_ns, s_ab, s_ng, s_now, NULL };
     NhPainter p; nh_painter_init(&p, sk);
     nh_painter_startup_clear(&p, false);
-    CK(r.ev.size() == 3 && r.ev[0] == "m1 0 0 0 0 s0" && r.ev[2] == "ln 0");
+    CK(r.ev.size() == 4 && r.ev[0] == "m1 0 0 0 0 s0" && r.ev[1].compare(0, 2, "m2") == 0 && r.ev[2] == "ln 0" && r.ev[3] == "ns0");
 
     nh::State s; nh::init(&s, 10000); nh::Frame f;
     call(&s, "POST", "/hud/active", "source=lane", 0);
@@ -168,7 +214,7 @@ static void test_painter()
 static void test_lane_clear()
 {
     Rec r; r.absent = false; r.nng = false; r.now = 100000;
-    NhSink sk = { &r, s_m1, s_m2, s_ln, s_ns, s_ab, s_ng, s_now };
+    NhSink sk = { &r, s_m1, s_m2, s_ln, s_ns, s_ab, s_ng, s_now, NULL };
     NhPainter p; nh_painter_init(&p, sk);
     nh_painter_startup_clear(&p, false);
     CK(count(r, "ln 0") == 1);   // startup: explicit 0 lanes (HUD may keep lanes from previous run)
@@ -212,7 +258,7 @@ static void test_hud_status()
 
     // absent -> present: ve lai frame hien tai ngay (du prev da cap nhat luc vang)
     Rec r; r.absent = true; r.nng = false; r.now = 100000;
-    NhSink sk = { &r, s_m1, s_m2, s_ln, s_ns, s_ab, s_ng, s_now };
+    NhSink sk = { &r, s_m1, s_m2, s_ln, s_ns, s_ab, s_ng, s_now, NULL };
     NhPainter p; nh_painter_init(&p, sk);
     nh::State s; nh::init(&s, 10000); nh::Frame f;
     call(&s, "POST", "/hud/active", "source=lane", 0);
@@ -224,12 +270,12 @@ static void test_hud_status()
     r.absent = false;
     nh_painter_step(&p, f, 2, false);
     CK(count(r, "m1") >= 1 && count(r, "m2") >= 1);
-    CK(count(r, "ns") == 1 && count(r, "ln 4") >= 1);
+    CK(count(r, "ns0") == 1 && count(r, "ns") == 2 && count(r, "ln 4") >= 1);
 }
 
 int main()
 {
-    test_http(); test_merge(); test_painter(); test_lane_clear(); test_hud_status();
+    test_http(); test_merge(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status();
     printf("navhud_logic_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

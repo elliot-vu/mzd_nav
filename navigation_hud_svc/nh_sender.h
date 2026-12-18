@@ -38,11 +38,20 @@ struct NhSink {
     int  (*msg1)(void *ud, const NhMsg1 *m);          // 0 = ok
     int  (*msg2)(void *ud, const NhMsg2 *m);          // 0 = ok
     int  (*lanes)(void *ud, const uint8_t b[8]);      // 0 = ok  (SetRecommLaneReq)
-    int  (*navisig)(void *ud);                        // 0 = ok  (tmc.NaviSignal=1)
+    int  (*navisig)(void *ud, uint8_t v);             // 0 = ok  (tmc.NaviSignal=v)
     bool (*hud_absent)(void *ud);
     bool (*nng_running)(void *ud);
     long long (*now_ms)(void *ud);                    // dong ho monotonic
+    bool (*hud_present)(void *ud);                    // NULL = coi (!hud_absent) la present
 };
+
+// Full clear (Msg1 rong + Msg2 + 0 lan + limit 0 + NaviSignal 0): dung 1 lan moi su kien
+// (khoi dong/restart service, HUD absent|unknown -> present). Ham thuan de test.
+static inline bool nh_present_edge(bool was_present, bool present) { return present && !was_present; }
+static inline bool nh_full_clear_due(bool pending, bool hud_absent, bool yielding)
+{
+    return pending && !hud_absent && !yielding;
+}
 
 struct NhPainter {
     NhSink                 sink;
@@ -60,6 +69,8 @@ struct NhPainter {
     uint16_t               last_nz_splim;
     bool                   yielded;
     bool                   was_absent;   // chuyen absent->present: ve lai ngay
+    bool                   was_present;  // canh unknown/absent -> present
+    bool                   clear_pending;// can full clear (khoi dong / canh present)
 };
 
 void nh_painter_init(NhPainter *p, const NhSink &sink);

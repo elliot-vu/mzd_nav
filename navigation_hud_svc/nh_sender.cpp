@@ -16,6 +16,11 @@ static bool lane_nonzero(const uint8_t b[8])
 
 static bool absent(NhPainter *p) { return p->sink.hud_absent && p->sink.hud_absent(p->sink.ud); }
 
+static bool hud_present(NhPainter *p)
+{
+    return p->sink.hud_present ? p->sink.hud_present(p->sink.ud) : !absent(p);
+}
+
 static bool lane_send(NhPainter *p, const uint8_t b[8])
 {
     if (p->sink.lanes(p->sink.ud, b) != 0) return false;
@@ -28,7 +33,7 @@ static bool lane_send(NhPainter *p, const uint8_t b[8])
 static void lane_navisig_once(NhPainter *p)
 {
     if (p->navisig_done) return;
-    if (p->sink.navisig(p->sink.ud) == 0) { p->navisig_done = true; nh_logf("lanes: NaviSignal=1 sent"); }
+    if (p->sink.navisig(p->sink.ud, 1) == 0) { p->navisig_done = true; nh_logf("lanes: NaviSignal=1 sent"); }
 }
 
 // Snap vs prev -> Msg1(+Msg2). Tra false khi gui loi (log); keepalive gui lai sau.
@@ -90,6 +95,27 @@ static bool send_clear(NhPainter *p)
     return true;
 }
 
+// Xoa HOAN TOAN HUD 1 lan roi quen moi trang thai da ve (frame dang active se ve lai ngay sau do).
+static bool full_clear(NhPainter *p, const char *why)
+{
+    if (!send_clear(p)) return false;
+    const uint8_t z[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    lane_send(p, z);
+    p->sink.navisig(p->sink.ud, 0);
+    p->lane_dirty = false;
+    p->navisig_done = false;
+    memset(&p->prev, 0, sizeof p->prev);
+    p->prev_splim = 0;
+    p->last_nz_splim = 0;
+    p->settle.pend = false;
+    p->was_lane_mode = false;
+    p->was_vm_nav_mode = false;
+    p->last_processed = p->last_processed - 1;
+    p->clear_pending = false;
+    nh_logf("hud: FULL CLEAR (%s): msg1+msg2+lanes0+limit0+navisig0", why);
+    return true;
+}
+
 static void reassert(NhPainter *p, uint16_t splim, bool splim_changed)
 {
     send_one(p, p->prev, p->prev, splim, splim_changed, /*force=*/true);
@@ -124,6 +150,7 @@ void nh_painter_init(NhPainter *p, const NhSink &sink)
     memset(p, 0, sizeof *p);
     p->sink = sink;
     p->lane_dirty = true;
+    p->clear_pending = true;
 }
 
 bool nh_painter_yield(NhPainter *p, bool carplay_armed)
@@ -133,16 +160,18 @@ bool nh_painter_yield(NhPainter *p, bool carplay_armed)
 
 void nh_painter_startup_clear(NhPainter *p, bool carplay_armed)
 {
-    if (!nh_painter_yield(p, carplay_armed) && send_clear(p)) {
-        nh_logf("hud sender: startup HUD clear");
-        if (!absent(p)) { const uint8_t z[8] = {0, 0, 0, 0, 0, 0, 0, 0}; if (lane_send(p, z)) p->lane_dirty = false; }
-    }
+    if (nh_full_clear_due(p->clear_pending, absent(p), nh_painter_yield(p, carplay_armed)))
+        full_clear(p, "startup");
+    p->was_present = hud_present(p);   // clear khoi dong da tinh: khong coi trang thai hien tai la canh moi
 }
 
 void nh_painter_step(NhPainter *p, const Frame &f, uint32_t seq, bool carplay_armed)
 {
     {
         const bool ab = absent(p);
+        const bool pr = hud_present(p);
+        if (nh_present_edge(p->was_present, pr)) p->clear_pending = true;
+        p->was_present = pr;
         if (p->was_absent && !ab) {
             // HUD vua xuat hien: quen moi thu da "gui" luc vang mat de ve lai frame hien tai ngay.
             nh_logf("hud: HUD present -> repainting");
@@ -169,6 +198,7 @@ void nh_painter_step(NhPainter *p, const Frame &f, uint32_t seq, bool carplay_ar
         return;
     }
     if (p->yielded) { p->yielded = false; nh_logf("hud: native nav gone -> repainting"); }
+    if (nh_full_clear_due(p->clear_pending, absent(p), false)) full_clear(p, "present/restart");
 
     const bool guid_now    = f.nav_owner == nh::S_CARPLAY;
     const bool vm_nav_mode = f.nav_owner == nh::S_VIETMAP;

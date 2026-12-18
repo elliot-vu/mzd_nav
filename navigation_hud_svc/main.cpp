@@ -188,12 +188,12 @@ static int sink_lanes(void *, const uint8_t b[8])
     memcpy(body + 4, b, 8);
     return lane_bus_call("com.jci.vbs.navi", "SetRecommLaneReq", "(ay)", body, sizeof body);
 }
-static int sink_navisig(void *)
+static int sink_navisig(void *, uint8_t v)
 {
-    uint8_t v = 1;
     return lane_bus_call("com.jci.vbs.navi.tmc", "NaviSignal", "y", &v, 1);
 }
 static bool sink_absent(void *) { return g_hud_state == NH_HUD_ABSENT; }
+static bool sink_present(void *) { return g_hud_state == NH_HUD_PRESENT; }
 static void hud_status_poll(long long *last)
 {
     long long now = splim_now_ms();
@@ -222,8 +222,9 @@ static int sink_lanes(void *, const uint8_t b[8])
     nh_logf("STUB lanes %02x%02x%02x%02x%02x%02x%02x%02x", b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
     return 0;
 }
-static int sink_navisig(void *) { nh_logf("STUB navisig"); return 0; }
+static int sink_navisig(void *, uint8_t v) { nh_logf("STUB navisig %u", (unsigned)v); return 0; }
 static bool sink_absent(void *) { return false; }
+static bool sink_present(void *) { return true; }
 static void hud_status_poll(long long *) {}
 #endif
 
@@ -286,7 +287,7 @@ static void *sender_main(void *)
         for (int i = 0; i < 30 && !g_stop; i++) usleep(100 * 1000);
         if (g_stop) return NULL;
     }
-    NhSink sk = { NULL, sink_msg1, sink_msg2, sink_lanes, sink_navisig, sink_absent, sink_nng, sink_now };
+    NhSink sk = { NULL, sink_msg1, sink_msg2, sink_lanes, sink_navisig, sink_absent, sink_nng, sink_now, sink_present };
     NhPainter *p = new NhPainter;
     nh_painter_init(p, sk);
     bool armed;
