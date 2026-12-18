@@ -15,7 +15,9 @@
  */
 #define _GNU_SOURCE
 #include "btle_core.h"
-#include "h50_capture.h"
+#include "blelog.h"
+#include "hudlog.h"
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -43,7 +45,7 @@
 #define BTLE_DIR "/data_persist/btle_shim"
 #endif
 #ifndef BTLE_LOG_PATH
-#define BTLE_LOG_PATH "/tmp/btle_shim.log"
+#define BTLE_LOG_PATH HLG_DIR "/btle_shim.log"
 #endif
 #ifndef BTLE_COMM
 #define BTLE_COMM "bds"
@@ -51,10 +53,11 @@
 #ifndef BTLE_UDP_PORT
 #define BTLE_UDP_PORT 47654
 #endif
-#define BTLE_VMCAP_PATH BTLE_DIR "/vmcap.log"
-#define BTLE_VMCAP_MAX (2 * 1024 * 1024)
+#ifndef BTLE_CAPLOG_PATH
+#define BTLE_CAPLOG_PATH HLG_DIR "/vmcap.log"
+#endif
 #ifndef BTLE_PLOG_PATH
-#define BTLE_PLOG_PATH BTLE_DIR "/persist.log"
+#define BTLE_PLOG_PATH HLG_DIR "/btle_persist.log"
 #endif
 #define BTLE_ADDR_PATH BTLE_DIR "/addr"
 #ifndef BTLE_SNOOP_FLAG
@@ -63,8 +66,6 @@
 #ifndef BTLE_SNOOP_PATH
 #define BTLE_SNOOP_PATH "/tmp/btle_snoop.btsnoop"
 #endif
-#define BTLE_LOG_MAX (256 * 1024)
-#define BTLE_PLOG_MAX (64 * 1024)
 #define BTLE_SNOOP_MAX (8 * 1024 * 1024)
 #define BTLE_HEALTHY_MS 120000u
 #define BTLE_CRASH_MAX 3
@@ -122,15 +123,30 @@ static uint32_t real_unix(void) {
 }
 
 /* ---------------------------------------------------------------- log */
+/* All shim logs go through core/hudlog (central /data_persist/hudlogs, <prefix>_YYYYMMDD.log, buffered,
+   one write per ~2 s, reopen if deleted, size caps). No flusher thread here: hlg_tick() is driven by the
+   proxy tick and by lg() itself; urgent lines (crit) are flushed + fsynced at once. open/close go through
+   the real (non-interposed) libc symbols. */
 static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
-static int g_log_fd = -1;
-static long g_log_size;
+static HudLog *g_hl_log, *g_hl_plog, *g_hl_cap;
+static int g_hl_ready;
 static uint32_t g_t0;
 
-static void log_open(void) {
-  struct stat st;
-  g_log_fd = real_open(BTLE_LOG_PATH, O_WRONLY | O_CREAT | O_APPEND, 0644);
-  g_log_size = (g_log_fd >= 0 && fstat(g_log_fd, &st) == 0) ? (long)st.st_size : 0;
+static int hl_open_hook(const char *p, int fl, ...) {
+  mode_t m = 0;
+  if (fl & O_CREAT) { va_list ap; va_start(ap, fl); m = (mode_t)va_arg(ap, int); va_end(ap); }
+  return real_open(p, fl, m);
+}
+static int hl_close_hook(int fd) { return real_close(fd); }
+
+static void hl_init(void) {   /* caller holds g_log_mu */
+  if (g_hl_ready) return;
+  g_hl_ready = 1;
+  hlg_set_io(hl_open_hook, hl_close_hook);
+  hlg_set_thread(0);
+  g_hl_log = hlg_open_path(BTLE_LOG_PATH);
+  g_hl_plog = hlg_open_path(BTLE_PLOG_PATH);
+  g_hl_cap = hlg_open_path(BTLE_CAPLOG_PATH);
 }
 
 static void lg(const char *fmt, ...) {
@@ -138,7 +154,9 @@ static void lg(const char *fmt, ...) {
   va_list ap;
   int n;
   uint32_t t = mono_ms() - g_t0;
-  n = snprintf(line, sizeof line, "[%5u.%03u] ", (unsigned)(t / 1000), (unsigned)(t % 1000));
+  char ts[LOG_TIME_LEN + 1];
+  log_time_now(ts);
+  n = snprintf(line, sizeof line, "%s [%5u.%03u] ", ts, (unsigned)(t / 1000), (unsigned)(t % 1000));
   if (n < 0) return;
   va_start(ap, fmt);
   vsnprintf(line + n, sizeof line - (size_t)n - 1, fmt, ap);
@@ -147,30 +165,21 @@ static void lg(const char *fmt, ...) {
   if (n > (int)sizeof line - 2) n = (int)sizeof line - 2;
   line[n++] = '\n';
   pthread_mutex_lock(&g_log_mu);
-  if (g_log_fd < 0) log_open();
-  if (g_log_fd >= 0) {
-    if (g_log_size + n > BTLE_LOG_MAX) {
-      real_close(g_log_fd);
-      rename(BTLE_LOG_PATH, BTLE_LOG_PATH ".1");
-      log_open();
-    }
-    if (g_log_fd >= 0) {
-      ssize_t w = write(g_log_fd, line, (size_t)n);
-      if (w > 0) g_log_size += w;
-    }
-  }
+  hl_init();
   pthread_mutex_unlock(&g_log_mu);
+  hlg_write(g_hl_log, line, (size_t)n, 0);
+  hlg_tick();
 }
 
-/* Persistent milestone log (flash): open O_APPEND per line, rotate at 64 KB, fsync only when crit.
-   Fail-silent (the directory may not exist, flash may be full). */
+/* Persistent milestone log (btle_persist_*.log): urgent (flush + fsync) only when crit. */
 static void lgp(int crit, const char *fmt, ...) {
   char line[400];
   va_list ap;
-  int n, fd;
-  struct stat st;
+  int n;
   uint32_t t = mono_ms() - g_t0;
-  n = snprintf(line, sizeof line, "[%5u.%03u u=%u] ", (unsigned)(t / 1000), (unsigned)(t % 1000), (unsigned)real_unix());
+  char ts[LOG_TIME_LEN + 1];
+  log_time_now(ts);
+  n = snprintf(line, sizeof line, "%s [%5u.%03u u=%u] ", ts, (unsigned)(t / 1000), (unsigned)(t % 1000), (unsigned)real_unix());
   if (n < 0) return;
   va_start(ap, fmt);
   vsnprintf(line + n, sizeof line - (size_t)n - 1, fmt, ap);
@@ -178,27 +187,12 @@ static void lgp(int crit, const char *fmt, ...) {
   n = (int)strlen(line);
   if (n > (int)sizeof line - 2) n = (int)sizeof line - 2;
   line[n++] = '\n';
-  line[n] = 0;
   pthread_mutex_lock(&g_log_mu);
-  if (g_log_fd < 0) log_open();
-  if (g_log_fd >= 0) {
-    ssize_t w = write(g_log_fd, line, (size_t)n);
-    if (w > 0) g_log_size += w;
-  }
-  fd = real_open(BTLE_PLOG_PATH, O_WRONLY | O_APPEND, 0644);
-  if (fd < 0 && access(BTLE_DIR, F_OK) == 0) fd = real_open(BTLE_PLOG_PATH, O_WRONLY | O_APPEND | O_CREAT, 0644);
-  if (fd >= 0) {
-    if (fstat(fd, &st) == 0 && st.st_size + n > BTLE_PLOG_MAX) {
-      real_close(fd);
-      rename(BTLE_PLOG_PATH, BTLE_PLOG_PATH ".1");
-      fd = real_open(BTLE_PLOG_PATH, O_WRONLY | O_APPEND | O_CREAT, 0644);
-    }
-    if (fd >= 0) {
-      if (write(fd, line, (size_t)n) > 0 && crit) fsync(fd);
-      real_close(fd);
-    }
-  }
+  hl_init();
   pthread_mutex_unlock(&g_log_mu);
+  hlg_write(g_hl_log, line, (size_t)n, 0);
+  hlg_write(g_hl_plog, line, (size_t)n, crit);
+  hlg_tick();
 }
 
 /* ---------------------------------------------------------------- is this bds? */
@@ -354,7 +348,6 @@ typedef struct {
   int overflow, sp_eof;
   uint32_t start_ms, last_tick;
   int healthy_done;
-  h50_capture_last captured[256];
   btle_core core;
 } proxy_t;
 
@@ -446,55 +439,95 @@ static void cb_pkt(void *u, int dir, const uint8_t *p, size_t n) {
 static void snoop_tick(uint32_t now) {
   if (g_snoop_n && (uint32_t)(now - g_snoop_flush_ms) >= 1000) { snoop_flush(); g_snoop_flush_ms = now; }
 }
+/* ---- full BLE message log: prefix "vmcap" (core/hudlog). Used from the proxy thread (cb_cap, cb_vm,
+   blelog_tick) and from close() after that thread was joined. Pings (cmd 0x23) are only counted and
+   summarised as "ping x N" at most once per 60 s and on link down. */
+#define BL_PING_MS 60000u
+static uint32_t g_bl_ping_ms;
+static unsigned g_bl_pings;
+static int g_bl_link = -1;
+
+static void bl_stamp(char *ts, uint32_t *up_ds) {
+  struct timespec w, m;
+  if (syscall(SYS_clock_gettime, CLOCK_REALTIME, &w) != 0) { w.tv_sec = 0; w.tv_nsec = 0; }
+  log_time_fmt_at(ts, (int64_t)w.tv_sec, (int)(w.tv_nsec / 1000000));
+  if (syscall(SYS_clock_gettime, CLOCK_MONOTONIC, &m) != 0) { m.tv_sec = 0; m.tv_nsec = 0; }
+  *up_ds = (uint32_t)((uint64_t)m.tv_sec * 10u + (uint64_t)(m.tv_nsec / 100000000));
+}
+
+static void bl_put(const char *line, size_t len, int urgent) {
+  pthread_mutex_lock(&g_log_mu);
+  hl_init();
+  pthread_mutex_unlock(&g_log_mu);
+  hlg_write(g_hl_cap, line, len, urgent);
+}
+
+static void bl_text(const char *text, int urgent) {
+  char ts[LOG_TIME_LEN + 1], line[160];
+  uint32_t up;
+  int n;
+  bl_stamp(ts, &up);
+  n = snprintf(line, sizeof line, "%s up=%u.%u %s\n", ts, (unsigned)(up / 10), (unsigned)(up % 10), text);
+  if (n > 0 && (size_t)n < sizeof line) bl_put(line, (size_t)n, urgent);
+}
+
+static void bl_ping_summary(uint32_t now) {
+  if (g_bl_pings) {
+    char t[48];
+    snprintf(t, sizeof t, "ping x %u", g_bl_pings);
+    bl_text(t, 0);
+    g_bl_pings = 0;
+  }
+  g_bl_ping_ms = now;
+}
+
+static void blelog_link(int up) {
+  if (g_bl_link == up) return;
+  g_bl_link = up;
+  if (!up) bl_ping_summary(mono_ms());
+  bl_text(up ? "LINK up" : "LINK down", !up);
+}
+
+static void blelog_tick(uint32_t now) {
+  if (g_bl_pings && (uint32_t)(now - g_bl_ping_ms) >= BL_PING_MS) bl_ping_summary(now);
+  hlg_tick();
+}
+
+static void blelog_close(void) {
+  bl_ping_summary(mono_ms());
+  hlg_flush_all();
+}
+
 static void cb_cap(void *u, uint8_t cmd, const uint8_t *pl, size_t pn) {
   static const char hex[] = "0123456789ABCDEF";
-  static int fd = -1;
-  static off_t bytes;
-  proxy_t *x = (proxy_t *)u;
-  h50_capture_last *last = &x->captured[cmd];
-  char line[2 * H50_PAYLOAD_MAX + 64];
+  char line[2 * LE_GATT_RX + 96];
+  char ts[LOG_TIME_LEN + 1];
+  uint32_t up;
   size_t i, len;
   int prefix;
-  ssize_t written;
-  if (pn > sizeof last->payload || h50_capture_repeated(last, pl, pn)) return;
-  prefix = snprintf(line, sizeof line, "%u cmd=0x%02X len=%u hex=",
-                    (unsigned)real_unix(), cmd, (unsigned)pn);
-  if (prefix < 0 || (size_t)prefix + pn * 2 >= sizeof line) return;
+  (void)u;
+  if (blelog_is_ping(cmd, pn)) {
+    if (!g_bl_pings) g_bl_ping_ms = mono_ms();
+    g_bl_pings++;
+    return;
+  }
+  if (pn > LE_GATT_RX) return;
+  bl_stamp(ts, &up);
+  prefix = snprintf(line, sizeof line, "%s up=%u.%u cmd=0x%02X len=%u hex=", ts, (unsigned)(up / 10),
+                    (unsigned)(up % 10), cmd, (unsigned)pn);
+  if (prefix < 0 || (size_t)prefix + pn * 2 + 1 >= sizeof line) return;
   len = (size_t)prefix;
-  for (i = 0; i < pn; i++) {
-    line[len++] = hex[pl[i] >> 4];
-    line[len++] = hex[pl[i] & 15];
-  }
+  for (i = 0; i < pn; i++) { line[len++] = hex[pl[i] >> 4]; line[len++] = hex[pl[i] & 15]; }
   line[len++] = '\n';
-  if (fd < 0) {
-    struct stat st;
-    fd = real_open(BTLE_VMCAP_PATH, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
-    if (fd < 0) return;
-    bytes = fstat(fd, &st) == 0 ? st.st_size : 0;
-  }
-  if (bytes + (off_t)len > BTLE_VMCAP_MAX) {
-    if (rename(BTLE_VMCAP_PATH, BTLE_VMCAP_PATH ".1") != 0) return;
-    real_close(fd);
-    fd = real_open(BTLE_VMCAP_PATH, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
-    if (fd < 0) return;
-    bytes = 0;
-  }
-  written = TEMP_FAILURE_RETRY(write(fd, line, len));
-  if (written == (ssize_t)len) {
-    bytes += written;
-    h50_capture_remember(last, pl, pn);
-  } else {
-    if (written > 0) ftruncate(fd, bytes);
-    real_close(fd);
-    fd = -1;
-  }
+  bl_put(line, len, 0);
 }
 static void cb_vm(void *u, const vmhud_state *st) {
   if (st->link) {
+    blelog_link(1);
     if (vm_changed(st) || mono_ms() - g_last_send_ms >= 250) udp_send(st, 1);
   } else {
-    proxy_t *x = (proxy_t *)u;
-    memset(x->captured, 0, sizeof x->captured);
+    (void)u;
+    blelog_link(0);
     udp_send(st, 0);
   }
 }
@@ -574,6 +607,7 @@ static void *proxy_main(void *arg) {
       x->last_tick = now;
       btle_core_tick(&x->core);
       snoop_tick(now);
+      blelog_tick(now);
       if (x->core.gatt.vm.link && x->core.le_handle >= 0 && now - g_last_send_ms >= 1000) udp_send(&x->core.gatt.vm, 1);
       if (!x->healthy_done && now - x->start_ms >= BTLE_HEALTHY_MS) {
         x->healthy_done = 1;
@@ -740,6 +774,7 @@ EXPORT int close(int fd) {
       if (g_px.th_ok) pthread_join(g_px.th, NULL);
       g_px.th_ok = 0;
       snoop_flush();
+      blelog_close();
       lgp(0, "bds closed UART: proxy stopped");
       real_close(g_px.sp_fd);
       real_close(g_px.real_fd);

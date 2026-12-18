@@ -29,7 +29,7 @@ BUILD   := build
 APP     := installer/app
 DRUN    := $(DOCKER) run --rm --platform linux/amd64 -v "$(CURDIR)":/work -w /work
 
-.PHONY: checksums all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test usercfg usercfg_host usercfg_test usercfg_smoke navhud _navhud navhud_host navhud_test navhud_smoke drive_assist _drive_assist drive_assist_host da_smoke vm_logic_test vmhud_logic_test cp_logic_test cp_health_test lane_logic_test symcheck btle_svc _btle_svc btle_svc_host btle_smoke health_svc health_svc_host health_logic_test health_smoke apps_test installer_ui installer_ui_host installer_ui_test
+.PHONY: checksums all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test usercfg usercfg_host usercfg_test usercfg_smoke navhud _navhud navhud_host navhud_test navhud_smoke drive_assist _drive_assist drive_assist_host da_smoke vm_logic_test vmhud_logic_test cp_logic_test cp_health_test lane_logic_test symcheck btle_svc _btle_svc btle_svc_host btle_smoke health_svc health_svc_host health_logic_test health_smoke apps_test installer_ui installer_ui_host installer_ui_test hudlog_test
 all: so lanetest host
 
 # ---------------------------------------------------------------- .so (chạy trong container)
@@ -59,7 +59,7 @@ LDFLAGS_SO  := --sysroot=$(SYSROOT) -shared -Wl,--no-undefined -lpthread -ldl -l
 
 CPP_SRCS := $(shell find cphud -name '*.cpp' -type f) jcidbus/libjcidbus.cpp navigation_hud_svc/client/nh_source.cpp
 # .so chỉ còn CarPlay: client navigation_hud_svc (nh_http); KHÔNG còn usercfg/Vietmap (đã sang btle_svc).
-C_SRCS   := core/splim_util.c navigation_hud_svc/nh_http.c
+C_SRCS   := core/splim_util.c core/hudlog.c navigation_hud_svc/nh_http.c
 CPP_OBJS := $(patsubst %.cpp,$(SODIR)/%.o,$(CPP_SRCS))
 C_OBJS   := $(patsubst %.c,$(SODIR)/%.o,$(C_SRCS))
 
@@ -79,7 +79,7 @@ $(SODIR)/libpatch-blmjcicarplay.so: $(CPP_OBJS) $(C_OBJS)
 -include $(CPP_OBJS:.o=.d) $(C_OBJS:.o=.d)
 
 # ---------------------------------------------------------------- usercfg (chương trình riêng, musl tĩnh ARMv7; nguồn trong usercfg/)
-USERCFG_SRCS := usercfg/main.c usercfg/usercfg_logic.c usercfg/usercfg_net.c core/splim_config.c core/dbus_wire.c core/splim_util.c
+USERCFG_SRCS := usercfg/main.c usercfg/usercfg_logic.c usercfg/usercfg_net.c core/splim_config.c core/dbus_wire.c core/splim_util.c core/hudlog.c
 usercfg: $(BUILD)/usercfg
 
 $(BUILD)/usercfg: $(USERCFG_SRCS) $(wildcard usercfg/*.h core/*.h)
@@ -109,7 +109,7 @@ NH_DIR     := navigation_hud_svc
 NH_OBJ     := $(BUILD)/navhud_obj
 NH_CPP     := $(NH_DIR)/main.cpp $(NH_DIR)/nh_merge.cpp $(NH_DIR)/nh_sender.cpp $(NH_DIR)/hud_logic.cpp
 NH_CPP_ARM := $(NH_CPP) $(NH_DIR)/jci_vbs_navi_client.cpp jcidbus/libjcidbus.cpp
-NH_C       := $(NH_DIR)/nh_http.c core/lane_index.c core/splim_util.c core/dbus_wire.c
+NH_C       := $(NH_DIR)/nh_http.c core/lane_index.c core/splim_util.c core/dbus_wire.c core/hudlog.c
 NH_INC     := -Icore -I$(NH_DIR)
 
 navhud:
@@ -128,7 +128,8 @@ $(BUILD)/navhud_host: $(NH_CPP) $(NH_C) $(wildcard $(NH_DIR)/*.h core/*.h)
 	cc -std=gnu99 -O2 -Wall -Wextra -Icore -I$(NH_DIR) -c $(NH_DIR)/nh_http.c -o $(BUILD)/nh_http_h.o
 	cc -std=gnu99 -O2 -Wall -Wextra -Icore -c core/lane_index.c -o $(BUILD)/nh_li_h.o
 	cc -std=gnu99 -O2 -Wall -Wextra -Icore -c core/splim_util.c -o $(BUILD)/nh_su_h.o
-	c++ -std=c++11 -O2 -Wall -Wextra -DNH_HOST_STUB $(NH_INC) -o $@ $(NH_CPP) $(BUILD)/nh_http_h.o $(BUILD)/nh_li_h.o $(BUILD)/nh_su_h.o -lpthread -lm
+	cc -std=gnu99 -O2 -Wall -Wextra -Icore -c core/hudlog.c -o $(BUILD)/nh_hl_h.o
+	c++ -std=c++11 -O2 -Wall -Wextra -DNH_HOST_STUB $(NH_INC) -o $@ $(NH_CPP) $(BUILD)/nh_http_h.o $(BUILD)/nh_li_h.o $(BUILD)/nh_su_h.o $(BUILD)/nh_hl_h.o -lpthread -lm
 
 navhud_test: $(BUILD)/navhud_test
 	$(BUILD)/navhud_test
@@ -156,7 +157,7 @@ DA_CPP     := $(addprefix $(DA_DIR)/,main.cpp da_client.cpp da_engine.cpp hudnav
               usercfg/uc_client.cpp $(NH_DIR)/hud_logic.cpp $(NH_DIR)/client/nh_source.cpp
 DA_C       := $(wildcard core/*.c) usercfg/usercfg_logic.c usercfg/usercfg_net.c $(NH_DIR)/nh_http.c
 DA_INC     := -Icore -Iusercfg -I$(NH_DIR) -I$(DA_DIR)
-DA_HOSTDEF := -DDA_HOST_STUB -DNH_PORT=47694 -DUC_PORT=47695 -DDA_CB_PORT=47696 -DSPLIM_DIR='"/tmp/da_smoke"' -DSPLIM_LDS_SOCK='"/tmp/da_smoke/lds.sock"'
+DA_HOSTDEF := -DDA_HOST_STUB -DNH_PORT=47694 -DUC_PORT=47695 -DDA_CB_PORT=47696 -DSPLIM_DIR='"/tmp/da_smoke"' -DDA_HUDLOG_DIR='"/tmp/da_smoke"' -DSPLIM_LDS_SOCK='"/tmp/da_smoke/lds.sock"'
 
 drive_assist:
 	$(DRUN) $(TC_IMAGE) make -f Makefile _drive_assist symcheck
@@ -192,7 +193,7 @@ da_smoke: $(BUILD)/drive_assist_host $(BUILD)/navhud_host $(BUILD)/usercfg_host
 BT_DIR     := btle_svc
 BT_OBJ     := $(BUILD)/bt_obj
 BT_CPP     := $(addprefix $(BT_DIR)/,main.cpp bt_client.cpp bt_settings.cpp vmhud_rx.cpp vmhud_logic.cpp vm_logic.cpp) usercfg/uc_client.cpp $(NH_DIR)/hud_logic.cpp $(NH_DIR)/client/nh_source.cpp
-BT_C       := core/splim_util.c core/splim_config.c core/lane_index.c usercfg/usercfg_logic.c usercfg/usercfg_net.c $(NH_DIR)/nh_http.c
+BT_C       := core/hudlog.c core/splim_util.c core/splim_config.c core/lane_index.c usercfg/usercfg_logic.c usercfg/usercfg_net.c $(NH_DIR)/nh_http.c
 BT_INC     := -Icore -Iusercfg -I$(NH_DIR) -I$(BT_DIR)
 BT_HOSTDEF := -DBT_HOST_STUB -DNH_PORT=47697 -DUC_PORT=47698 -DBT_CB_PORT=47701 -DBT_UDP_PORT=47702
 
@@ -231,7 +232,7 @@ host: $(BUILD)/splimd_host
 
 $(BUILD)/splimd_host: tools/splimd_host.c $(wildcard core/*.c) $(wildcard core/*.h)
 	@mkdir -p $(BUILD)
-	cc -std=gnu99 -O2 -Wall -Wextra -Icore -o $@ tools/splimd_host.c $(wildcard core/*.c) -lm
+	cc -std=gnu99 -O2 -Wall -Wextra -Icore -o $@ tools/splimd_host.c $(wildcard core/*.c) -lm -lpthread
 
 # ---------------------------------------------------------------- lane_test (native, regression)
 lane_test: $(BUILD)/lane_poly_test $(BUILD)/lane_lookup_test
@@ -255,7 +256,12 @@ $(BUILD)/splim_match_test: tools/splim_match_test.c core/splim_index.c core/spli
 	cc -std=gnu99 -O2 -Wall -Wextra -Icore -o $@ tools/splim_match_test.c core/splim_index.c -lm
 
 # ---------------------------------------------------------------- core_test (nmea, lds_gps, dbus_wire, config, util, vbs_bcm, lane_log, autostreet)
-CORE_TEST_SRCS := $(addprefix core/,nmea.c lds_gps.c dbus_wire.c splim_config.c splim_util.c vbs_bcm.c lane_log.c autostreet.c gps_filter.c lane_loss.c)
+CORE_TEST_SRCS := $(addprefix core/,nmea.c lds_gps.c dbus_wire.c splim_config.c splim_util.c vbs_bcm.c lane_log.c autostreet.c gps_filter.c lane_loss.c hudlog.c)
+
+hudlog_test: tools/hudlog_test.c core/hudlog.c core/hudlog.h core/log_time.h
+	mkdir -p $(BUILD)
+	cc -std=gnu99 -O0 -g -fsanitize=address,undefined -Wall -Wextra -Icore -o $(BUILD)/hudlog_test tools/hudlog_test.c core/hudlog.c -lpthread
+	$(BUILD)/hudlog_test
 
 core_test: $(BUILD)/core_test $(BUILD)/crash_log_test
 	$(BUILD)/core_test
@@ -267,7 +273,7 @@ $(BUILD)/crash_log_test: tools/crash_log_test.c core/crash_log.h
 
 $(BUILD)/core_test: tools/core_test.c $(CORE_TEST_SRCS) $(wildcard core/*.h)
 	@mkdir -p $(BUILD)
-	cc -std=gnu99 -O2 -Wall -Wextra -Icore -o $@ tools/core_test.c $(CORE_TEST_SRCS) -lm
+	cc -std=gnu99 -O2 -Wall -Wextra -Icore -o $@ tools/core_test.c $(CORE_TEST_SRCS) -lm -lpthread
 
 # ---------------------------------------------------------------- hud_logic_test / splim_logic_test (logic thuần C++)
 # Nguồn C biên dịch thành object C riêng rồi link bằng c++.
@@ -341,7 +347,7 @@ $(BUILD)/splim_logic_test: tools/splim_logic_test.cpp $(wildcard $(DA_DIR)/*.h) 
 	  $(HOSTOBJ)/autostreet.o $(HOSTOBJ)/splim_config.o -lm
 
 # ---------------------------------------------------------------- health_svc (backend of the System Health app; musl static ARMv7, source health_svc/)
-HEALTH_SRCS := health_svc/main.c health_svc/health_logic.c usercfg/usercfg_net.c usercfg/usercfg_logic.c core/splim_config.c core/splim_util.c
+HEALTH_SRCS := core/hudlog.c health_svc/main.c health_svc/health_logic.c usercfg/usercfg_net.c usercfg/usercfg_logic.c core/splim_config.c core/splim_util.c
 health_svc: $(BUILD)/health_svc
 
 $(BUILD)/health_svc: $(HEALTH_SRCS) $(wildcard health_svc/*.h usercfg/*.h core/*.h)
@@ -393,7 +399,7 @@ script_test:
 	sh tests/run_all.sh
 
 # ---------------------------------------------------------------- test: gom toan bo test host
-test: apps_test installer_ui_test core_test lane_test match_test hud_logic_test vm_logic_test vmhud_logic_test cp_logic_test cp_health_test lane_logic_test splim_logic_test btle_smoke usercfg_test usercfg_smoke navhud_test nh_source_test navhud_smoke da_smoke health_logic_test health_smoke script_test host
+test: apps_test installer_ui_test hudlog_test core_test lane_test match_test hud_logic_test vm_logic_test vmhud_logic_test cp_logic_test cp_health_test lane_logic_test splim_logic_test btle_smoke usercfg_test usercfg_smoke navhud_test nh_source_test navhud_smoke da_smoke health_logic_test health_smoke script_test host
 	$(BUILD)/splimd_host --marks-selftest
 	sh tools/lane_regression.sh
 	@$(MAKE) --no-print-directory btle_test
@@ -445,8 +451,8 @@ checksums:
 # ---------------------------------------------------------------- btle_shim (LD_PRELOAD vào bds)
 # C99 thuần + pthread/dl, không -lrt (đồng hồ bằng syscall). Nguồn: tools/btle_shim/.
 BTLE_OBJ  := $(BUILD)/so_btle
-BTLE_SRCS := tools/btle_shim/shim.c tools/btle_shim/btle_core.c tools/btle_shim/le_gatt.c tools/btle_shim/vmhud_proto.c tools/btle_shim/aes128.c
-CFLAGS_BTLE := -std=gnu99 -Wall -Wextra --sysroot=$(SYSROOT) $(ARCH) -fPIC -fvisibility=hidden -O2 -DNDEBUG
+BTLE_SRCS := core/hudlog.c tools/btle_shim/shim.c tools/btle_shim/btle_core.c tools/btle_shim/le_gatt.c tools/btle_shim/vmhud_proto.c tools/btle_shim/aes128.c
+CFLAGS_BTLE := -std=gnu99 -Wall -Wextra -Icore -Itools/btle_shim --sysroot=$(SYSROOT) $(ARCH) -fPIC -fvisibility=hidden -O2 -DNDEBUG
 LDFLAGS_BTLE := --sysroot=$(SYSROOT) -shared -Wl,--no-undefined -lpthread -ldl -Wl,-s -Wl,-soname,libbtle_shim.so
 
 btle_shim:
@@ -464,7 +470,7 @@ btle_test: $(BUILD)/btle_test
 
 $(BUILD)/btle_test: tools/btle_shim/btle_test.c tools/btle_shim/btle_core.c tools/btle_shim/le_gatt.c tools/btle_shim/vmhud_proto.c tools/btle_shim/aes128.c $(wildcard tools/btle_shim/*.h)
 	@mkdir -p $(BUILD)
-	cc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Itools/btle_shim -o $@ \
+	cc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Itools/btle_shim -Icore -o $@ \
 	  tools/btle_shim/btle_test.c tools/btle_shim/btle_core.c tools/btle_shim/le_gatt.c tools/btle_shim/vmhud_proto.c tools/btle_shim/aes128.c
 
 # ---------------------------------------------------------------- vmprobe (USB doc lap, khong dung HUD mod)

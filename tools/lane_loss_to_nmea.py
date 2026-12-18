@@ -5,6 +5,8 @@ Dong log: 'EVENT ...' mo block; 'F ms=.. raw=lat,lon spd=m/s crs=deg|-1 ...' la 
 import re
 import sys
 
+TS = re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3}\+07|\?{4}-\?\?-\?\? \?\?:\?\?:\?\?\.\?{3}\+07) ')
+
 
 def cs(body):
     c = 0
@@ -39,6 +41,7 @@ def main(argv):
     last = None
     with open(path, 'r', errors='replace') as fh:
         for line in fh:
+            line = TS.sub('', line, count=1)   # optional leading UTC+7 timestamp
             if line.startswith('EVENT '):
                 ev += 1
                 continue

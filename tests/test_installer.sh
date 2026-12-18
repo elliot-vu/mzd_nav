@@ -379,8 +379,30 @@ eq "vong doi usercfg x2" "$(cnt '<!--usercfg-->' "$JCI/sm/sm.conf")" 2
 
 # =================== 6. Save Logs ===================
 mksys; mkpayload; runit 1
+mkdir -p "$DP/hudlogs"
+printf 'line a\n' > "$DP/hudlogs/vmcap_20261218.log"; printf 'line bb\n' > "$DP/hudlogs/vmcap_20261218_2.log"
+printf 'uc\n' > "$DP/hudlogs/usercfg_20261218.log"
+runit 1   # Install/Update KHONG duoc xoa hudlogs
+[ -s "$DP/hudlogs/vmcap_20261218.log" ] && [ -s "$DP/hudlogs/usercfg_20261218.log" ] && ok || bad "update khong duoc xoa hudlogs"
+rm -rf "$USB/logs"
 before=$(snap); rm -f "$SB/reboots"
-runit 3; eq "save logs rc" "$?" 0
+# Save Logs + tra loi NO: copy len USB nhung KHONG xoa gi tren xe
+( HUD_ASK_ANSWER=no; export HUD_ASK_ANSWER; runit 3 ); eq "save logs (no) rc" "$?" 0
+eq "hudlogs copy 1" "$(cat "$USB/logs/hudlogs/vmcap_20261218.log")" "line a"
+eq "hudlogs copy 2" "$(cat "$USB/logs/hudlogs/vmcap_20261218_2.log")" "line bb"
+[ -f "$USB/logs/hudlogs/usercfg_20261218.log" ] && ok || bad "thieu usercfg log tren USB"
+has "verified list" "vmcap_20261218.log 7" "$USB/logs/hudlogs_verified.lst"
+eq "save logs (no) khong doi he thong" "$(snap)" "$before"
+# khong tra loi (jci-dialog vang, stdin het) = mac dinh GIU
+rm -rf "$USB/logs"; runit 3; eq "save logs (default) rc" "$?" 0
+[ -s "$DP/hudlogs/vmcap_20261218.log" ] && ok || bad "mac dinh phai giu log"
+eq "save logs (default) khong doi he thong" "$(snap)" "$before"
+# Save Logs + tra loi YES: xoa dung cac file da chep & kiem
+rm -rf "$USB/logs"
+( HUD_ASK_ANSWER=yes; export HUD_ASK_ANSWER; runit 3 ); eq "save logs (yes) rc" "$?" 0
+[ ! -e "$DP/hudlogs/vmcap_20261218.log" ] && [ ! -e "$DP/hudlogs/vmcap_20261218_2.log" ] && [ ! -e "$DP/hudlogs/usercfg_20261218.log" ] && ok || bad "yes phai xoa log da chep"
+eq "yes: ban USB con nguyen" "$(cat "$USB/logs/hudlogs/vmcap_20261218_2.log")" "line bb"
+[ ! -f "$SB/reboots" ] && ok || bad "save logs khong duoc reboot"
 [ -s "$USB/logs/diag.log" ] && ok || bad "thieu diag.log"
 [ -s "$USB/logs/io_bench.txt" ] && ok || bad "thieu io_bench.txt"
 [ -f "$USB/logs/usercfg_config.txt" ] && ok || bad "thieu usercfg_config.txt"
@@ -396,11 +418,17 @@ has "diag co da entry" 'name="drive_assist_svc"' "$USB/logs/drive_assist_svc_sm_
 has "diag co hs entry" 'name="health_svc"' "$USB/logs/health_svc_sm_entry.txt"
 has "diag co bs entry" 'name="btle_svc"' "$USB/logs/btle_svc_sm_entry.txt"
 [ -f "$USB/logs/splimd_dir.txt" ] && ok || bad "thieu splimd_dir.txt"
-eq "save logs khong doi he thong" "$(snap)" "$before"
 [ ! -f "$SB/reboots" ] && ok || bad "save logs khong duoc reboot"
 # menu thoat
 runit 9; eq "menu thoat rc" "$?" 0
-eq "thoat khong doi" "$(snap)" "$before"
+eq "thoat khong doi" "$(snap | grep -v hudlogs)" "$(printf "%s\n" "$before" | grep -v hudlogs)"
+# Uninstall: mac dinh GIU hudlogs; chi xoa khi xac nhan YES
+printf 'keep\n' > "$DP/hudlogs/usercfg_20261220.log"
+runit 2; eq "uninstall (default) rc" "$?" 0
+[ -s "$DP/hudlogs/usercfg_20261220.log" ] && ok || bad "uninstall phai giu hudlogs mac dinh"
+mkpayload; runit 1
+( HUD_ASK_ANSWER=yes; export HUD_ASK_ANSWER; runit 2 ); eq "uninstall (yes) rc" "$?" 0
+[ ! -e "$DP/hudlogs" ] && ok || bad "uninstall YES phai xoa hudlogs"
 
 # =================== 6b. Tien do (progress file) ===================
 # Khong co opera trong sandbox -> menu dong; HUD_PROGRESS_FILE/HIST kiem pct (don dieu, cuoi = 100).

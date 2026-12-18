@@ -34,38 +34,36 @@ extern "C" {
 #endif
 extern "C" {
 #include "splim_util.h"
+#include "log_time.h"
+#include "hudlog.h"
 }
 
 #define LOG_MAX 262144
 
-static const char *g_logpath = "/tmp/navigation_hud_svc.log";
+static const char *g_logpath = "/data_persist/hudlogs/navigation_hud_svc.log";
 static int g_port = NH_PORT;
 static long long g_lease_ms = NH_LEASE_MS;
 static long long g_keepalive_ms = NH_KEEPALIVE_MS;
 
 // ---------------------------------------------------------------- log (xoay .1)
 static pthread_mutex_t g_logmu = PTHREAD_MUTEX_INITIALIZER;
-static long g_logsz = -1;
+static HudLog *g_hl;
 
 extern "C" void nh_logf(const char *fmt, ...)
 {
-    char line[600], path1[600];
+    char line[600];
     va_list ap;
-    int n = snprintf(line, sizeof line, "[%ld] ", splim_now_ms() / 1000);
+    char lts[LOG_TIME_LEN + 1];
+    log_time_now(lts);
+    int n = snprintf(line, sizeof line, "%s [%ld] ", lts, splim_now_ms() / 1000);
     va_start(ap, fmt);
     vsnprintf(line + n, sizeof line - (size_t)n - 2, fmt, ap);
     va_end(ap);
     strcat(line, "\n");
     pthread_mutex_lock(&g_logmu);
-    if (g_logsz < 0) { struct stat st; g_logsz = stat(g_logpath, &st) == 0 ? (long)st.st_size : 0; }
-    if (g_logsz > LOG_MAX) {
-        snprintf(path1, sizeof path1, "%s.1", g_logpath);
-        rename(g_logpath, path1);
-        g_logsz = 0;
-    }
-    FILE *f = fopen(g_logpath, "a");
-    if (f) { fputs(line, f); fclose(f); g_logsz += (long)strlen(line); }
+    if (!g_hl) g_hl = hlg_open_path(g_logpath);
     pthread_mutex_unlock(&g_logmu);
+    hlg_write(g_hl, line, strlen(line), 0);
 }
 
 // ---------------------------------------------------------------- trang thai chung
@@ -404,7 +402,7 @@ int main(int argc, char **argv)
     }
     {   /* one instance only: a second copy (restart race, manual start) exits quietly */
         char lk[640];
-        snprintf(lk, sizeof lk, "%s.lock", g_logpath);
+        hlg_lock_path(lk, sizeof lk, g_logpath);
         if (!single_inst_acquire(lk)) { fprintf(stderr, "already running\n"); return 0; }
     }
     signal(SIGPIPE, SIG_IGN);

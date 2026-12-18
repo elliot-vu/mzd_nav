@@ -1,7 +1,8 @@
 /* Host test for btle_core (native cc). Fake clock, synthetic H4 streams, fuzz. */
 #include "btle_core.h"
 #include "aes128.h"
-#include "h50_capture.h"
+#include "blelog.h"
+#include "log_time.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,7 +17,6 @@ static int g_vm_calls, g_vm_link = -1, g_vm_limit = -1;
 static int g_verbose;
 static size_t g_obs_bytes[2], g_obs_pkts[2], g_ctrl_in;
 static int g_obs_shim_cmd, g_obs_bad;
-static h50_capture_last g_capture_last[256];
 static unsigned g_captured[256];
 
 /* H50 crypto constants */
@@ -39,12 +39,8 @@ static void io_vm(void *u, const vmhud_state *st) {
   (void)u; g_vm_calls++; g_vm_link = st->link; g_vm_limit = st->limit;
 }
 static void io_capture(void *u, uint8_t cmd, const uint8_t *p, size_t n) {
-  h50_capture_last *last = &g_capture_last[cmd];
-  (void)u;
-  if (g_vm_link == 1 && n <= H50_PAYLOAD_MAX && !h50_capture_repeated(last, p, n)) {
-    h50_capture_remember(last, p, n);
-    g_captured[cmd]++;
-  }
+  (void)u; (void)p;
+  if (g_vm_link == 1 && n <= LE_GATT_RX) g_captured[cmd]++;   /* every frame is delivered (no dedup) */
 }
 static void io_pkt(void *u, int dir, const uint8_t *p, size_t n) {
   (void)u;
@@ -63,7 +59,6 @@ static void setup(void) {
   io.now_ms = io_now; io.on_pkt = io_pkt;
   g_now = 1000; g_ctrl_n = g_host_n = g_ctrl_rd = g_host_rd = 0;
   g_vm_calls = 0; g_vm_link = -1; g_vm_limit = -1;
-  memset(g_capture_last, 0, sizeof g_capture_last);
   memset(g_captured, 0, sizeof g_captured);
   btle_core_init(&C, &io, NULL);
 }
@@ -309,13 +304,12 @@ static void test_flow(void) {
     CHECK(C.gatt.h50_done == 3);
     CHECK(g_captured[0xFB] == 1 && g_captured[0xFC] == 1 && g_captured[0x24] == 1);
   }
-  /* Unknown commands, including empty payloads, survive capture and dedup. */
+  /* Unknown commands, including empty payloads, are delivered on every frame (no dedup). */
   write_h50(0x40, 0x23, NULL, 0);
   write_h50(0x40, 0x9B, (uint8_t[]){1, 2}, 2);
   write_h50(0x40, 0x23, NULL, 0);
   write_h50(0x40, 0x9B, (uint8_t[]){1, 2}, 2);
-  CHECK(g_captured[0x23] == 1 && g_captured[0x9B] == 1);
-  CHECK(g_capture_last[0x9B].size_plus_one == 3 && g_capture_last[0x9B].payload[1] == 2);
+  CHECK(g_captured[0x23] == 2 && g_captured[0x9B] == 2);
 
   /* H50 CMD 0x02 speed limit */
   { int c0 = g_vm_calls;
@@ -402,13 +396,13 @@ static void test_flow(void) {
     write_h50(0x40, 0x05, lanes, sizeof lanes);
     CHECK(g_vm_calls == c0 + 1 && memcmp(C.gatt.vm.lanes, lanes + 2, 9) == 0);
     write_h50(0x40, 0x05, lanes, sizeof lanes);
-    CHECK(g_captured[0x05] == 1 && g_vm_calls == c0 + 1);
+    CHECK(g_captured[0x05] == 2 && g_vm_calls == c0 + 1);
     write_h50(0x40, 0x05, clear, sizeof clear - 1);
     CHECK(g_vm_calls == c0 + 1 && memcmp(C.gatt.vm.lanes, lanes + 2, 9) == 0);
     write_h50(0x40, 0x05, clear, sizeof clear);
     CHECK(g_vm_calls == c0 + 2 && memcmp(C.gatt.vm.lanes, clear + 2, 9) == 0);
     write_h50(0x40, 0x05, lanes, sizeof lanes);
-    CHECK(g_captured[0x05] == 4);
+    CHECK(g_captured[0x05] == 5);
     write_h50(0x40, 0x06, (uint8_t[]){0, 0, 0, 0, 1, 0}, 6);
     CHECK(memcmp(C.gatt.vm.lanes, clear + 2, 9) == 0);
   }
@@ -419,7 +413,7 @@ static void test_flow(void) {
     write_h50(0x40, 0x06, nav, sizeof nav);
     nav[3]--;
     write_h50(0x40, 0x06, nav, sizeof nav);
-    CHECK(g_captured[0x06] == n06 + 2);
+    CHECK(g_captured[0x06] == n06 + 3);
   }
   /* SMP -> pairing failed, signaling -> reject */
   { uint8_t a[40], q[8] = {0x01, 3, 0, 0, 0, 0, 0, 0}; size_t m = mk_acl(a, 0x40, 2, 6, q, 7); ctrl_send(a, m);
@@ -705,9 +699,24 @@ static void test_le_probes(void) {
   CHECK(find_rec(r, n, 0x2002, -1, -1) >= 0);
 }
 
+
+/* ---- ping predicate + core/log_time.h (naming/caps/rollover are covered by tools/hudlog_test.c) */
+static void test_blelog(void) {
+  char ts[LOG_TIME_LEN + 1];
+  /* ping predicate: cmd 0x23 with any payload length */
+  CHECK(blelog_is_ping(0x23, 0) && blelog_is_ping(0x23, 5));
+  CHECK(!blelog_is_ping(0x02, 0) && !blelog_is_ping(0x24, 0) && !blelog_is_ping(0x06, 0));
+  /* timestamp format */
+  log_time_fmt_at(ts, 1797588303LL, 123); CHECK(!strcmp(ts, "2026-12-18 17:05:03.123+07"));
+  log_time_fmt_at(ts, 1797613200LL, 5); CHECK(!strcmp(ts, "2026-12-19 00:00:00.005+07"));
+  log_time_fmt_at(ts, 0, 0); CHECK(!strcmp(ts, "\?\?\?\?-\?\?-\?\? \?\?:\?\?:\?\?.\?\?\?+07"));
+  CHECK(log_time_now(ts) == LOG_TIME_LEN && strlen(ts) == LOG_TIME_LEN);
+}
+
 int main(int argc, char **argv) {
   int iters = 300000;
   if (argc > 1 && !strcmp(argv[1], "-v")) g_verbose = 1;
+  test_blelog();
   test_flow();
   test_le_probes();
   test_observer();

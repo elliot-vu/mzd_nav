@@ -99,14 +99,14 @@ static int kvget(const char *text, const char *key, char *out, size_t cap)
 
 static int is_state(const char *s)
 {
-    static const char *ok[] = { "menu", "running", "done", "error", NULL };
+    static const char *ok[] = { "menu", "running", "ask", "done", "error", NULL };
     int i;
     for (i = 0; ok[i]; i++) if (s && !strcmp(s, ok[i])) return 1;
     return 0;
 }
 static int is_action(const char *s)
 {
-    static const char *ok[] = { "install", "update", "uninstall", "logs", "reboot", "exit", "", NULL };
+    static const char *ok[] = { "install", "update", "uninstall", "logs", "reboot", "exit", "yes", "no", "", NULL };
     int i;
     for (i = 0; ok[i]; i++) if (s && !strcmp(s, ok[i])) return 1;
     return 0;
@@ -373,7 +373,8 @@ static int handle(int fd)
             return 0;
         }
         if (strcmp(a, "install") && strcmp(a, "update") && strcmp(a, "uninstall") && strcmp(a, "logs") &&
-            strcmp(a, "reboot") && strcmp(a, "exit")) { reply_err(fd, 400); return 0; }
+            strcmp(a, "reboot") && strcmp(a, "exit") &&
+            strcmp(a, "yes") && strcmp(a, "no")) { reply_err(fd, 400); return 0; }
         if (access(g_req, F_OK) == 0) { reply_err(fd, 409); return 0; }
         {
             char line[32];

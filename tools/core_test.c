@@ -24,6 +24,7 @@
 #include "gps_filter.h"
 #include "lane_loss.h"
 #include "lane_log.h"
+#include "hudlog.h"
 #include "lds_gps.h"
 #include "nmea.h"
 #include "splim_config.h"
@@ -595,9 +596,13 @@ static void test_gps_filter(const char *dir) {
     lane_loss_event(&ll, 1700000000, "chain", 3, 7);
     rec.t_ms = 25000; rec.res = LL_RES_NONE; lane_loss_push(&ll, 1700000001, &rec);
     rec.t_ms = 26000; rec.res = LL_RES_OK; lane_loss_push(&ll, 1700000002, &rec);
-    FILE *fp = fopen(path, "r"); int nev = 0, nf = 0, nre = 0; char ln[512];
+    hlg_flush_all();
+    char lpath[300], lprev[300];
+    hlg_latest_path(dir, "ll", lpath, sizeof lpath, lprev, sizeof lprev);
+    FILE *fp = fopen(lpath, "r"); int nev = 0, nf = 0, nre = 0; char ln[512];
     while (fp && fgets(ln, sizeof ln, fp)) {
-        if (!strncmp(ln, "EVENT ", 6)) nev++; else if (!strncmp(ln, "F ", 2)) nf++; else if (!strncmp(ln, "REACQ ", 6)) nre++;
+        const char *q = strlen(ln) > 27 ? ln + 27 : ln;   /* skip the UTC+7 timestamp */
+        if (!strncmp(q, "EVENT ", 6)) nev++; else if (!strncmp(q, "F ", 2)) nf++; else if (!strncmp(q, "REACQ ", 6)) nre++;
     }
     if (fp) fclose(fp);
     CHECK(nev == 1 && nf == 22 && nre == 1 && !ll.active, "lane_loss: EVENT + 20 ring + tail + REACQ");

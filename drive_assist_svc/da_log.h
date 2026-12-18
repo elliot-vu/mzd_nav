@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Log của drive_assist_svc: /tmp/drive_assist_svc.log (xoay .1 khi vượt trần), mỗi dòng có dấu thời gian.
+// Log của drive_assist_svc: /data_persist/hudlogs/drive_assist_svc_YYYYMMDD.log (core/hudlog), mỗi dòng có dấu thời gian.
 // Cùng giao diện LOGI/LOGW/LOGE/LOGC mà mã engine/hudnav (chuyển từ .so) đang dùng.
 
 #ifndef DRIVE_ASSIST_DA_LOG_H

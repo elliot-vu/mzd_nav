@@ -54,7 +54,7 @@ Công cụ kiểm trên máy dev: `build/splimd_host <speed.idx> --lanes-track <
 
 ## 6. Log chẩn đoán khớp làn (lane-match log)
 
-- File trên xe: `/data_persist/splimd/lane_match.log`, xoay sang `.1` khi đạt 256 KB.
+- File trên xe: `/data_persist/hudlogs/lane_match_YYYYMMDD.log` (core/hudlog, chia phần 1 MB).
 - Chỉ bật khi tồn tại file cờ: `touch /data_persist/splimd/lane_log` (engine kiểm lại mỗi 10 s). Không có cờ = không ghi. Bộ cài KHÔNG tự tạo cờ.
 - 1 dòng mỗi sự kiện (đổi segment speed khớp, đổi nút làn, hoặc có/mất làn phía trước):
 

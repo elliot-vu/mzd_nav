@@ -36,14 +36,14 @@ void lane_loss_push(LaneLoss *l, long epoch, const LaneLossRec *r)
     if (!l->active) return;
     char b[320];
     lane_loss_format(b, sizeof b, r);
-    lane_log_append(l->path, b, LANE_LOSS_ROTATE);
+    lane_log_append_ts(l->path, b, LANE_LOSS_ROTATE);
     if (r->res == LL_RES_OK && r->t_ms > l->t_start) {
         snprintf(b, sizeof b, "REACQ t=%ld ms=%ld node=%d\n", epoch, r->t_ms, r->node);
-        lane_log_append(l->path, b, LANE_LOSS_ROTATE);
+        lane_log_append_ts(l->path, b, LANE_LOSS_ROTATE);
         l->active = 0;
     } else if (r->t_ms - l->t_start > LANE_LOSS_TAIL_MS) {
         snprintf(b, sizeof b, "END t=%ld ms=%ld\n", epoch, r->t_ms);
-        lane_log_append(l->path, b, LANE_LOSS_ROTATE);
+        lane_log_append_ts(l->path, b, LANE_LOSS_ROTATE);
         l->active = 0;
     }
 }
@@ -63,7 +63,7 @@ void lane_loss_event(LaneLoss *l, long epoch, const char *reason, int node, unsi
         if (o + 330 > sizeof buf) break;
         o += (size_t)lane_loss_format(buf + o, sizeof buf - o, &l->ring[idx]);
     }
-    lane_log_append(l->path, buf, LANE_LOSS_ROTATE);
+    lane_log_append_ts(l->path, buf, LANE_LOSS_ROTATE);
     l->active = 1;
     l->t_start = l->ring[last].t_ms;
 }

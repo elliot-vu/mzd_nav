@@ -592,7 +592,7 @@ int main(int argc, char **argv){
                                         }
                                         char lbuf[320];
                                         lane_log_format(lbuf, sizeof lbuf, &rec);
-                                        lane_log_append(lane_log_path, lbuf, 0);
+                                        lane_log_append_ts(lane_log_path, lbuf, 0);
                                     }
                                     dirty = 0;
                                 }

@@ -261,22 +261,22 @@ dump_runtime_diag() {
     ls -la "$NHDIR" "$NHBAK" 2>&1 || :
     echo "$PSOUT" | grep '[n]avigation_hud_svc' || echo "(navigation_hud_svc not running)"
     grep -n -B1 -A3 'name="navigation_hud_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf 2>/dev/null || echo "(no navigation_hud_svc entry in sm*.conf)"
-    echo "--- /tmp/navigation_hud_svc.log (tail 200) ---"
-    tail -n 200 /tmp/navigation_hud_svc.log 2>/dev/null || echo "(no navigation_hud_svc.log)"
+    echo "--- hudlogs navigation_hud_svc (newest file, tail 200) ---"
+    hl_tail navigation_hud_svc 200
     echo "--- drive_assist_svc: $DADIR ---"
     ls -la "$DADIR" "$DABAK" 2>&1 || :
     echo "$PSOUT" | grep '[d]rive_assist_svc' || echo "(drive_assist_svc not running)"
     grep -n -B1 -A3 'name="drive_assist_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf 2>/dev/null || echo "(no drive_assist_svc entry in sm*.conf)"
-    echo "--- /tmp/drive_assist_svc.log (tail 200) ---"
-    tail -n 200 /tmp/drive_assist_svc.log 2>/dev/null || echo "(no drive_assist_svc.log)"
+    echo "--- hudlogs drive_assist_svc (newest file, tail 200) ---"
+    hl_tail drive_assist_svc 200
     echo "--- btle_svc: $BSDIR ---"
     ls -la "$BSDIR" "$BSBAK" 2>&1 || :
     echo "$PSOUT" | grep '[b]tle_svc' || echo "(btle_svc not running)"
     grep -n -B1 -A3 'name="btle_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf 2>/dev/null || echo "(no btle_svc entry in sm*.conf)"
-    echo "--- /tmp/btle_svc.log (tail 200) ---"
-    tail -n 200 /tmp/btle_svc.log 2>/dev/null || echo "(no btle_svc.log)"
-    echo "--- /tmp/usercfg.log (tail 200) ---"
-    tail -n 200 /tmp/usercfg.log 2>/dev/null || echo "(no usercfg.log)"
+    echo "--- hudlogs btle_svc (newest file, tail 200) ---"
+    hl_tail btle_svc 200
+    echo "--- hudlogs usercfg (newest file, tail 200) ---"
+    hl_tail usercfg 200
     echo "--- autostreet.state (exists only while the HUD layout is auto-switched to Lane+TBT) ---"
     cat "$MOD_DIR/autostreet.state" 2>/dev/null || echo "(none)"
     echo "--- autorun (legacy splimd lines must be gone) ---"
@@ -304,8 +304,8 @@ dump_runtime_diag() {
     dtime "gps+hud_settings(wait)"
     echo "--- splimd.log (legacy installs only, tail 200) ---"
     tail -n 200 "$MOD_DIR/splimd.log" 2>/dev/null || echo "(no splimd.log)"
-    echo "--- /tmp/carplay_bridge.log (HUD + speed-limit engine, tail 200) ---"
-    tail -n 200 /tmp/carplay_bridge.log 2>/dev/null || echo "(no carplay_bridge.log)"
+    echo "--- hudlogs carplay_bridge (HUD + speed-limit engine, tail 200) ---"
+    hl_tail carplay_bridge 200
     echo "--- btle_shim & bds ---"
     ls -la "$BDIR" "$BBAK" 2>&1 || :
     echo "crash counter: $(cat "$BDIR/btle_crash" 2>/dev/null || echo none)"
@@ -320,9 +320,75 @@ dump_runtime_diag() {
         echo "bds environ LD_PRELOAD:"
         tr '\0' '\n' < "/proc/$BPID/environ" 2>/dev/null | grep LD_PRELOAD || :
     fi
-    tail -n 100 /tmp/btle_shim.log 2>/dev/null || echo "(no btle_shim.log)"
+    hl_tail btle_shim 100
+    echo "--- hudlogs dir ---"
+    ls -la "$HLDIR" 2>&1 || :
     dtime "btle_shim+tail"
     echo "=== END DIAG ==="
+}
+
+# ---- persistent logs: /data_persist/hudlogs (survive reboot; deleted ONLY after copy+verify+user confirmation) ----
+hl_tail() { # hl_tail <prefix> [lines]: tail of the newest <prefix>_*.log
+    _hf=$(ls -1t "$HLDIR"/"$1"_*.log 2>/dev/null | head -n 1)
+    if [ -n "$_hf" ]; then tail -n "${2:-200}" "$_hf" 2>/dev/null; else echo "(no $1 log in $HLDIR)"; fi
+}
+hl_collect() { # copy every file of $HLDIR to USB logs/hudlogs/, verify size; verified "name size" -> hudlogs_verified.lst
+    HL_LST="$MYDIR/logs/hudlogs_verified.lst"; : > "$HL_LST" 2>/dev/null || :
+    HL_OK=0; HL_BAD=0
+    [ -d "$HLDIR" ] || { log "hudlogs: $HLDIR absent"; return 0; }
+    mkdir -p "$MYDIR/logs/hudlogs" 2>/dev/null || { log "hudlogs: cannot create USB dir"; return 0; }
+    for f in "$HLDIR"/*; do
+        [ -f "$f" ] || continue
+        _hb=${f##*/}; _hd="$MYDIR/logs/hudlogs/$_hb"; _hs=$(fsize "$f")
+        if cp -f "$f" "$_hd" 2>/dev/null && [ "$(fsize "$_hd")" = "$_hs" ]; then
+            echo "$_hb $_hs" >> "$HL_LST"; HL_OK=$((HL_OK + 1))
+        else
+            HL_BAD=$((HL_BAD + 1)); log "hudlogs: copy of $_hb failed or size mismatch: kept"
+        fi
+    done
+    log "hudlogs: copied+verified $HL_OK file(s), $HL_BAD failed"
+}
+hl_delete_verified() { # delete only files whose copy was verified AND that did not grow since (writers append live)
+    _hdel=0; _hkeep=0
+    [ -f "$HL_LST" ] || return 0
+    while read -r _hn _hs; do
+        case "$_hn" in ''|*/*) continue ;; esac
+        [ -f "$HLDIR/$_hn" ] || continue
+        if [ "$(fsize "$HLDIR/$_hn")" = "$_hs" ]; then rm -f "$HLDIR/$_hn" 2>/dev/null && _hdel=$((_hdel + 1))
+        else _hkeep=$((_hkeep + 1)); fi
+    done < "$HL_LST"
+    log "hudlogs: deleted $_hdel file(s), kept $_hkeep (grew since copy)"
+}
+# ask_yes_no <title> <text> <timeout s>: 0 = Yes. Timeout/No/error = 1 (default keeps). Page state "ask", else jci-dialog, else terminal.
+ask_yes_no() {
+    case "${HUD_ASK_ANSWER:-}" in yes) return 0 ;; no) return 1 ;; esac
+    _ay=1
+    if [ "$UI_MODE" = 1 ]; then
+        UI_STATE=ask; UI_MSG=$(ui_clean "$2"); UI_COUNT=0; ui_write
+        _aw=$(date +%s)
+        while :; do
+            if ui_req_take; then
+                case "$REQ" in yes) _ay=0; break ;; no) break ;; esac
+            fi
+            kill -0 "$UI_HELPER" 2>/dev/null || break
+            [ $(( $(date +%s) - _aw )) -lt "$3" ] || break
+            ui_sleep
+        done
+        UI_STATE=running; UI_MSG=""; ui_write
+    elif [ -x /jci/tools/jci-dialog ]; then
+        killall -q jci-dialog 2>/dev/null || :
+        /jci/tools/jci-dialog --question --title="$1" --text="$2" --ok-label="Yes" --cancel-label="No" &
+        _dp=$!
+        ( sleep "$3"; kill "$_dp" ) >/dev/null 2>&1 &
+        _dk=$!
+        wait "$_dp" 2>/dev/null && _ay=0
+        kill "$_dk" 2>/dev/null || :
+        killall -q jci-dialog 2>/dev/null || :
+    else
+        printf '%s [y/N]: ' "$2"; _ans=""; read -r _ans || :
+        case "$_ans" in y|Y|yes|YES) _ay=0 ;; esac
+    fi
+    return "$_ay"
 }
 
 # Small I/O benchmark for Save Logs (USB read, /data_persist write); each dd has a hard 20 s limit.
@@ -338,6 +404,9 @@ io_rate() { # io_rate <label> <MB> <t0cs> <t1cs>
 io_bench() {
     echo "=== IO BENCH ($(date 2>/dev/null)) ==="
     echo "--- df ---"; df 2>&1 || :
+    echo "--- hudlogs: free space on /data_persist and hudlogs size (caps: 10 MB/prefix, 60 MB total) ---"
+    df -k /data_persist 2>&1 || :
+    ls -ln "$HLDIR" 2>/dev/null | awk 'NR>1 && $1 ~ /^-/ {n++; t+=$5} END{printf "hudlogs: %d files, %d bytes\n", n, t}'
     echo "--- mounts (/, /data_persist, /tmp/mnt/sd*) ---"
     awk '$2=="/" || $2=="/data_persist" || $2 ~ /^\/tmp\/mnt\/sd/' /proc/mounts 2>/dev/null || mount 2>&1 | grep -E ' on (/|/data_persist|/tmp/mnt/sd[^ ]*) ' || :
     _bsrc=""
@@ -379,29 +448,14 @@ run_logs() { # Save Logs (MODE=logs); ends with exit 0
     [ -f "$MOD_DIR/boot.log" ] && cp -f "$MOD_DIR/boot.log" "$MYDIR/logs/boot.log" 2>/dev/null || :
     [ -f "$MOD_DIR/config" ] && cp -f "$MOD_DIR/config" "$MYDIR/logs/splimd_config.txt" 2>/dev/null || :
     [ -f "$UCDIR/config" ] && cp -f "$UCDIR/config" "$MYDIR/logs/usercfg_config.txt" 2>/dev/null || :
-    for f in /tmp/usercfg.log /tmp/usercfg.log.1 "$UCDIR"/crash.log "$UCDIR"/crash.log.1; do
-        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
-    done
     ls -la "$UCDIR" "$UCBAK" > "$MYDIR/logs/usercfg_dir.txt" 2>&1 || :
     grep -n -B1 -A3 'name="usercfg"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/usercfg_sm_entry.txt" 2>&1 || :
-    for f in /tmp/navigation_hud_svc.log /tmp/navigation_hud_svc.log.1; do
-        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
-    done
     ls -la "$NHDIR" "$NHBAK" > "$MYDIR/logs/navigation_hud_svc_dir.txt" 2>&1 || :
     grep -n -B1 -A3 'name="navigation_hud_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/navigation_hud_svc_sm_entry.txt" 2>&1 || :
-    for f in /tmp/drive_assist_svc.log /tmp/drive_assist_svc.log.1; do
-        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
-    done
     ls -la "$DADIR" "$DABAK" > "$MYDIR/logs/drive_assist_svc_dir.txt" 2>&1 || :
     grep -n -B1 -A3 'name="drive_assist_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/drive_assist_svc_sm_entry.txt" 2>&1 || :
-    for f in /tmp/btle_svc.log /tmp/btle_svc.log.1; do
-        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
-    done
     ls -la "$BSDIR" "$BSBAK" > "$MYDIR/logs/btle_svc_dir.txt" 2>&1 || :
     grep -n -B1 -A3 'name="btle_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/btle_svc_sm_entry.txt" 2>&1 || :
-    for f in /tmp/health_svc.log /tmp/health_svc.log.1; do
-        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
-    done
     ls -la "$HSDIR" "$HSBAK" "$GUIDIR" > "$MYDIR/logs/health_svc_dir.txt" 2>&1 || :
     grep -n -B1 -A3 'name="health_svc"' /jci/sm/sm.conf /jci/sm/sm_WCP.conf > "$MYDIR/logs/health_svc_sm_entry.txt" 2>&1 || :
     # Chan doan chung song voi MZD Tweaks (CHI DOC, khong sua gi): systemApp.js md5 + marker cua ta, hook developer-mode, thu muc mzd-tweaks
@@ -416,15 +470,10 @@ run_logs() { # Save Logs (MODE=logs); ends with exit 0
         [ -f /tmp/mnt/data/integration/developer_mode_GuiConfig.js ] && echo "developer_mode_GuiConfig.js md5: $(md5sum /tmp/mnt/data/integration/developer_mode_GuiConfig.js 2>/dev/null | awk '{print $1}')"
     } > "$MYDIR/logs/mzd_tweaks_coexist.txt" 2>&1 || :
     [ -f "$MOD_DIR/autostreet.state" ] && cp -f "$MOD_DIR/autostreet.state" "$MYDIR/logs/autostreet_state.txt" 2>/dev/null || :
-    # Lane-loss GPS log (always on, rotates to .1 at 256KB) + lane-match diagnostic log (dev opt-in via flag $MOD_DIR/lane_log; rotates to .1 at 256KB)
-    for f in "$MOD_DIR/lane_match.log" "$MOD_DIR/lane_match.log.1" "$MOD_DIR/lane_loss.log" "$MOD_DIR/lane_loss.log.1"; do
-        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
-    done
     ls -la "$MOD_DIR" > "$MYDIR/logs/splimd_dir.txt" 2>&1 || :
-    # CarPlay HUD (.so) + speed-limit engine log: /tmp/carplay_bridge.log, rotated to .log.1 past 512KB (tmpfs -> lost at power-off)
-    for f in /tmp/carplay_bridge.log /tmp/carplay_bridge.log.1 /tmp/btle_shim.log* /tmp/btle_snoop.btsnoop "$BDIR"/persist.log* "$BDIR"/vmcap.log*; do
-        [ -f "$f" ] && cp -f "$f" "$MYDIR/logs/${f##*/}" 2>/dev/null || :
-    done
+    # All persistent logs (services, .so, shim, lane logs, crash logs, BLE capture) live in $HLDIR: copied+verified below.
+    [ ! -f /tmp/btle_snoop.btsnoop ] || cp -f /tmp/btle_snoop.btsnoop "$MYDIR/logs/btle_snoop.btsnoop" 2>/dev/null || :
+    hl_collect
     [ -f "$OUTFILE" ] && cp -f "$OUTFILE" "$MYDIR/logs/splim.txt" 2>/dev/null || :  # legacy file
     # Probe extras (only if probe data exists): logs/probe/ on USB, total capped ~150 MB, missing files skipped
     PRB="$MOD_DIR/probe"
@@ -442,7 +491,7 @@ run_logs() { # Save Logs (MODE=logs); ends with exit 0
             return 0
         }
         for f in "$PRB"/*; do probe_cp "$f"; done
-        for f in /tmp/carplay_bridge.log /tmp/carplay_bridge.log.1; do probe_cp "$f"; done
+        for f in "$HLDIR"/carplay_bridge_*.log; do probe_cp "$f"; done
         # jciCARPLAY binary: running process first, else path from sm.conf
         CPPID=$(pidof jciCARPLAY 2>/dev/null | awk '{print $1}')
         CPEXE=""
@@ -466,9 +515,20 @@ run_logs() { # Save Logs (MODE=logs); ends with exit 0
     fi
     log "Saved diag.log and logs to $MYDIR/logs/"
     sync
+    # Ask before deleting anything from the car (default keep). Only verified copies that did not grow are removed.
+    if [ "${HL_OK:-0}" -gt 0 ]; then
+        UI_STEPI=1; progress 92 "Waiting for your answer"
+        if ask_yes_no "$MOD_NAME" "Logs saved to the USB drive (${HL_OK} files). Delete the collected logs from the car?" 120; then
+            hl_delete_verified
+            HL_NOTE=" Collected logs were deleted from the car."
+        else
+            log "hudlogs: user kept logs on the car"
+            HL_NOTE=" Logs were kept on the car."
+        fi
+    fi
     message "Logs saved to logs/ on USB!\nYou can remove the USB drive (no reboot needed)."
     run_end ok
-    UI_STATE=done; UI_STEPI=2; UI_MSG="Logs saved to logs/ on the USB drive. You can remove it now (no reboot needed)."
+    UI_STATE=done; UI_STEPI=2; UI_MSG="Logs saved to logs/ on the USB drive.${HL_NOTE} You can remove it now (no reboot needed)."
     progress 100 "Done"
     if [ "$UI_MODE" = 1 ]; then
         ui_wait_req exit 120 || :

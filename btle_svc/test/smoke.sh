@@ -4,6 +4,7 @@
 # limit_owner=vietmap), link=0 -> deactive, callback settings (source/enabled/alertdemo), nav/limit kem street,
 # tai kich hoat sau khi navhud khoi dong lai, UDP sai bi bo.
 # Dung: smoke.sh <build/btle_svc_host> <build/navhud_host> <build/usercfg_host>
+export HUDLOG_FLUSH_MS=100   # hudlog host tests: flush quickly
 BT=${1:-build/btle_svc_host}; NH=${2:-build/navhud_host}; UC=${3:-build/usercfg_host}
 NHP=47697; UCP=47698; UDP=47702            # phai khop BT_HOSTDEF trong Makefile
 T=$(mktemp -d) || exit 2
@@ -54,7 +55,7 @@ udp_for "VMHUD1 link=1 lim=50 icon=32 ndist=300 lanes=00000606050a000000 st=Nguy
 ck "H50 overrides SPLIM lanes" "$(wait_snap lanes_owner vietmap 4)" vietmap
 ck "H50 right lane" "$(snap lanes)" 1616160100000000
 ck "health H50 directions in lane order" "$(hl lane_dirs)" 0x03030105
-ck "H50 lanes sent to HUD" "$(grep -c 'STUB lanes 1616160100000000' "$T/nh.log" | awk '{print ($1 > 0)}')" 1
+ck "H50 lanes sent to HUD" "$(cat "$T"/nh_*.log | grep -c 'STUB lanes 1616160100000000' | awk '{print ($1 > 0)}')" 1
 udp_for "VMHUD1 link=1 lim=50 icon=32 ndist=300 lanes=000000000000000000 st=Nguyen Trai" 4
 ck "H50 clear restores SPLIM lanes" "$(wait_snap lanes_owner lane 4)" lane
 ck "restored SPLIM lane bytes" "$(snap lanes)" 0116000000000000
@@ -132,5 +133,5 @@ curl -s -o /dev/null -X PUT -d 'enabled=1' http://127.0.0.1:$UCP/settings
 udp_for "VMHUD1 link=0 lim=0" 6
 ck "link=0 -> nav owner none" "$(wait_snap nav_owner none 6)" none
 
-[ $fail -eq 0 ] && echo "btle_svc smoke: ok" || { echo "btle_svc smoke: $fail FAIL"; tail -20 "$T/bt.log"; }
+[ $fail -eq 0 ] && echo "btle_svc smoke: ok" || { echo "btle_svc smoke: $fail FAIL"; tail -20 "$T"/bt_*.log; }
 [ $fail -eq 0 ]

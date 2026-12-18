@@ -145,7 +145,7 @@ RUNLOG="$MYDIR/logs/${MODE}.log"
 ( : >> "$RUNLOG" ) 2>/dev/null || RUNLOG="/tmp/hud-installer-${MODE}.log"
 exec >> "$RUNLOG" 2>&1
 upt; START_UP=$UPT; UI_STARTED=$(date '+%H:%M:%S' 2>/dev/null)
-log "=== $MODE START $(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null) up=${UPT}s ==="
+ts7; log "=== $MODE START $TS7 up=${UPT}s ==="
 log "$MOD_NAME: $MODE"
 
 # Save Logs (never reaches the common pre-flight)

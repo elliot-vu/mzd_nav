@@ -3,6 +3,7 @@
 # GPS gia: file /tmp/da_smoke/stub_fix.txt ("lat lon spd crs", -DDA_HOST_STUB). Kiem: activate splim/lane, PUT limit/lanes,
 # lane theo mui ten CarPlay (GET /hud/snapshot), deactive khi tat, source=vietmap khong activate splim.
 # Dung: smoke.sh <build/drive_assist_host> <build/navhud_host> <build/usercfg_host>
+export HUDLOG_FLUSH_MS=100   # hudlog host tests: flush quickly
 DA=${1:-build/drive_assist_host}; NH=${2:-build/navhud_host}; UC=${3:-build/usercfg_host}
 NHP=47694; UCP=47695; D=/tmp/da_smoke           # phai khop DA_HOSTDEF trong Makefile
 T=$(mktemp -d) || exit 2
@@ -67,5 +68,5 @@ curl -s -o /dev/null -X PUT -d 'lanes=0' http://127.0.0.1:$UCP/settings
 ck "lanes off -> no lane source" "$(wait_snap lanes_owner none 8)" none
 ck "lanes=2 rejected" "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -d 'lanes=2' http://127.0.0.1:$UCP/settings)" 400
 
-[ $fail -eq 0 ] && echo "drive_assist smoke: ok" || { echo "drive_assist smoke: $fail FAIL"; tail -20 "$T/da.log"; }
+[ $fail -eq 0 ] && echo "drive_assist smoke: ok" || { echo "drive_assist smoke: $fail FAIL"; tail -20 "$T"/da_*.log; }
 [ $fail -eq 0 ]

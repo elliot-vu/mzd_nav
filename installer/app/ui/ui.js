@@ -22,10 +22,11 @@
     }
     function post(a, cb) { xhr('POST', '/action', 'a=' + a, cb); }
 
-    var SCR = { wait: 's-wait', menu: 's-menu', confirm: 's-confirm', prog: 's-prog', done: 's-done' };
+    var SCR = { wait: 's-wait', menu: 's-menu', confirm: 's-confirm', ask: 's-ask', prog: 's-prog', done: 's-done' };
     function focusables() {
         if (screen === 'menu') { return [$('c-install'), $('c-uninstall'), $('c-logs'), $('b-exit')]; }
         if (screen === 'confirm') { return [$('b-cancel'), $('b-doun')]; }
+        if (screen === 'ask') { return [$('b-no'), $('b-yes')]; }
         if (screen === 'done') { var r = [], b = $('b-reboot'), e = $('b-exit2'); if (b.className.indexOf('hide') < 0) { r.push(b); } r.push(e); return r; }
         return [];
     }
@@ -56,6 +57,7 @@
             post(a);
             return;
         }
+        if (a === 'yes' || a === 'no') { post(a); return; }
         if (a === 'reboot' || a === 'exit') { post(a); }
     }
     function pick() { if (items[fi]) { act(items[fi].getAttribute('data-act')); } }
@@ -144,6 +146,8 @@
         if (s.state === 'menu') {
             pill(s.installed ? 'green' : '', (s.installed ? 'Installed' : 'Not installed') + (s.version ? ' · ' + s.version : ''));
             if (screen !== 'confirm') { show('menu', screen === '' || screen === 'wait' ? 0 : fi); }
+        } else if (s.state === 'ask') {
+            pill('yellow', 'Question'); setTxt('ask-p', esc(s.msg || '')); show('ask', 0);
         } else if (s.state === 'running') {
             pill('yellow', TITLES[s.action] || 'Working');
             show('prog'); renderProg(s);

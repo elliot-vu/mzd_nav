@@ -59,7 +59,10 @@ const char* lane_path_for(int src) { return splim_lane_idx_path(src); }
 int gate_speed_src(int src) { return splim_gate_src(src); }
 // Nhật ký chẩn đoán khớp làn: chỉ ghi khi tồn tại file cờ kLaneLogFlag.
 const char kLaneLogFlag[] = SPLIM_DIR "/lane_log";
-const char kLaneLogPath[] = SPLIM_DIR "/lane_match.log";
+#ifndef DA_HUDLOG_DIR
+#define DA_HUDLOG_DIR "/data_persist/hudlogs"
+#endif
+const char kLaneLogPath[] = DA_HUDLOG_DIR "/lane_match.log";
 
 // Same constants as the old splimd.
 const double kFixTimeoutS = SPLIM_FIX_TIMEOUT_MS / 1000.0;    // fix lost this long -> hide the sign
@@ -308,7 +311,7 @@ void *engine_main(void *)
     unsigned gf_flags = 0;
     bool new_fix = false;            // set on a fresh LDS fix only (not on re-match)
     LaneLoss loss;                   // always-on lane-loss GPS log
-    lane_loss_init(&loss, LANE_LOSS_PATH_DEFAULT);
+    lane_loss_init(&loss, DA_HUDLOG_DIR "/lane_loss.log");
     bool have_fix = false, dirty = false, was_disabled = false, fix_ok_logged = false, nofix_logged = false;
     long last_fix_ms = 0, last_poll = 0;
     int  cur_val = 0, cur_mode = SPLIM_MODE_NONE, prev_val = -1, prev_mode = -1;
@@ -510,7 +513,7 @@ void *engine_main(void *)
                 }
                 char lbuf[320];
                 lane_log_format(lbuf, sizeof lbuf, &rec);
-                lane_log_append(kLaneLogPath, lbuf, 256u * 1024u);
+                lane_log_append_ts(kLaneLogPath, lbuf, 256u * 1024u);
             }
             if (new_fix && lanes_on) {
                 LaneLossRec lr;

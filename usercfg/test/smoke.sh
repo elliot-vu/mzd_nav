@@ -1,6 +1,7 @@
 #!/bin/sh
 # Smoke test usercfg (bản host, D-Bus giả): settings/listen/broadcast/config/migration + /speedalert chạy worker riêng
 # (khi đang áp alert chậm thì /settings vẫn trả ngay, yêu cầu alert thứ hai -> 409). Dùng: smoke.sh <build/usercfg_host>
+export HUDLOG_FLUSH_MS=100   # hudlog host tests: flush quickly
 BIN=${1:-build/usercfg_host}
 PORT=47690; CBPORT=47691
 T=$(mktemp -d) || exit 2

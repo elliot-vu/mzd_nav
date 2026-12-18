@@ -52,8 +52,8 @@ extern std::FILE *g_logf;
 #endif
 
 // [CPHUD-LOG] All log lines go through cphud_log() (main.cpp): timestamped, mutex-serialised,
-// written to g_logf (/tmp/carplay_bridge.log, tmpfs) and rotated to .1 past a size cap so a long
-// drive can't fill RAM. Falls back to stderr when g_logf is NULL.
+// written to core/hudlog (/data_persist/hudlogs/carplay_bridge_YYYYMMDD.log, size-split + capped) so a long
+// drive can't fill the disk. Falls back to stderr when g_logf is NULL.
 extern "C" void cphud_log(const char *lvl, const char *fmt, ...)
     __attribute__((format(printf, 2, 3)));
 

@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define LANE_LOSS_PATH_DEFAULT "/data_persist/splimd/lane_loss.log"
+#define LANE_LOSS_PATH_DEFAULT "/data_persist/hudlogs/lane_loss.log"
 #define LANE_LOSS_RING   20
 #define LANE_LOSS_TAIL_MS 15000
 #define LANE_LOSS_ROTATE 262144u

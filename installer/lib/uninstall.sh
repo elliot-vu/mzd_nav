@@ -29,7 +29,6 @@ run_uninstall() {
     done
     pkill -x btle_svc 2>/dev/null || :
     rm -rf "$BSDIR" || fail "Cannot remove $BSDIR"
-    rm -f /tmp/btle_svc.log /tmp/btle_svc.log.1 2>/dev/null || :
     ui_fix
     for c in $CONFS; do
         [ -f "$c" ] && [ ! -L "$c" ] || continue
@@ -41,7 +40,6 @@ run_uninstall() {
     done
     pkill -x drive_assist_svc 2>/dev/null || :
     rm -rf "$DADIR" || fail "Cannot remove $DADIR"
-    rm -f /tmp/drive_assist_svc.log /tmp/drive_assist_svc.log.1 2>/dev/null || :
     ui_fix
     for c in $CONFS; do
         [ -f "$c" ] && [ ! -L "$c" ] || continue
@@ -53,8 +51,6 @@ run_uninstall() {
     done
     pkill -x navigation_hud_svc 2>/dev/null || :
     rm -rf "$NHDIR" || fail "Cannot remove $NHDIR"
-    rm -f /tmp/navigation_hud_svc.log /tmp/navigation_hud_svc.log.1 2>/dev/null || :
-    rm -f /tmp/usercfg.log /tmp/usercfg.log.1 2>/dev/null || :
     ui_fix
     ui_stage 1 "Removing Applications menu entry"
     apps_menu_uninstall
@@ -69,7 +65,6 @@ run_uninstall() {
     done
     pkill -x health_svc 2>/dev/null || :
     rm -rf "$HSDIR" || fail "Cannot remove $HSDIR"
-    rm -f /tmp/health_svc.log /tmp/health_svc.log.1 2>/dev/null || :
     ui_fix
     ui_stage 1 "Restoring Settings"
     settings_row_uninstall
@@ -109,6 +104,17 @@ run_uninstall() {
     if ! mazda_alert_restore; then
         log "WARN: Mazda alert restore incomplete; saved $ALERT_BACKUP"
         DONE_NOTE="$DONE_NOTE\nMazda alert settings could not be restored. Check Settings."
+    fi
+    # Persistent logs are the user's data: keep by default, delete only on explicit confirmation.
+    if [ -d "$HLDIR" ]; then
+        if ask_yes_no "$MOD_NAME" "Also delete the saved logs from the car? Choose No to keep them." 60; then
+            rm -rf "$HLDIR" 2>/dev/null || log "WARN: cannot remove $HLDIR"
+            log "hudlogs: deleted on user confirmation"
+            DONE_NOTE="$DONE_NOTE\nSaved logs were deleted."
+        else
+            log "hudlogs: kept (default)"
+            DONE_NOTE="$DONE_NOTE\nSaved logs were kept in $HLDIR."
+        fi
     fi
     ui_fix
     log "uninstall finished"

@@ -17,6 +17,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include "log_time.h"
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/syscall.h>
@@ -125,6 +126,11 @@ static void crash_log_handler_(int sig, siginfo_t *si, void *uc)
         ;
     int saved = errno;
     (void)uc;
+    {   /* UTC+7 wall time (log_time.h: own civil conversion, no gmtime_r) */
+        char ts[LOG_TIME_LEN + 1];
+        log_time_now(ts);
+        n = crash_log_str_(b, n, cap, ts); n = crash_log_str_(b, n, cap, " ");
+    }
     n = crash_log_str_(b, n, cap, fatal ? "CRASH " : "SIGNAL ");
     n = crash_log_str_(b, n, cap, crash_log_tag_);
     if (fatal) {

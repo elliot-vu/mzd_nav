@@ -9,6 +9,8 @@
 #include "health_logic.h"
 #include "single_inst.h"
 #include "splim_util.h"
+#include "log_time.h"
+#include "hudlog.h"
 #include "usercfg_net.h"
 #include "usercfg_logic.h"
 #include <arpa/inet.h>
@@ -36,9 +38,10 @@
 #define ALERT_POLL_MS 15000        /* refresh of cached /speedalert (D-Bus read in usercfg worker) */
 #define ALERT_RETRY_MS 8000        /* after a failed/409 read, keep last good value and retry later */
 
-static const char *g_logpath = "/tmp/health_svc.log";
+static const char *g_logpath = "/data_persist/hudlogs/health_svc.log";
 static const char *g_proc = "/proc";
 static const char *g_tmp = "/tmp";
+static const char *g_logdir = "/data_persist/hudlogs";
 static const char *g_persist = "/data_persist";
 static int g_port = HL_PORT;
 static int g_p_uc = UC_PORT, g_p_nh = 47660, g_p_da = UC_DA_CB_PORT, g_p_bt = UC_BT_CB_PORT, g_p_cp = 47663;
@@ -49,28 +52,23 @@ static volatile sig_atomic_t g_stop = 0;
 static long g_start_ms;
 
 static pthread_mutex_t g_logmu = PTHREAD_MUTEX_INITIALIZER;
-static long g_logsz = -1;
+static HudLog *g_hl;
 
 static void ulog(const char *fmt, ...)
 {
-    char line[512], p1[600];
+    char line[512];
     va_list ap;
-    int n = snprintf(line, sizeof line, "[%ld] ", splim_now_ms() / 1000);
-    FILE *f;
+    char lts[LOG_TIME_LEN + 1];
+    log_time_now(lts);
+    int n = snprintf(line, sizeof line, "%s [%ld] ", lts, splim_now_ms() / 1000);
     va_start(ap, fmt);
     vsnprintf(line + n, sizeof line - (size_t)n - 2, fmt, ap);
     va_end(ap);
     strcat(line, "\n");
     pthread_mutex_lock(&g_logmu);
-    if (g_logsz < 0) { struct stat st; g_logsz = stat(g_logpath, &st) == 0 ? (long)st.st_size : 0; }
-    if (g_logsz > LOG_MAX) {
-        snprintf(p1, sizeof p1, "%s.1", g_logpath);
-        rename(g_logpath, p1);
-        g_logsz = 0;
-    }
-    f = fopen(g_logpath, "a");
-    if (f) { fputs(line, f); fclose(f); g_logsz += (long)strlen(line); }
+    if (!g_hl) g_hl = hlg_open_path(g_logpath);
     pthread_mutex_unlock(&g_logmu);
+    hlg_write(g_hl, line, strlen(line), 0);
 }
 
 static void on_term(int s) { (void)s; g_stop = 1; }
@@ -78,8 +76,9 @@ static void on_term(int s) { (void)s; g_stop = 1; }
 /* ------------------------------------------------------------------ paths */
 static void log_path(int idx, int old, char *out, size_t cap)
 {
-    if (HL_SVCS[idx].log_persist) snprintf(out, cap, "%s/btle_shim/%s%s", g_persist, HL_SVCS[idx].log, old ? ".1" : "");
-    else snprintf(out, cap, "%s/%s%s", g_tmp, HL_SVCS[idx].log, old ? ".1" : "");
+    char latest[320], prev[320];   /* newest day/part file of the prefix in the central log dir; old=1: the one before it */
+    hlg_latest_path(g_logdir, HL_SVCS[idx].log, latest, sizeof latest, prev, sizeof prev);
+    snprintf(out, cap, "%s", old ? prev : latest);
 }
 
 static const char *bin_path(int idx)
@@ -529,6 +528,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--log")) g_logpath = argv[i + 1];
         else if (!strcmp(argv[i], "--proc")) g_proc = argv[i + 1];
         else if (!strcmp(argv[i], "--tmp")) g_tmp = argv[i + 1];
+        else if (!strcmp(argv[i], "--logdir")) g_logdir = argv[i + 1];
         else if (!strcmp(argv[i], "--persist")) g_persist = argv[i + 1];
         else if (!strcmp(argv[i], "--wait-ms")) g_wait_ms = atol(argv[i + 1]);
         else if (!strcmp(argv[i], "--ports") && sscanf(argv[i + 1], "%d,%d,%d,%d,%d", &g_p_uc, &g_p_nh, &g_p_da, &g_p_bt, &g_p_cp) < 4) return 2;
@@ -543,7 +543,7 @@ int main(int argc, char **argv)
     }
     {
         char lk[640];
-        snprintf(lk, sizeof lk, "%s.lock", g_logpath);
+        hlg_lock_path(lk, sizeof lk, g_logpath);
         if (!single_inst_acquire(lk)) { fprintf(stderr, "already running\n"); return 0; }
     }
     signal(SIGPIPE, SIG_IGN);

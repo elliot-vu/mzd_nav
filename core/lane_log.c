@@ -1,5 +1,8 @@
 /* lane_log: xem lane_log.h. Chỉ dùng libc thuần (open/write/rename/snprintf). */
 #include "lane_log.h"
+#include "hudlog.h"
+#include "log_time.h"
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <fcntl.h>
@@ -65,4 +68,29 @@ void lane_log_append(const char *path, const char *line, size_t rotate_at)
         off += (size_t)w;
     }
     (void)close(fd);
+}
+
+/* Như lane_log_append nhưng mỗi dòng được thêm tiền tố "YYYY-MM-DD HH:MM:SS.mmm+07 " (core/log_time.h). */
+void lane_log_append_ts(const char *path, const char *text, size_t rotate_at)
+{
+    if (!path || !text || !strcmp(path, "/dev/null")) return;
+    size_t len = strlen(text), lines = 0;
+    for (size_t i = 0; i < len; i++) if (text[i] == '\n') lines++;
+    if (len == 0) return;
+    if (text[len - 1] != '\n') lines++;
+    char ts[LOG_TIME_LEN + 1];
+    log_time_now(ts);
+    char *buf = (char *)malloc(len + lines * (LOG_TIME_LEN + 1) + 1);
+    if (!buf) return;
+    size_t o = 0;
+    int bol = 1;
+    for (size_t i = 0; i < len; i++) {
+        if (bol) { memcpy(buf + o, ts, LOG_TIME_LEN); o += LOG_TIME_LEN; buf[o++] = ' '; bol = 0; }
+        buf[o++] = text[i];
+        if (text[i] == '\n') bol = 1;
+    }
+    buf[o] = '\0';
+    (void)rotate_at;   /* rotation/day files/caps are handled by hudlog */
+    hlg_write(hlg_open_path(path), buf, o, 0);
+    free(buf);
 }

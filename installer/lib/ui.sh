@@ -145,7 +145,7 @@ ui_stop() {
 ui_req_take() { # consume the request file written by the helper; REQ = its word
     [ -n "$UI_REQ" ] && [ -f "$UI_REQ" ] || return 1
     REQ=$(cat "$UI_REQ" 2>/dev/null); rm -f "$UI_REQ"
-    case "$REQ" in install|update|uninstall|logs|reboot|exit) return 0 ;; esac
+    case "$REQ" in install|update|uninstall|logs|reboot|exit|yes|no) return 0 ;; esac
     return 1
 }
 ui_wait_req() { # ui_wait_req <word> <max seconds>: wait for that page request (or the helper dying)

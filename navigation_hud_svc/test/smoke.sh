@@ -1,6 +1,7 @@
 #!/bin/sh
 # Smoke test navigation_hud_svc (ban host, D-Bus gia): API /hud/*, uu tien, 409/400, lease, Msg1/Msg2/lanes ra log STUB.
 # Dung: smoke.sh <build/navhud_host>
+export HUDLOG_FLUSH_MS=100   # hudlog host tests: flush quickly
 BIN=${1:-build/navhud_host}
 PORT=47692
 T=$(mktemp -d) || exit 2
@@ -17,12 +18,12 @@ PID=$!
 sleep 1.2
 
 # startup full clear (truoc moi frame active): msg1 rong, msg2, lanes 0, navisig 0 - dung 1 lan
-SC=$(grep -n 'STUB msg1 icon=0 dist=0 unit=0 limit=0' "$T/log" | head -1 | cut -d: -f1)
+SC=$(grep -n 'STUB msg1 icon=0 dist=0 unit=0 limit=0' "$T"/log_*.log | head -1 | cut -d: -f1)
 ck "startup clear msg1" "$([ -n "$SC" ] && echo y)" y
-grep -q 'STUB msg2 name=" "' "$T/log"; ck "startup clear msg2" $? 0
-grep -q 'STUB lanes 0000000000000000' "$T/log"; ck "startup clear lanes0" $? 0
-grep -q 'STUB navisig 0' "$T/log"; ck "startup clear navisig0" $? 0
-ck "startup clear once" "$(grep -c 'FULL CLEAR' "$T/log")" 1
+grep -q 'STUB msg2 name=" "' "$T"/log_*.log; ck "startup clear msg2" $? 0
+grep -q 'STUB lanes 0000000000000000' "$T"/log_*.log; ck "startup clear lanes0" $? 0
+grep -q 'STUB navisig 0' "$T"/log_*.log; ck "startup clear navisig0" $? 0
+ck "startup clear once" "$(grep -c 'FULL CLEAR' "$T"/log_*.log)" 1
 
 ck "no source: data 409" "$(code -X PUT -d 'source=carplay&dist=5' $u/hud/data)" 409
 ck "bad source 400" "$(code -X POST -d 'source=zzz' $u/hud/active)" 400
@@ -54,9 +55,9 @@ ck "sources splim limit raw (hidden but kept)" "$(echo "$SR" | grep '^splim.limi
 ck "sources lane lanes raw" "$(echo "$SR" | grep '^lane.lanes=')" "lane.lanes=0100000000000000"
 ck "sources carplay street raw" "$(echo "$SR" | grep '^carplay.street=')" "carplay.street=Le Loi"
 sleep 0.5
-grep -q 'STUB msg1 icon=[1-9][0-9]* dist=1200 unit=1 limit=40' "$T/log"; ck "msg1 with vietmap limit" $? 0
-grep -q 'STUB lanes 0100000000000000' "$T/log"; ck "lanes sent" $? 0
-grep -q 'STUB navisig' "$T/log"; ck "navisig sent" $? 0
+grep -q 'STUB msg1 icon=[1-9][0-9]* dist=1200 unit=1 limit=40' "$T"/log_*.log; ck "msg1 with vietmap limit" $? 0
+grep -q 'STUB lanes 0100000000000000' "$T"/log_*.log; ck "lanes sent" $? 0
+grep -q 'STUB navisig' "$T"/log_*.log; ck "navisig sent" $? 0
 
 curl -s -X POST -d source=vietmap $u/hud/deactive >/dev/null
 ck "after vietmap deactive limit=splim" "$(curl -s $u/hud/snapshot | grep '^limit=')" "limit=60"
@@ -68,13 +69,13 @@ ck "carplay no lease" "$(echo "$S" | grep '^nav_owner=')" "nav_owner=carplay"
 curl -s -X POST -d source=carplay $u/hud/deactive >/dev/null
 ck "nav none after carplay off" "$(curl -s $u/hud/snapshot | grep '^nav_owner=')" "nav_owner=none"
 sleep 0.5
-grep -q 'STUB msg1 icon=0 dist=0 unit=0 limit=0' "$T/log"; ck "blank msg1 after deactive" $? 0
+grep -q 'STUB msg1 icon=0 dist=0 unit=0 limit=0' "$T"/log_*.log; ck "blank msg1 after deactive" $? 0
 # keepalive khi dung yen: nhieu msg1 lien tiep khi dang co dan duong
 curl -s -X POST -d source=carplay $u/hud/active >/dev/null
 curl -s -X PUT -d 'source=carplay&turn_event=3&turn_side=2&dist=800&unit=1' $u/hud/data >/dev/null
-sleep 0.3; a=$(grep -c 'STUB msg1' "$T/log"); sleep 1; b=$(grep -c 'STUB msg1' "$T/log")
+sleep 0.3; a=$(grep -c 'STUB msg1' "$T"/log_*.log); sleep 1; b=$(grep -c 'STUB msg1' "$T"/log_*.log)
 [ "$b" -gt "$a" ]; ck "keepalive re-asserts" $? 0
 kill "$PID"; wait "$PID" 2>/dev/null; PID=""
-grep -q 'navigation_hud_svc stop' "$T/log"; ck "clean stop" $? 0
+grep -q 'navigation_hud_svc stop' "$T"/log_*.log; ck "clean stop" $? 0
 
 if [ "$fail" -eq 0 ]; then echo "navhud smoke OK"; else echo "navhud smoke: $fail failure(s)"; exit 1; fi

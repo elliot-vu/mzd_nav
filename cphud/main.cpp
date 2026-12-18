@@ -24,6 +24,10 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <signal.h>
+#include <cstdarg>
+#include <stdio.h>
+#include <cstdlib>
+#include <cstring>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/syscall.h>
@@ -33,51 +37,33 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <time.h>
+#include "log_time.h"
+#include "hudlog.h"
 #include <unistd.h>
 
 bool g_enabled = false;
-std::FILE *g_logf = nullptr;
-
-// [CPHUD-LOG] Log sink. /tmp is tmpfs (RAM, wiped at reboot) — so cap it: past kLogMaxBytes the
-// file is rotated to .1 (one generation kept => <= ~2x cap in RAM). The USB installer's
-// "Save Logs" copies both files. Serialised by a mutex (sender, msgrcv and HMI threads all log).
-static const char      kLogPath[]    = "/tmp/carplay_bridge.log";
-static const char      kLogPathOld[] = "/tmp/carplay_bridge.log.1";
-static const long      kLogMaxBytes  = 512 * 1024;
+// [CPHUD-LOG] Log sink: central persistent dir /data_persist/hudlogs/carplay_bridge_YYYYMMDD.log (shared hudlog
+// writer: memory buffer, one write() per ~2 s, reopen if deleted, size caps). Never blocks the OEM threads.
+static const char      kLogPath[]    = "/data_persist/hudlogs/carplay_bridge.log";
 static pthread_mutex_t g_log_mu      = PTHREAD_MUTEX_INITIALIZER;
-static long            g_log_bytes   = 0;
+static HudLog         *g_hl          = nullptr;
 
 extern "C" void cphud_log(const char *lvl, const char *fmt, ...)
 {
-    char ts[32];
-    struct timeval tv;
-    gettimeofday(&tv, nullptr);
-    struct tm tmv;
-    time_t secs = tv.tv_sec;
-    localtime_r(&secs, &tmv);
-    size_t tl = strftime(ts, sizeof(ts), "%m-%d %H:%M:%S", &tmv);
-    snprintf(ts + tl, sizeof(ts) - tl, ".%03d", (int)(tv.tv_usec / 1000));
-
-    pthread_mutex_lock(&g_log_mu);
-    std::FILE *f = g_logf ? g_logf : stderr;
-    int n = std::fprintf(f, "%s [%s] ", ts, lvl);
+    char ts[LOG_TIME_LEN + 1];
+    char line[640];
+    log_time_now(ts);
+    int n = snprintf(line, sizeof line, "%s [%s] ", ts, lvl);
     va_list ap;
     va_start(ap, fmt);
-    n += std::vfprintf(f, fmt, ap);
+    vsnprintf(line + n, sizeof line - (size_t)n - 2, fmt, ap);
     va_end(ap);
-    n += std::fprintf(f, "\n");
-    std::fflush(f);
-    if (g_logf && n > 0) {
-        g_log_bytes += n;
-        if (g_log_bytes > kLogMaxBytes) {
-            std::fclose(g_logf);
-            rename(kLogPath, kLogPathOld);
-            g_logf = std::fopen(kLogPath, "w");
-            if (g_logf) std::setvbuf(g_logf, nullptr, _IOLBF, 0);
-            g_log_bytes = 0;
-        }
-    }
+    strcat(line, "\n");
+    pthread_mutex_lock(&g_log_mu);
+    if (!g_hl) g_hl = hlg_open_path(kLogPath);
     pthread_mutex_unlock(&g_log_mu);
+    if (g_hl) hlg_write(g_hl, line, strlen(line), 0);
+    else std::fputs(line, stderr);
 }
 
 namespace {
@@ -192,15 +178,6 @@ static void on_load(void)
         return;
     }
     g_enabled = true;
-    // Open the bring-up log file (stderr is swallowed by syslog-ng). Append so
-    // multiple boots accumulate; line-buffered so tail -f sees lines live.
-    g_logf = std::fopen(kLogPath, "a");
-    if (g_logf) {
-        std::setvbuf(g_logf, nullptr, _IOLBF, 0);
-        std::fseek(g_logf, 0, SEEK_END);
-        g_log_bytes = std::ftell(g_logf);   // jciCARPLAY restart within a boot: keep counting
-        if (g_log_bytes < 0) g_log_bytes = 0;
-    }
     install_fatal_handler();
     cp_health_start();   // read-only GET /health on 127.0.0.1:47663 (own thread; failure is silent)
     LOGI("=== loaded into jciCARPLAY launcher pid=%d ppid=%d (CarPlay->HUD bridge, FW 74.00.324) ===",

@@ -2,7 +2,7 @@
 
 ## Lấy capture H50 trên xe
 
-Trong bộ cài USB, chọn **Save Logs** rồi lấy `logs/vmcap.log` và `logs/vmcap.log.1` nếu có. Shim ghi vào `/data_persist/btle_shim/vmcap.log` và xoay ở 2 MiB. Mỗi dòng có thời điểm nhận (Unix giây), mã lệnh, độ dài payload và toàn bộ payload dạng hex sau giải mã. Capture ghi cả handshake và lệnh chưa biết. Trong một kết nối, shim bỏ qua payload giống hệt lần đã ghi gần nhất của cùng mã lệnh. Thay đổi khoảng cách, lượt xóa làn và lượt gửi lại dữ liệu sau khi thay đổi đều có thể đối chiếu theo thứ tự dòng.
+Trong bộ cài USB, chọn **Save Logs** rồi lấy `logs/hudlogs/vmcap_YYYYMMDD*.log`. Shim ghi vào `/data_persist/hudlogs/vmcap_YYYYMMDD[_N].log`. Mỗi dòng có thời điểm nhận (Unix giây), mã lệnh, độ dài payload và toàn bộ payload dạng hex sau giải mã. Capture ghi cả handshake và lệnh chưa biết. Trong một kết nối, shim bỏ qua payload giống hệt lần đã ghi gần nhất của cùng mã lệnh. Thay đổi khoảng cách, lượt xóa làn và lượt gửi lại dữ liệu sau khi thay đổi đều có thể đối chiếu theo thứ tự dòng.
 
 ## Wire format iOS đã đối chiếu (2026-12-18)
 

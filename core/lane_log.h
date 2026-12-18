@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-#define LANE_LOG_PATH_DEFAULT "/data_persist/splimd/lane_match.log"
+#define LANE_LOG_PATH_DEFAULT "/data_persist/hudlogs/lane_match.log"
 
 typedef struct {
     long        epoch;       /* time(NULL) giây */
@@ -31,6 +31,8 @@ int  lane_log_format(char *out, size_t cap, const LaneLogRec *r);
 /* Ghi nối (append) line vào path; nếu file >= rotate_at byte thì rename path->path".1" rồi tạo mới.
  * Bền: mọi lỗi bị nuốt, không bao giờ ném/sập. rotate_at==0: không xoay. */
 void lane_log_append(const char *path, const char *line, size_t rotate_at);
+/* như trên, thêm tiền tố giờ UTC+7 trước mỗi dòng */
+void lane_log_append_ts(const char *path, const char *text, size_t rotate_at);
 
 #ifdef __cplusplus
 }

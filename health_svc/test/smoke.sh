@@ -2,6 +2,7 @@
 # Smoke test health_svc (host): fake /proc tree + real usercfg_host / navhud_host + python stub for /health of
 # drive_assist_svc and btle_svc. Checks /services, /logs, /restart (whitelist, 409/429, respawn), CORS, single instance.
 # Usage: smoke.sh <build/health_host> <build/usercfg_host> <build/navhud_host>
+export HUDLOG_FLUSH_MS=100   # hudlog host tests: flush quickly
 HS=${1:-build/health_host}; UC=${2:-build/usercfg_host}; NH=${3:-build/navhud_host}
 HP=47710; UCP=47711; NHP=47712; DAP=47713; BTP=47714; CPP=47715
 T=$(mktemp -d) || exit 2
@@ -65,11 +66,12 @@ python3 -I "$T/stub.py" $BTP "$T/bt.txt" & PIDS="$PIDS $!"
 echo "svc=carplay_so;armed=1;tbt_entity=1;road=Le Loi;turn_event=5;dist_m=250" > "$T/cp.txt"
 python3 -I "$T/stub.py" $CPP "$T/cp.txt" & PIDS="$PIDS $!"
 
-printf '[1] old a\n[2] old b\n' > "$TMPD/usercfg.log.1"
-printf '[3] line three\n[4] line "four"\n[5] line five\n' > "$TMPD/usercfg.log"
-echo "[9] shim persist" > "$PER/btle_shim/persist.log"
+LD="$T/hudlogs"; mkdir -p "$LD"
+printf '[1] old a\n[2] old b\n' > "$LD/usercfg_20261217.log"
+printf '[3] line three\n[4] line "four"\n[5] line five\n' > "$LD/usercfg_20261218.log"
+echo "[9] shim persist" > "$LD/btle_persist_20261218.log"
 
-"$HS" --port $HP --log "$T/hs.log" --proc "$PROC" --tmp "$TMPD" --persist "$PER" --ports $UCP,$NHP,$DAP,$BTP,$CPP \
+"$HS" --port $HP --log "$T/hs.log" --proc "$PROC" --tmp "$TMPD" --persist "$PER" --logdir "$LD" --ports $UCP,$NHP,$DAP,$BTP,$CPP \
       --wait-ms 1500 --bin usercfg="$T/bin/usercfg" --bin navigation_hud_svc="$T/bin/navigation_hud_svc" & HSPID=$!; PIDS="$PIDS $HSPID"
 sleep 1.5
 
@@ -155,7 +157,7 @@ ck "ack ok" "$(code -X POST -d svc=usercfg http://127.0.0.1:$HP/ack)" 200
 sleep 2.2
 ck "usercfg green after ack" "$(svc usercfg "['color']")" green
 ck "same svc again too soon -> 429" "$(code -X POST -d svc=usercfg http://127.0.0.1:$HP/restart)" 429
-grep -q "restart usercfg: spawned" "$T/hs.log" || { fail=$((fail+1)); echo "FAIL: restart not logged"; }
+grep -q "restart usercfg: spawned" "$T"/hs_*.log || { fail=$((fail+1)); echo "FAIL: restart not logged"; }
 
 # ---- single instance
 "$HS" --port $((HP+9)) --log "$T/hs.log" --proc "$PROC" >/dev/null 2>&1; ck "2nd health_svc exits 0" "$?" 0
@@ -166,7 +168,7 @@ ck "no listener from 2nd health_svc" "$(code http://127.0.0.1:$((HP+9))/services
 
 # ---- clean stop
 kill $HSPID; wait $HSPID 2>/dev/null
-grep -q "health_svc stop" "$T/hs.log" || { fail=$((fail+1)); echo "FAIL: no stop line"; }
+grep -q "health_svc stop" "$T"/hs_*.log || { fail=$((fail+1)); echo "FAIL: no stop line"; }
 
 if [ $fail -eq 0 ]; then echo "health_svc smoke: PASS"; else echo "health_svc smoke: $fail FAILED"; fi
 exit $fail

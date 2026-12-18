@@ -9,6 +9,7 @@ CPHUD_SRC="$APP/bin/libpatch-blmjcicarplay.so"
 MASTER=/etc/devmgr_config_master.xml
 
 BDIR=/data_persist/btle_shim
+HLDIR=/data_persist/hudlogs   # persistent logs of every component (kept until the user confirms deletion)
 BLIB="$BDIR/libbtle_shim.so"
 BBAK="$BDIR/backup"
 BTLE_LEGACY=/data_persist/cp-hud-mod/libbtle_shim.so
@@ -69,9 +70,22 @@ MODE=""
 NICE=""; command -v nice >/dev/null 2>&1 && nice -n 19 true 2>/dev/null && NICE="nice -n 19"
 fsize() { _fs=$(ls -ln "$1" 2>/dev/null | awk '{print $5; exit}'); echo "${_fs:-0}"; }  # busybox `wc -c <` reads the whole file; ls does not
 upt() { UPT=0; read -r _u1 _u2 < /proc/uptime 2>/dev/null && UPT=${_u1%%.*}; case "$UPT" in ''|*[!0-9]*) UPT=0 ;; esac; }
-log() { # timestamp (car clock may be wrong) + uptime seconds; one `date` fork per call: never log in tight loops
+ts7() { # TS7 = "YYYY-MM-DD HH:MM:SS+07" regardless of TZ (one `date -u +%s` fork, pure shell arithmetic; no `date -d`, busybox-safe)
+    _tse=$(date -u +%s 2>/dev/null)
+    case "$_tse" in ''|*[!0-9]*) _tse=0 ;; esac
+    if [ "$_tse" -lt 1704067200 ]; then TS7='????-??-?? ??:??:??+07'; return 0; fi   # clock not set (< 2024-01-01)
+    _tst=$((_tse + 25200)); _tsz=$((_tst / 86400 + 719468)); _tsr=$((_tst % 86400))
+    _tsera=$((_tsz / 146097)); _tsdoe=$((_tsz - _tsera * 146097))
+    _tsyoe=$(((_tsdoe - _tsdoe / 1460 + _tsdoe / 36524 - _tsdoe / 146096) / 365))
+    _tsdoy=$((_tsdoe - (365 * _tsyoe + _tsyoe / 4 - _tsyoe / 100))); _tsmp=$(((5 * _tsdoy + 2) / 153))
+    _tsd=$((_tsdoy - (153 * _tsmp + 2) / 5 + 1))
+    if [ "$_tsmp" -lt 10 ]; then _tsm=$((_tsmp + 3)); else _tsm=$((_tsmp - 9)); fi
+    _tsy=$((_tsyoe + _tsera * 400)); [ "$_tsm" -gt 2 ] || _tsy=$((_tsy + 1))
+    TS7=$(printf '%04d-%02d-%02d %02d:%02d:%02d+07' "$_tsy" "$_tsm" "$_tsd" $((_tsr / 3600)) $((_tsr % 3600 / 60)) $((_tsr % 60)))
+}
+log() { # +07 timestamp (car clock may be wrong) + uptime seconds; one `date` fork per call: never log in tight loops
     upt
-    _lg=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)
+    ts7; _lg=$TS7
     printf '[hud-installer] %s up=%ss %s\n' "$_lg" "$UPT" "$*"
     [ -z "$UI_LOG" ] || printf '[hud-installer] %s up=%ss %s\n' "$_lg" "$UPT" "$*" >> "$UI_LOG" 2>/dev/null || :
 }

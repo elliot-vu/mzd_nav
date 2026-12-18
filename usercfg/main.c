@@ -16,6 +16,8 @@
 #include "dbus_wire.h"
 #include "splim_config.h"
 #include "splim_util.h"
+#include "log_time.h"
+#include "hudlog.h"
 #include "usercfg_logic.h"
 #include "usercfg_net.h"
 
@@ -42,35 +44,30 @@
 
 static const char *g_dir = "/data_persist/usercfg";
 static const char *g_legacy = "/data_persist/splimd/config";
-static const char *g_logpath = "/tmp/usercfg.log";
+static const char *g_logpath = "/data_persist/hudlogs/usercfg.log";
 static char g_cfgpath[512];
 static int g_port = UC_PORT;
 
 /* ------------------------------------------------------------ log (bị chặn, xoay .1) */
 static pthread_mutex_t g_logmu = PTHREAD_MUTEX_INITIALIZER;
-static long g_logsz = -1;
+static HudLog *g_hl;
 
 static void ulog(const char *fmt, ...)
 {
-    char line[400], path1[600];
+    char line[400];
     va_list ap;
     int n;
-    FILE *f;
-    n = snprintf(line, sizeof line, "[%ld] ", splim_now_ms() / 1000);
+    char lts[LOG_TIME_LEN + 1];
+    log_time_now(lts);
+    n = snprintf(line, sizeof line, "%s [%ld] ", lts, splim_now_ms() / 1000);
     va_start(ap, fmt);
     vsnprintf(line + n, sizeof line - (size_t)n - 2, fmt, ap);
     va_end(ap);
     strcat(line, "\n");
     pthread_mutex_lock(&g_logmu);
-    if (g_logsz < 0) { struct stat st; g_logsz = stat(g_logpath, &st) == 0 ? (long)st.st_size : 0; }
-    if (g_logsz > LOG_MAX) {
-        snprintf(path1, sizeof path1, "%s.1", g_logpath);
-        rename(g_logpath, path1);
-        g_logsz = 0;
-    }
-    f = fopen(g_logpath, "a");
-    if (f) { fputs(line, f); fclose(f); g_logsz += (long)strlen(line); }
+    if (!g_hl) g_hl = hlg_open_path(g_logpath);
     pthread_mutex_unlock(&g_logmu);
+    hlg_write(g_hl, line, strlen(line), 0);
 }
 
 /* ------------------------------------------------------------ trạng thái chung */
@@ -479,27 +476,24 @@ int main(int argc, char **argv)
     }
     {   /* one instance only: a second copy (restart race, manual start) exits quietly */
         char lk[640];
-        snprintf(lk, sizeof lk, "%s.lock", g_logpath);
+        hlg_lock_path(lk, sizeof lk, g_logpath);
         if (!single_inst_acquire(lk)) { fprintf(stderr, "already running\n"); return 0; }
     }
     signal(SIGPIPE, SIG_IGN);
     snprintf(g_cfgpath, sizeof g_cfgpath, "%s/config", g_dir);
     mkdir(g_dir, 0755);
-    {   /* crash/kill-signal log: /tmp log + persistent <dir>/crash.log (capped, survives reboot) */
-        char cp[320], cp1[330];
+    {   /* crash/kill-signal log: persistent, direct write + fsync, in the central log dir (survives reboot) */
+        char cp[320];
         struct stat cs;
-        const char *paths[2];
-        snprintf(cp, sizeof cp, "%s/crash.log", g_dir);
-        if (stat(cp, &cs) == 0 && cs.st_size > 64 * 1024) {
-            snprintf(cp1, sizeof cp1, "%s.1", cp);
-            rename(cp, cp1);
-        }
-        paths[0] = g_logpath; paths[1] = cp;
-        if (crash_log_install(paths, 2, "usercfg") < 2)
-            ulog("ERROR crash_log: only some of the 2 log paths accepted (path too long?)");
+        const char *paths[1];
+        mkdir("/data_persist/hudlogs", 0755);
+        snprintf(cp, sizeof cp, "/data_persist/hudlogs/usercfg_crash.log");
+        paths[0] = cp;
+        if (crash_log_install(paths, 1, "usercfg") < 1)
+            ulog("ERROR crash_log: log path not accepted (path too long?)");
         crash_log_thread_init();   /* main thread uses the install-time stack; harmless */
         if (stat(cp, &cs) == 0 && cs.st_size > 0 && crash_log_has_crash(cp))
-            ulog("crash.log present: %ld bytes, mtime=%ld (%s) contains CRASH", (long)cs.st_size, (long)cs.st_mtime, cp);
+            ulog("usercfg_crash.log present: %ld bytes, mtime=%ld (%s) contains CRASH", (long)cs.st_size, (long)cs.st_mtime, cp);
     }
     if (uc_config_migrate(g_cfgpath, g_legacy)) ulog("config migrated from %s", g_legacy);
     had = splim_config_read(g_cfgpath, &cfg);
