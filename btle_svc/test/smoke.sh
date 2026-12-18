@@ -48,21 +48,23 @@ ck "health turn_side=3" "$(hl turn_side)" 3
 # Captured nine-slot H50 payload (0x05) -> four lanes -> choose lanes allowing a right turn.
 udp_for "VMHUD1 link=1 lim=50 icon=32 ndist=300 st=Nguyen Trai" 4
 curl -s -o /dev/null -X POST -d 'source=lane' http://127.0.0.1:$NHP/hud/active
-curl -s -o /dev/null -X PUT -d 'source=lane&lanes=0116000000000000' http://127.0.0.1:$NHP/hud/data
+curl -s -o /dev/null -X PUT -d 'source=lane&lane_count=3&lane_dirs=02010500000000000000000000000000&node_dist=300' http://127.0.0.1:$NHP/hud/data
 ck "H50 nav without lane payload keeps SPLIM lanes" "$(wait_snap lanes_owner lane 4)" lane
-ck "SPLIM lane bytes without H50 lanes" "$(snap lanes)" 0116000000000000
+ck "SPLIM raw hint decided against Vietmap nav (maneuver at node -> turn lane only)" "$(snap lanes)" 1616010000000000
+ck "lane decision reason in snapshot" "$(snap lane_reason)" ok-maneuver-lanes
 udp_for "VMHUD1 link=1 lim=50 icon=32 ndist=300 lanes=00000606050a000000 st=Nguyen Trai" 4
 ck "H50 overrides SPLIM lanes" "$(wait_snap lanes_owner vietmap 4)" vietmap
 ck "H50 right lane" "$(snap lanes)" 1616160100000000
 ck "health H50 directions in lane order" "$(hl lane_dirs)" 0x03030105
 ck "H50 lanes sent to HUD" "$(cat "$T"/nh_*.log | grep -c 'STUB lanes 1616160100000000' | awk '{print ($1 > 0)}')" 1
 udp_for "VMHUD1 link=1 lim=50 icon=32 ndist=300 lanes=000000000000000000 st=Nguyen Trai" 4
+curl -s -o /dev/null -X PUT -d 'source=lane&lane_count=3&lane_dirs=02010500000000000000000000000000&node_dist=300' http://127.0.0.1:$NHP/hud/data
 ck "H50 clear restores SPLIM lanes" "$(wait_snap lanes_owner lane 4)" lane
-ck "restored SPLIM lane bytes" "$(snap lanes)" 0116000000000000
+ck "restored SPLIM lane bytes" "$(snap lanes)" 1616010000000000
 ck "health H50 lanes cleared" "$(hl lane_dirs)" 0x
 udp_for "VMHUD1 link=1 lim=50 icon=0 ndist=4294967295 lanes=00000606050a000000 st=" 4
 ck "H50 lanes without a maneuver" "$(wait_snap lanes_owner vietmap 4)" vietmap
-ck "H50 lanes without direction are neutral" "$(snap lanes)" 1616161600000000
+ck "H50 lanes without a maneuver: straight lanes, not all-22" "$(snap lanes)" 0101010100000000
 ck "health H50 directions without a route" "$(hl lane_dirs)" 0x03030105
 
 # UDP sai: bi bo, gia tri cu khong doi

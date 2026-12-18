@@ -9,7 +9,7 @@
  * port-file as "PORT TOKEN\n". Endpoints:
  *   GET  /status        JSON built from the key=value status file written atomically by run.sh
  *   GET  /, /index.html, /ui.css, /ui.js    page files from --www (fixed whitelist; "__TOKEN__" replaced)
- *   POST /action        body "a=install|uninstall|logs|reboot|exit|ready"; ready touches <req>.ready,
+ *   POST /action        body "a=install|uninstall|logs|optimizer|reboot|exit|ready"; ready touches <req>.ready,
  *                       the others atomically write <req> (409 while a previous one is unconsumed)
  * Exits on a=exit, after --idle seconds without a request (default 900), or when its parent dies. */
 #define _GNU_SOURCE
@@ -106,7 +106,7 @@ static int is_state(const char *s)
 }
 static int is_action(const char *s)
 {
-    static const char *ok[] = { "install", "update", "uninstall", "logs", "reboot", "exit", "yes", "no", "", NULL };
+    static const char *ok[] = { "install", "update", "uninstall", "logs", "optimizer", "reboot", "exit", "yes", "no", "", NULL };
     int i;
     for (i = 0; ok[i]; i++) if (s && !strcmp(s, ok[i])) return 1;
     return 0;
@@ -168,6 +168,8 @@ static void build_status(sb_t *o)
     sb_s(o, ",\"installed\":"); sb_s(o, v[0] == '1' ? "true" : "false");
     kvget(raw, "version", v, sizeof v);
     sb_s(o, ",\"version\":"); sb_js(o, v);
+    kvget(raw, "optimizer", v, sizeof v);
+    sb_s(o, ",\"optimizer\":"); sb_js(o, !strcmp(v, "on") || !strcmp(v, "foreign") ? v : "off");
     kvget(raw, "stepi", v, sizeof v);
     snprintf(tmp, sizeof tmp, "%ld", num(v, 0, 99));
     sb_s(o, ",\"stepi\":"); sb_s(o, tmp);
@@ -372,7 +374,7 @@ static int handle(int fd)
             reply(fd, 204, "text/plain", "", 0);
             return 0;
         }
-        if (strcmp(a, "install") && strcmp(a, "update") && strcmp(a, "uninstall") && strcmp(a, "logs") &&
+        if (strcmp(a, "install") && strcmp(a, "update") && strcmp(a, "uninstall") && strcmp(a, "logs") && strcmp(a, "optimizer") &&
             strcmp(a, "reboot") && strcmp(a, "exit") &&
             strcmp(a, "yes") && strcmp(a, "no")) { reply_err(fd, 400); return 0; }
         if (access(g_req, F_OK) == 0) { reply_err(fd, 409); return 0; }

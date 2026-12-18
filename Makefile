@@ -7,9 +7,9 @@
 #   make btle_test # test host native (ASan+UBSan) cho tools/btle_shim/btle_core
 #   make drive_assist # build drive_assist_svc (glibc 2.11, Docker) -> build/drive_assist_svc + kiểm objdump -T
 #   make btle_svc  # build btle_svc (Vietmap BLE, glibc 2.11, Docker) -> build/btle_svc + kiểm objdump -T
-#   make test      # gom: btle_smoke vmhud_logic_test cp_logic_test core_test lane_test match_test hud_logic_test vm_logic_test lane_logic_test splim_logic_test da_smoke
+#   make test      # gom: btle_smoke vmhud_logic_test cp_logic_test core_test lane_test match_test hud_logic_test vm_logic_test splim_logic_test da_smoke
 #                  #       script_test (tests/run_all.sh) + host --marks-selftest + lane_regression.sh + btle_test
-#   make core_test / hud_logic_test / vm_logic_test / lane_logic_test / splim_logic_test / script_test  # từng suite riêng
+#   make core_test / hud_logic_test / vm_logic_test / / splim_logic_test / script_test  # từng suite riêng
 #   make payload   # chép .so + libbtle_shim.so + scripts/settings-row.sh vào installer/app/
 #                  # và tạo lại installer/app/checksums.txt
 #   make clean
@@ -29,7 +29,7 @@ BUILD   := build
 APP     := installer/app
 DRUN    := $(DOCKER) run --rm --platform linux/amd64 -v "$(CURDIR)":/work -w /work
 
-.PHONY: checksums all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test usercfg usercfg_host usercfg_test usercfg_smoke navhud _navhud navhud_host navhud_test navhud_smoke drive_assist _drive_assist drive_assist_host da_smoke vm_logic_test vmhud_logic_test cp_logic_test cp_health_test lane_logic_test symcheck btle_svc _btle_svc btle_svc_host btle_smoke health_svc health_svc_host health_logic_test health_smoke apps_test installer_ui installer_ui_host installer_ui_test hudlog_test
+.PHONY: checksums all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test usercfg usercfg_host usercfg_test usercfg_smoke navhud _navhud navhud_host navhud_test navhud_smoke drive_assist _drive_assist drive_assist_host da_smoke vm_logic_test vmhud_logic_test cp_logic_test cp_health_test symcheck btle_svc _btle_svc btle_svc_host btle_smoke health_svc health_svc_host health_logic_test health_smoke apps_test installer_ui installer_ui_host installer_ui_test hudlog_test
 all: so lanetest host
 
 # ---------------------------------------------------------------- .so (chạy trong container)
@@ -153,7 +153,7 @@ navhud_smoke: $(BUILD)/navhud_host
 # ---------------------------------------------------------------- drive_assist_svc (dich vu rieng: engine toc do + lan; glibc 2.11 m3 toolchain, can dlopen)
 DA_DIR     := drive_assist_svc
 DA_OBJ     := $(BUILD)/da_obj
-DA_CPP     := $(addprefix $(DA_DIR)/,main.cpp da_client.cpp da_engine.cpp hudnav_logic.cpp hudnav_switch.cpp lane_logic.cpp splim_engine_logic.cpp) \
+DA_CPP     := $(addprefix $(DA_DIR)/,main.cpp da_client.cpp da_engine.cpp hudnav_logic.cpp hudnav_switch.cpp splim_engine_logic.cpp) \
               usercfg/uc_client.cpp $(NH_DIR)/hud_logic.cpp $(NH_DIR)/client/nh_source.cpp
 DA_C       := $(wildcard core/*.c) usercfg/usercfg_logic.c usercfg/usercfg_net.c $(NH_DIR)/nh_http.c
 DA_INC     := -Icore -Iusercfg -I$(NH_DIR) -I$(DA_DIR)
@@ -326,15 +326,6 @@ $(BUILD)/cp_health_test: tools/cp_health_test.cpp cphud/hud/cp_health_logic.cpp 
 	@mkdir -p $(BUILD)
 	$(CXX_HOST) -Icphud/hud -o $@ tools/cp_health_test.cpp cphud/hud/cp_health_logic.cpp
 
-# lane_logic_test: lane vs mui ten (drive_assist_svc/lane_logic)
-lane_logic_test: $(BUILD)/lane_logic_test
-	$(BUILD)/lane_logic_test
-
-$(BUILD)/lane_logic_test: $(DA_DIR)/test/lane_logic_test.cpp $(DA_DIR)/lane_logic.cpp $(DA_DIR)/lane_logic.h $(NH_DIR)/hud_logic.cpp \
-    $(HOSTOBJ)/lane_index.o $(HOSTOBJ)/splim_util.o $(wildcard core/*.h)
-	@mkdir -p $(BUILD)
-	$(CXX_HOST) -Icore -I$(NH_DIR) -I$(DA_DIR) -o $@ $(DA_DIR)/test/lane_logic_test.cpp $(DA_DIR)/lane_logic.cpp $(NH_DIR)/hud_logic.cpp $(HOSTOBJ)/lane_index.o $(HOSTOBJ)/splim_util.o -lm
-
 splim_logic_test: $(BUILD)/splim_logic_test
 	$(BUILD)/splim_logic_test
 
@@ -399,7 +390,7 @@ script_test:
 	sh tests/run_all.sh
 
 # ---------------------------------------------------------------- test: gom toan bo test host
-test: apps_test installer_ui_test hudlog_test core_test lane_test match_test hud_logic_test vm_logic_test vmhud_logic_test cp_logic_test cp_health_test lane_logic_test splim_logic_test btle_smoke usercfg_test usercfg_smoke navhud_test nh_source_test navhud_smoke da_smoke health_logic_test health_smoke script_test host
+test: apps_test installer_ui_test hudlog_test core_test lane_test match_test hud_logic_test vm_logic_test vmhud_logic_test cp_logic_test cp_health_test splim_logic_test btle_smoke usercfg_test usercfg_smoke navhud_test nh_source_test navhud_smoke da_smoke health_logic_test health_smoke script_test host
 	$(BUILD)/splimd_host --marks-selftest
 	sh tools/lane_regression.sh
 	@$(MAKE) --no-print-directory btle_test

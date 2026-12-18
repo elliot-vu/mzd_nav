@@ -62,7 +62,7 @@ MOD_NAME="Mazda HUD (CarPlay + Speed Limit)"
 # --- Full-screen UI / progress state (see "Full-screen UI" section below) ---
 UI_MODE=0; UI_DIR=""; UI_STATUS="${HUD_PROGRESS_FILE:-}"; UI_KEEP="$UI_STATUS"; UI_REQ=""; UI_LOG=""
 UI_OPERA=""; UI_HELPER=""; UI_GUARD=""; UI_PCT=0; UI_STATE=menu; UI_ACTION=""; UI_STEP=""; UI_MSG=""
-UI_STEPS=""; UI_STEPI=0; UI_COUNT=0; UI_INSTALLED=0; UI_VERSION=""
+UI_STEPS=""; UI_STEPI=0; UI_COUNT=0; UI_INSTALLED=0; UI_VERSION=""; UI_OPT=off
 UI_DONE=0; UI_TOTAL=1; UI_FIX=1
 UI_STARTED=""; UI_TOTALSEC=""; START_UP=""; END_LOGGED=0
 MODE=""
@@ -94,8 +94,8 @@ ui_write() { # atomic status file (tmp + mv); no-op when neither UI nor progress
     [ -n "$UI_STATUS" ] || return 0
     _sup=""
     if [ -n "$STEP_N" ]; then upt; _sup=$((UPT - STEP_T0)); [ "$_sup" -ge 0 ] || _sup=0; fi
-    printf 'state=%s\naction=%s\npct=%s\nstep=%s\nmsg=%s\ninstalled=%s\nversion=%s\nstepi=%s\ncountdown=%s\nsteps=%s\nstarted=%s\ntotal=%s\nstept=%s\nstepup=%s\n' \
-        "$UI_STATE" "$UI_ACTION" "$UI_PCT" "$UI_STEP" "$UI_MSG" "$UI_INSTALLED" "$UI_VERSION" "$UI_STEPI" "$UI_COUNT" "$UI_STEPS" "$UI_STARTED" "$UI_TOTALSEC" "$UI_STEPT" "$_sup" \
+    printf 'state=%s\naction=%s\npct=%s\nstep=%s\nmsg=%s\ninstalled=%s\nversion=%s\noptimizer=%s\nstepi=%s\ncountdown=%s\nsteps=%s\nstarted=%s\ntotal=%s\nstept=%s\nstepup=%s\n' \
+        "$UI_STATE" "$UI_ACTION" "$UI_PCT" "$UI_STEP" "$UI_MSG" "$UI_INSTALLED" "$UI_VERSION" "$UI_OPT" "$UI_STEPI" "$UI_COUNT" "$UI_STEPS" "$UI_STARTED" "$UI_TOTALSEC" "$UI_STEPT" "$_sup" \
         > "$UI_STATUS.tmp" 2>/dev/null && mv -f "$UI_STATUS.tmp" "$UI_STATUS" 2>/dev/null || :
     [ -z "$HUD_PROGRESS_HIST" ] || echo "$UI_PCT" >> "$HUD_PROGRESS_HIST" 2>/dev/null || :
 }
@@ -167,6 +167,7 @@ cleanup() {
     _cf="/tmp/.hudcl.$MAINPID"; _cq=""
     sh -c 'echo $PPID' > "$_cf" 2>/dev/null && read -r _cq < "$_cf" 2>/dev/null; rm -f "$_cf" 2>/dev/null
     [ -z "$_cq" ] || [ "$_cq" = "$MAINPID" ] || return 0
+    [ -z "$OPT_ROLLBACK$OPT_STAGING$OPT_PREPARE" ] || opt_undo   # half-done optimizer commit: put the confs back first
     ui_stop            # ALWAYS give the GUI back (surface 9) and kill opera/helper
     [ -z "$TMP" ] || rm -f "$TMP" 2>/dev/null
     if [ "$ROOT_CHANGED" = 1 ] && [ "$ROOT_WAS_RO" = 1 ]; then

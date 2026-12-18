@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // navigation_hud_svc client of drive_assist_svc (see da_client.h). ONE thread, 250 ms tick:
-//   * GET /hud/snapshot -> CarPlay guidance (nav_owner==carplay) + the painted maneuver,
+//   * GET /hud/snapshot -> who owns nav / lanes (only used for the Auto Street "lanes wanted" hint),
 //   * splim source: speed-limit value of the engine (never when source=vietmap: btle_svc owns that),
-//   * lane source: idle frame nav fields + lane bytes (same decisions as the former in-.so lane_compute).
+//   * lane source: RAW lane hint (lane_count, lane_dirs, node_dist). navigation_hud_svc decides which lanes to
+//     mark against the winning guidance (carplay/vietmap) or the idle rule; no nav/marks computed here.
 // Service down -> silent; once it answers again every source is re-activated and re-sent.
 // Heartbeat every 2 s keeps the service-side lease (10 s) alive.
 
@@ -11,8 +12,6 @@
 #include "da_engine.h"
 #include "da_log.h"
 #include "hudnav_switch.h"
-#include "../navigation_hud_svc/hud_logic.h"
-#include "lane_logic.h"
 #include "lane_index.h"
 #include "splim_config.h"
 #include "splim_util.h"
@@ -27,8 +26,6 @@
 #include <string>
 #include <unistd.h>
 
-using namespace hudlogic;
-
 namespace {
 
 std::atomic<long> g_lanes_wanted_ms(0);
@@ -39,37 +36,13 @@ void nh_log_cb(int lvl, const char *m)
     if (lvl == NH_LOG_WARN) LOGW("%s", m); else LOGI("%s", m);
 }
 
-void add_nav(std::string &b, const NaviSnapshot &s)
-{
-    char tmp[200];
-    snprintf(tmp, sizeof tmp, "&turn_event=%u&turn_side=%u&turn_angle=%d&turn_number=%d&dist=%d&unit=%u&street=",
-             (unsigned)(s.turn_event & 255u), (unsigned)(s.turn_side & 255u), (int)s.turn_angle, (int)s.turn_number,
-             (int)(s.distance_dec < 0 ? 0 : s.distance_dec), (unsigned)(s.distance_unit > 5 ? 0 : s.distance_unit));
-    b += tmp;
-}
-
-void add_lanes(std::string &b, const uint8_t l[8])
-{
-    char tmp[40];
-    snprintf(tmp, sizeof tmp, "&lanes=%02x%02x%02x%02x%02x%02x%02x%02x", l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7]);
-    b += tmp;
-}
-
-bool lane_nonzero(const uint8_t b[8])
-{
-    for (int i = 0; i < 8; i++) if (b[i]) return true;
-    return false;
-}
-
-// GET /hud/snapshot: guid = CarPlay guidance owns the nav fields; *cp = that maneuver.
-// Service unreachable / malformed -> guid=false, blank.
-bool read_snapshot(NaviSnapshot *cp, bool *vietmap_lanes)
+// GET /hud/snapshot: nav owner / lanes owner only (the lane DECISION lives in navigation_hud_svc).
+// *lanes_shown = any source owns the lane bar (vietmap H50 or ours); *guid = carplay/vietmap guidance owns nav.
+bool read_snapshot(bool *lanes_shown, bool *guid)
 {
     char resp[1200];
-    memset(cp, 0, sizeof *cp);
-    *vietmap_lanes = false;
+    *lanes_shown = *guid = false;
     if (nh_call("GET", "/hud/snapshot", "", resp, sizeof resp) != 200) return false;
-    bool guid = false;
     for (char *line = resp; line && *line;) {
         char *nl = strchr(line, '\n');
         if (nl) *nl = 0;
@@ -77,83 +50,34 @@ bool read_snapshot(NaviSnapshot *cp, bool *vietmap_lanes)
         if (eq) {
             *eq = 0;
             const char *k = line, *v = eq + 1;
-            if (!strcmp(k, "nav_owner")) guid = !strcmp(v, "carplay");
-            else if (!strcmp(k, "lanes_owner")) *vietmap_lanes = !strcmp(v, "vietmap");
-            else if (!strcmp(k, "turn_event")) cp->turn_event = (uint32_t)strtoul(v, nullptr, 10);
-            else if (!strcmp(k, "turn_side")) cp->turn_side = (uint32_t)strtoul(v, nullptr, 10);
-            else if (!strcmp(k, "turn_angle")) cp->turn_angle = atoi(v);
-            else if (!strcmp(k, "turn_number")) cp->turn_number = atoi(v);
-            else if (!strcmp(k, "dist")) cp->distance_dec = atoi(v);
-            else if (!strcmp(k, "unit")) cp->distance_unit = (uint8_t)atoi(v);
+            if (!strcmp(k, "nav_owner")) *guid = !strcmp(v, "carplay") || !strcmp(v, "vietmap");
+            else if (!strcmp(k, "lanes_owner")) *lanes_shown = strcmp(v, "none") != 0;
         }
         line = nl ? nl + 1 : nullptr;
     }
-    if (!guid) memset(cp, 0, sizeof *cp);
-    return guid;
+    return true;
 }
 
-// ---- lane source ------------------------------------------------------------------------------
-const char *g_lane_logreason = "";
-void lane_log_reason(const char *reason, const char *info)
+// Raw lane hint -> source `lane` body (lane_count / lane_dirs / node_dist). Not the marks: navhud decides.
+void add_hint(std::string &b, const LaneHint &h)
 {
-    if (strcmp(reason, g_lane_logreason) == 0) return;
-    g_lane_logreason = reason;
-    LOGI("lanes: %s %s", reason, info ? info : "");
-}
-
-struct LaneOut {
-    bool         want;
-    bool         mode;       // idle frame (nav fields) is ours
-    NaviSnapshot snap;
-    uint8_t      lanes[8];
-};
-
-void lane_compute(bool guid, const NaviSnapshot &painted_cp, LaneOut *out)
-{
-    memset(out, 0, sizeof *out);
-    LaneHint hint;
-    const bool raw = lane_engine_get(&hint);
-    const bool ready = hudnav_lanes_ready();   // Auto Street/Lane layout allows painting
-    if (raw && ready && !guid) {
-        LaneIdleFrame f;
-        if (lane_idle_frame(&hint, &f)) {
-            out->mode = true;
-            out->snap.turn_event = f.turn_event;
-            out->snap.turn_side = f.turn_side;
-            out->snap.distance_unit = f.distance_unit;
-            out->snap.distance_dec = f.distance_dec;
-        }
-    }
-    const NaviSnapshot &painted = guid ? painted_cp : out->snap;
-    const bool have_hint = raw && ready;
-    char info[256]; info[0] = 0;
-    if (raw) {
-        snprintf(info, sizeof info, "guid=%d node=%d lanes=%d", guid ? 1 : 0, hint.distance_m, hint.lane_count);
-        if (!ready) lane_log_reason("lanes-not-ready(autostreet)", info);
-        uint8_t wb[8]; const char *wr = "";
-        lane_desired_calc(guid, painted, hint, wb, &wr, info, sizeof info);
-        if (lane_nonzero(wb)) { long t = splim_now_ms(); g_lanes_wanted_ms.store(t ? t : 1, std::memory_order_release); }
-        if (have_hint && (guid || out->mode)) {
-            memcpy(out->lanes, wb, 8);
-            lane_log_reason(wr, info);
-        } else if (have_hint) {
-            lane_log_reason("no-guidance-no-lanemode", info);
-        }
-    } else g_lane_logreason = "";
-    out->want = out->mode || lane_nonzero(out->lanes);
+    char tmp[96];
+    int n = snprintf(tmp, sizeof tmp, "&lane_count=%d&lane_dirs=", h.lane_count);
+    for (int i = 0; i < LANE_MAX_LANES; i++) n += snprintf(tmp + n, sizeof tmp - n, "%02x", h.dirs[i]);
+    snprintf(tmp + n, sizeof tmp - n, "&node_dist=%d", h.distance_m < 0 ? 0 : h.distance_m);
+    b += tmp;
 }
 
 void *client_main(void *)
 {
+    char g_lane_logstate[16] = "";
     NhSource ln = {"lane", false, "", 0, 0}, sp = {"splim", false, "", 0, 0};
     for (;;) {
         usleep(250 * 1000);
         try {
             const long long now = splim_now_ms();
-            NaviSnapshot cps;
-            bool vietmap_lanes;
-            const bool guid = read_snapshot(&cps, &vietmap_lanes);
-            if (vietmap_lanes) g_lanes_wanted_ms.store(now ? now : 1, std::memory_order_release);
+            bool lanes_shown, guid;
+            read_snapshot(&lanes_shown, &guid);
 
             // speed limit (never while source=vietmap: btle_svc owns it)
             const uint16_t limit = splim_engine_limit();
@@ -162,13 +86,22 @@ void *client_main(void *)
             snprintf(lb, sizeof lb, "&limit=%u", (unsigned)limit);
             nh_source_sync(sp, !vm_src && limit != 0, lb, now);
 
-            // lane guide
-            LaneOut lo;
-            lane_compute(guid, cps, &lo);
+            // lane guide: send the RAW hint once the layout allows painting (Auto Street/Lane); navhud decides marks.
+            LaneHint hint;
+            const bool raw = lane_engine_get(&hint);
+            const bool ready = hudnav_lanes_ready();
+            // Auto Street wants lane layout: a hint close enough to matter (idle frame range) or under guidance,
+            // or the HUD already shows lanes (e.g. Vietmap H50).
+            if ((raw && (hint.distance_m <= LANE_IDLE_MAX_M || guid)) || lanes_shown)
+                g_lanes_wanted_ms.store(now ? now : 1, std::memory_order_release);
             std::string lbody;
-            if (lo.mode) add_nav(lbody, lo.snap); else lbody += "&clear=nav";
-            add_lanes(lbody, lo.lanes);
-            nh_source_sync(ln, lo.want, lbody, now);
+            if (raw && ready) {
+                add_hint(lbody, hint);
+                if (strcmp(g_lane_logstate, "send") != 0) { snprintf(g_lane_logstate, sizeof g_lane_logstate, "send"); LOGI("lanes: raw hint -> navhud node=%d lanes=%d", hint.distance_m, hint.lane_count); }
+            } else if (raw) {
+                if (strcmp(g_lane_logstate, "notready") != 0) { snprintf(g_lane_logstate, sizeof g_lane_logstate, "notready"); LOGI("lanes: hint held back (autostreet layout not ready)"); }
+            } else g_lane_logstate[0] = 0;
+            nh_source_sync(ln, raw && ready, lbody, now);
         } catch (...) {
             LOGE("navhud client: exception swallowed");
             usleep(200 * 1000);

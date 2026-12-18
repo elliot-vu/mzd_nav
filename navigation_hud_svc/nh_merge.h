@@ -8,6 +8,9 @@
 #include <stdint.h>
 #include "hud_logic.h"
 
+#ifndef NH_HINT_STALE_MS
+#define NH_HINT_STALE_MS 3000   // raw lane hint older than this = no hint (client heartbeat 2 s)
+#endif
 #ifndef NH_LEASE_MS
 #define NH_LEASE_MS 10000   // nguon khac carplay tu deactive sau chung nay ms khong co request
 #endif
@@ -26,9 +29,11 @@ struct SrcData {
     hudlogic::NaviSnapshot nav;         // distance_dec = gia tri*10, distance_unit = enum Mazda 1..5
     bool                  has_limit;
     uint16_t              limit;
-    bool                  has_lanes;
-    uint8_t               lanes[8];
     uint8_t               h50_lanes[9]; // Vietmap CMD 05 direction slots
+    // source `lane`: RAW lane hint of drive_assist_svc (lane_count/lane_dirs/node_dist); navhud decides the marks.
+    bool                  has_hint;
+    LaneHint              hint;
+    long long             hint_ms;      // last PUT carrying hint fields (stale > NH_HINT_STALE_MS -> no hint)
 };
 
 // Frame da giai quyet (cai HUD phai ve).
@@ -39,6 +44,11 @@ struct Frame {
     int                   limit_owner;
     uint8_t               lanes[8];
     int                   lanes_owner;
+    // Lane decision (for log/snapshot; NOT part of frame_eq): static reason string + inputs.
+    const char           *lane_reason;  // "" when no lane input
+    unsigned              lane_marks;
+    int                   lane_node, lane_count, lane_man, lane_mdist;
+    int                   lane_guid;    // 1 = guidance (carplay/vietmap maneuver) drove the choice
 };
 bool frame_eq(const Frame &a, const Frame &b);
 
@@ -50,9 +60,10 @@ struct State {
 
 void init(State *st, long long lease_ms);
 // Uu tien: nav carplay>vietmap>lane (chu phai ACTIVE va co nav), limit vietmap>splim (ACTIVE va da ghi limit),
-// lanes vietmap > lane (SPLIM), resolved independently of navigation ownership.
+// lanes: vietmap H50 > lane (raw hint + decision here). Decision: winning nav carplay/vietmap with an icon = guidance
+// -> lane_marks_for(man, mdist); else idle rule (+ lane source idle nav frame when no carplay/vietmap nav).
 void resolve(const State &st, Frame *f);
-// Lease: deactive nguon khac carplay qua han. Tra true neu co thay doi.
+// Lease: deactive nguon khac carplay qua han; hint lane cu > NH_HINT_STALE_MS bi bo. Tra true neu co thay doi.
 bool expire(State *st, long long now_ms);
 
 // Xu ly 1 request (da parse). Tra ma HTTP; out = body tra ve; *changed = frame giai quyet doi.

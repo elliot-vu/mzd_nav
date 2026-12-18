@@ -1,0 +1,15 @@
+disable jcitv
+disable jcidvd
+disable jciCD
+disable jciDAB
+disable jciSXMS
+disable jciXMMGR
+disable jcitraffic
+disable blm_ira_pandora
+disable irs_server
+disable blm_ira_stitcher
+disable irsstitcher_server
+disable blm_ira_aha
+disable offboard_service
+disable kapture
+redirect blm_ira_aha stage_ir

@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "lane_index.h"   // LaneHint, LANE_MAN_*
+
 namespace hudlogic {
 
 // === Mazda HUD turn-icon enum =================================
@@ -63,6 +65,29 @@ int      snap_dist_m(const NaviSnapshot &s);
 int      lane_dist_m(const NaviSnapshot &s);
 uint32_t snap_icon(const NaviSnapshot &cur);
 bool     same_maneuver(const NaviSnapshot &a, const NaviSnapshot &b);
+
+// === Lane guide decision (which lanes to mark vs. the guidance arrow) ===
+// Maneuver icon (MazdaIcon) -> lane direction class (LANE_MAN_*), -1 = no lane meaning.
+int lane_man_from_icon(uint32_t icon);
+
+// Guidance = the WINNING nav (carplay / vietmap) shows a maneuver glyph (snap_icon != 0).
+struct LaneGuide {
+    bool present;
+    int  man;       // LANE_MAN_* or -1 (unmapped, e.g. roundabout -> straight lanes)
+    int  mdist;     // metres to the maneuver, -1 unknown
+    uint32_t icon;
+};
+LaneGuide lane_guide_from_nav(bool has_nav, const NaviSnapshot &nav);
+
+// Marks (bit i = lane i from the left) for hint `h` against guidance `g`. Idle (no guidance) = lane_marks_for(guid=0).
+// *reason = static string (ok-idle, ok-maneuver-lanes, ok-straight-lanes, ok-maneuver-lanes-nodist,
+// ok-straight-unmapped-man, maneuver-before-node, no-matching-lane, no-matching-lane-nodist).
+unsigned lane_decide(const LaneHint &h, const LaneGuide &g, const char **reason);
+
+// Vietmap H50 (CMD 05) lanes: h.distance_m = Vietmap's own maneuver distance, -1 unknown.
+// Guidance + known distance -> lane_decide; else idle rule (straight if any straight lane, else common turn).
+// 0 marks = caller shows neutral lanes (22).
+unsigned lane_decide_h50(const LaneHint &h, const LaneGuide &g, const char **reason);
 
 // Anti-flicker settle state + decision (clock injected as now_ms).
 struct SettleState {

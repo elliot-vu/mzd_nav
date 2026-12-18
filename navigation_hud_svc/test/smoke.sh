@@ -32,11 +32,11 @@ ck "GET active 405" "$(code $u/hud/active)" 405
 ck "preflight 204" "$(code -X OPTIONS $u/hud/data)" 204
 
 ck "activate carplay" "$(curl -s -X POST -d source=carplay $u/hud/active)" ok
-ck "carplay nav shown" "$(curl -s -X PUT -d 'source=carplay&turn_event=2&turn_side=1&dist=1200&unit=1&street=Le+Loi' $u/hud/data)" "ok;nav=shown;limit=-;lanes=-"
+ck "carplay nav shown" "$(curl -s -X PUT -d 'source=carplay&turn_event=4&turn_side=1&dist=1200&unit=1&street=Le+Loi' $u/hud/data)" "ok;nav=shown;limit=-;lanes=-"
 ck "carplay limit not allowed" "$(code -X PUT -d 'source=carplay&limit=50' $u/hud/data)" 400
 curl -s -X POST -d source=lane $u/hud/active >/dev/null
-ck "lane nav hidden under carplay" "$(curl -s -X PUT -d 'source=lane&turn_event=9&dist=300&unit=1' $u/hud/data | cut -d';' -f2)" "nav=hidden"
-ck "lane lanes shown during carplay" "$(curl -s -X PUT -d 'source=lane&lanes=0100000000000000' $u/hud/data | cut -d';' -f4)" "lanes=shown"
+ck "lane nav fields rejected" "$(code -X PUT -d 'source=lane&turn_event=9&dist=300&unit=1' $u/hud/data)" 400
+ck "lane raw hint shown during carplay" "$(curl -s -X PUT -d 'source=lane&lane_count=3&lane_dirs=02010500000000000000000000000000&node_dist=120' $u/hud/data | cut -d';' -f4)" "lanes=shown"
 curl -s -X POST -d source=splim $u/hud/active >/dev/null
 curl -s -X PUT -d 'source=splim&limit=50' $u/hud/data >/dev/null
 curl -s -X POST -d source=vietmap $u/hud/active >/dev/null
@@ -46,17 +46,19 @@ S=$(curl -s $u/hud/snapshot)
 ck "snap nav owner" "$(echo "$S" | grep '^nav_owner=')" "nav_owner=carplay"
 ck "snap limit owner" "$(echo "$S" | grep '^limit_owner=')" "limit_owner=vietmap"
 ck "snap limit" "$(echo "$S" | grep '^limit=')" "limit=40"
-ck "snap lanes" "$(echo "$S" | grep '^lanes=')" "lanes=0100000000000000"
+ck "snap lanes (carplay left at node -> left lane)" "$(echo "$S" | grep '^lanes=')" "lanes=0116160000000000"
+ck "snap lane reason" "$(echo "$S" | grep '^lane_reason=')" "lane_reason=ok-maneuver-lanes"
 ck "snap street" "$(echo "$S" | grep '^street=')" "street=Le Loi"
 SR=$(curl -s $u/hud/sources)
 ck "sources carplay active" "$(echo "$SR" | grep '^carplay.active=')" "carplay.active=1"
 ck "sources vietmap limit raw" "$(echo "$SR" | grep '^vietmap.limit=')" "vietmap.limit=40"
 ck "sources splim limit raw (hidden but kept)" "$(echo "$SR" | grep '^splim.limit=')" "splim.limit=60"
-ck "sources lane lanes raw" "$(echo "$SR" | grep '^lane.lanes=')" "lane.lanes=0100000000000000"
+ck "sources lane hint raw" "$(echo "$SR" | grep '^lane.node_dist=')" "lane.node_dist=120"
+ck "sources lane lanes (owned)" "$(echo "$SR" | grep '^lane.lanes=')" "lane.lanes=0116160000000000"
 ck "sources carplay street raw" "$(echo "$SR" | grep '^carplay.street=')" "carplay.street=Le Loi"
 sleep 0.5
 grep -q 'STUB msg1 icon=[1-9][0-9]* dist=1200 unit=1 limit=40' "$T"/log_*.log; ck "msg1 with vietmap limit" $? 0
-grep -q 'STUB lanes 0100000000000000' "$T"/log_*.log; ck "lanes sent" $? 0
+grep -q 'STUB lanes 0116160000000000' "$T"/log_*.log; ck "lanes sent" $? 0
 grep -q 'STUB navisig' "$T"/log_*.log; ck "navisig sent" $? 0
 
 curl -s -X POST -d source=vietmap $u/hud/deactive >/dev/null

@@ -47,11 +47,11 @@ static void test_vietmap_nav_only()
     CK(call(&s, "POST", "/hud/active", "source=splim", 0) == 200);
     CK(call(&s, "PUT", "/hud/data", "source=splim&limit=50", 0) == 200);
     CK(call(&s, "POST", "/hud/active", "source=vietmap", 0) == 200);
-    CK(call(&s, "PUT", "/hud/data", "source=vietmap&clear=limit&turn_event=3&dist=100&unit=1", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&clear=limit&turn_event=3&dist=3000&unit=1", 0) == 200);
     nh::resolve(s, &f);
     CK(f.nav_owner == nh::S_VIETMAP && f.limit_owner == nh::S_SPLIM && f.limit == 50);
     CK(call(&s, "POST", "/hud/active", "source=lane", 0) == 200);
-    CK(call(&s, "PUT", "/hud/data", "source=lane&turn_event=9&dist=300&unit=1&lanes=0102030405060708", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=lane&lane_count=3&lane_dirs=01010500000000000000000000000000&node_dist=100", 0) == 200);
     nh::resolve(s, &f);
     CK(f.nav_owner == nh::S_VIETMAP && f.nav.turn_event == 3 && f.lanes_owner == nh::S_LANE && f.limit_owner == nh::S_SPLIM);
     CK(call(&s, "POST", "/hud/active", "source=carplay", 0) == 200);
@@ -82,21 +82,21 @@ static void test_merge()
     nh::resolve(s, &f);
     CK(f.limit == 50 && f.limit_owner == nh::S_SPLIM && f.nav_owner == nh::S_NONE);
     CK(call(&s, "POST", "/hud/active", "source=vietmap", 1) == 200);
-    CK(call(&s, "PUT", "/hud/data", "source=vietmap&limit=40&turn_event=3&dist=100&unit=1", 1) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&limit=40&turn_event=3&dist=3000&unit=1", 1) == 200);
     nh::resolve(s, &f);
     CK(f.limit == 40 && f.limit_owner == nh::S_VIETMAP && f.nav_owner == nh::S_VIETMAP);
     CK(call(&s, "POST", "/hud/active", "source=carplay", 2) == 200);
-    CK(call(&s, "PUT", "/hud/data", "source=carplay&turn_event=5&dist=900&unit=1&street=Hi", 2) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=carplay&turn_event=4&turn_side=2&dist=3000&unit=1&street=Hi", 2) == 200);
     nh::resolve(s, &f);
-    CK(f.nav_owner == nh::S_CARPLAY && f.nav.turn_event == 5 && f.limit_owner == nh::S_VIETMAP);
+    CK(f.nav_owner == nh::S_CARPLAY && f.nav.turn_event == 4 && f.limit_owner == nh::S_VIETMAP);
     CK(s.carplay_armed);
     // H50 lane slots and SPLIM HUD bytes are published independently.
     CK(call(&s, "PUT", "/hud/data", "source=carplay&lanes=0100000000000000", 2) == 400);
     CK(call(&s, "POST", "/hud/active", "source=lane", 2) == 200);
     CK(call(&s, "PUT", "/hud/data", "source=lane&lanes=01", 2) == 400);
-    CK(call(&s, "PUT", "/hud/data", "source=lane&lanes=0102030405060708", 2) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=lane&lane_count=3&lane_dirs=01010500000000000000000000000000&node_dist=100", 2) == 200);
     nh::resolve(s, &f);
-    CK(f.lanes_owner == nh::S_LANE && f.lanes[0] == 1 && f.lanes[7] == 8 && f.nav_owner == nh::S_CARPLAY);
+    CK(f.lanes_owner == nh::S_LANE && f.nav_owner == nh::S_CARPLAY);
     CK(call(&s, "PUT", "/hud/data", "source=vietmap&turn_side=2&h50_lanes=00000606050a000000", 2) == 200);
     nh::resolve(s, &f);
     const uint8_t h50_right[] = {22, 22, 22, 1, 0, 0, 0, 0};
@@ -104,21 +104,21 @@ static void test_merge()
        memcmp(f.lanes, h50_right, sizeof h50_right) == 0);
     CK(call(&s, "PUT", "/hud/data", "source=vietmap&h50_lanes=000000000000000000", 2) == 200);
     nh::resolve(s, &f);
-    CK(f.lanes_owner == nh::S_LANE && f.lanes[7] == 8);
+    CK(f.lanes_owner == nh::S_LANE);
     CK(call(&s, "PUT", "/hud/data", "source=vietmap&h50_lanes=00000606050a000000", 2) == 200);
     // deactive vietmap -> limit ve splim
     CK(call(&s, "POST", "/hud/deactive", "source=vietmap", 3) == 200);
     nh::resolve(s, &f);
     CK(f.limit == 50 && f.limit_owner == nh::S_SPLIM && f.lanes_owner == nh::S_LANE);
     // lease: carplay khong het han, nguon khac het han
-    CK(!nh::expire(&s, 5000));
+    CK(!nh::expire(&s, 2500));
     CK(nh::expire(&s, 20000));
     nh::resolve(s, &f);
     CK(f.nav_owner == nh::S_CARPLAY && f.limit_owner == nh::S_NONE && f.lanes_owner == nh::S_NONE);
     // input hop le toan phan: loi 1 truong -> khong ap dung truong nao
     CK(call(&s, "PUT", "/hud/data", "source=carplay&dist=1&unit=9", 20000) == 400);
     nh::resolve(s, &f);
-    CK(f.nav.distance_dec == 900);
+    CK(f.nav.distance_dec == 3000);
     // snapshot
     char out[2600];
     CK(call(&s, "GET", "/hud/snapshot", "", 20000, out) == 200 && strstr(out, "nav_owner=carplay") && strstr(out, "street=Hi"));
@@ -203,20 +203,20 @@ static void test_painter()
 
     nh::State s; nh::init(&s, 10000); nh::Frame f;
     call(&s, "POST", "/hud/active", "source=lane", 0);
-    call(&s, "PUT", "/hud/data", "source=lane&turn_event=2&turn_side=1&dist=2000&unit=1&lanes=0400000000000000", 0);
+    call(&s, "PUT", "/hud/data", "source=lane&lane_count=3&lane_dirs=01010500000000000000000000000000&node_dist=200", 0);
     nh::resolve(s, &f);
     r.ev.clear();
     nh_painter_step(&p, f, 2, false);
     // Msg1, Msg2 roi NaviSignal roi lanes (lanes ngay sau Msg2)
     CK(r.ev.size() >= 4);
-    if (r.ev.size() >= 4) { CK(r.ev[0].compare(0, 2, "m1") == 0 && r.ev[1].compare(0, 2, "m2") == 0 && r.ev[2] == "ns" && r.ev[3] == "ln 4"); }
+    if (r.ev.size() >= 4) { CK(r.ev[0].compare(0, 2, "m1") == 0 && r.ev[1].compare(0, 2, "m2") == 0 && r.ev[2] == "ns" && r.ev[3] == "ln 1"); }
     // keepalive: frame khong doi -> van gui lai
     r.ev.clear();
     nh_painter_step(&p, f, 2, false);
     CK(count(r, "m1") == 1 && count(r, "m2") == 1);
     CK(count(r, "ns") == 0);
     // sync_bit chi tang khi maneuver doi
-    call(&s, "PUT", "/hud/data", "source=lane&dist=1900", 0);
+    call(&s, "PUT", "/hud/data", "source=lane&node_dist=150", 0);
     nh::resolve(s, &f); r.ev.clear();
     nh_painter_step(&p, f, 3, false);
     CK(r.ev.size() >= 2 && r.ev[0].find(" s2") != std::string::npos);
@@ -233,7 +233,7 @@ static void test_painter()
     // carplay chiem nav: lanes ve 0
     call(&s, "POST", "/hud/active", "source=carplay", 1);
     call(&s, "PUT", "/hud/data", "source=carplay&turn_event=5&turn_side=2&dist=500&unit=1", 1);
-    call(&s, "PUT", "/hud/data", "source=lane&lanes=0000000000000000", 1);
+    call(&s, "PUT", "/hud/data", "source=lane&lane_count=3&lane_dirs=01010500000000000000000000000000&node_dist=200", 1);
     nh::resolve(s, &f); r.ev.clear();
     nh_painter_step(&p, f, 5, true);
     CK(count(r, "ln 0") >= 1);
@@ -258,10 +258,10 @@ static void test_lane_clear()
     call(&s, "POST", "/hud/active", "source=vietmap", 0);
     call(&s, "PUT", "/hud/data", "source=vietmap&turn_event=2&turn_side=1&dist=2000&unit=1", 0);
     call(&s, "POST", "/hud/active", "source=lane", 0);
-    call(&s, "PUT", "/hud/data", "source=lane&lanes=0400000000000000", 0);
+    call(&s, "PUT", "/hud/data", "source=lane&lane_count=3&lane_dirs=01010500000000000000000000000000&node_dist=200", 0);
     nh::resolve(s, &f); r.ev.clear();
     nh_painter_step(&p, f, 2, false);
-    CK(count(r, "ln 4") >= 1);
+    CK(count(r, "ln 1") >= 1);
     // lanes cleared while vietmap keeps nav: frame unchanged, still must send 0 lanes once
     call(&s, "PUT", "/hud/data", "source=lane&clear=lanes", 1);
     nh::resolve(s, &f); r.ev.clear();
@@ -270,7 +270,7 @@ static void test_lane_clear()
     r.ev.clear(); nh_painter_step(&p, f, 2, false);
     CK(count(r, "ln") == 0);
     // lane source deactivated (timeout path) while lanes shown
-    call(&s, "PUT", "/hud/data", "source=lane&lanes=0400000000000000", 2);
+    call(&s, "PUT", "/hud/data", "source=lane&lane_count=3&lane_dirs=01010500000000000000000000000000&node_dist=200", 2);
     nh::resolve(s, &f); nh_painter_step(&p, f, 3, false); nh_painter_step(&p, f, 3, false);
     CK(r.ev.size() > 0);
     call(&s, "POST", "/hud/deactive", "source=lane", 3);
@@ -298,7 +298,7 @@ static void test_hud_status()
     NhPainter p; nh_painter_init(&p, sk);
     nh::State s; nh::init(&s, 10000); nh::Frame f;
     call(&s, "POST", "/hud/active", "source=lane", 0);
-    call(&s, "PUT", "/hud/data", "source=lane&turn_event=2&turn_side=1&dist=2000&unit=1&lanes=0400000000000000", 0);
+    call(&s, "PUT", "/hud/data", "source=lane&lane_count=3&lane_dirs=01010500000000000000000000000000&node_dist=200", 0);
     nh::resolve(s, &f);
     nh_painter_step(&p, f, 2, false);
     nh_painter_step(&p, f, 2, false);
@@ -306,12 +306,164 @@ static void test_hud_status()
     r.absent = false;
     nh_painter_step(&p, f, 2, false);
     CK(count(r, "m1") >= 1 && count(r, "m2") >= 1);
-    CK(count(r, "ns0") == 1 && count(r, "ns") == 2 && count(r, "ln 4") >= 1);
+    CK(count(r, "ns0") == 1 && count(r, "ns") == 2 && count(r, "ln 1") >= 1);
+}
+
+// ---- lane decision (moved from drive_assist lane_logic_test) + guidance sources
+static hudlogic::NaviSnapshot mk(uint32_t ev, uint32_t side, int32_t angle, int32_t dec, uint8_t unit)
+{
+    hudlogic::NaviSnapshot n; memset(&n, 0, sizeof n);
+    n.turn_event = ev; n.turn_side = side; n.turn_angle = angle; n.distance_dec = dec; n.distance_unit = unit;
+    return n;
+}
+static LaneHint mkhint(int count, int node_m, const uint8_t *dirs)
+{
+    LaneHint h; memset(&h, 0, sizeof h);
+    h.lane_count = count; h.distance_m = node_m;
+    for (int i = 0; i < count; i++) h.dirs[i] = dirs[i];
+    return h;
+}
+static bool nzb(const uint8_t *b) { for (int i = 0; i < 8; i++) if (b[i]) return true; return false; }
+static int icon_ev(uint32_t icon, uint32_t *side)   // find (turn_event, side) giving a Mazda icon
+{
+    for (uint32_t e = 1; e < 20; e++) for (uint32_t sd = 1; sd <= 3; sd++) {
+        hudlogic::NaviSnapshot n = mk(e, sd, 0, 100, 1);
+        if (hudlogic::snap_icon(n) == icon) { *side = sd; return (int)e; }
+    }
+    return -1;
+}
+
+static void test_lane_decide()
+{
+    using namespace hudlogic;
+    struct { uint32_t icon; int man; } t[] = {
+        {1, LANE_MAN_STRAIGHT}, {2, LANE_MAN_LEFT}, {11, LANE_MAN_LEFT}, {3, LANE_MAN_RIGHT}, {9, LANE_MAN_RIGHT},
+        {4, LANE_MAN_SLIGHT_LEFT}, {15, LANE_MAN_SLIGHT_LEFT}, {16, LANE_MAN_SLIGHT_LEFT}, {30, LANE_MAN_SLIGHT_LEFT},
+        {5, LANE_MAN_SLIGHT_RIGHT}, {14, LANE_MAN_SLIGHT_RIGHT}, {17, LANE_MAN_SLIGHT_RIGHT}, {7, LANE_MAN_SLIGHT_RIGHT},
+        {10, LANE_MAN_UTURN}, {13, LANE_MAN_UTURN},
+        {0, -1}, {8, -1}, {12, -1}, {33, -1}, {35, -1}, {40, -1}, {43, -1}, {255, -1},
+    };
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) CK(lane_man_from_icon(t[i].icon) == t[i].man);
+
+    const uint8_t d3[3] = {LANE_D_LEFT, LANE_D_STRAIGHT, LANE_D_STRAIGHT | LANE_D_RIGHT};
+    const uint8_t dstr[3] = {LANE_D_STRAIGHT, LANE_D_STRAIGHT, LANE_D_STRAIGHT};
+    const char *why = "";
+    LaneHint h = mkhint(3, 100, d3), hs = mkhint(3, 100, dstr);
+    LaneGuide none = lane_guide_from_nav(false, mk(0, 0, 0, 0, 0));
+    CK(!none.present);
+    CK(lane_decide(h, none, &why) == 6u && !strcmp(why, "ok-idle"));               // idle: straight lanes
+    // maneuver (left) at the node -> left lane only
+    LaneGuide left = lane_guide_from_nav(true, mk(4, 1, 0, 1000, 1));
+    CK(left.present && left.man == LANE_MAN_LEFT && left.mdist == 100);
+    CK(lane_decide(h, left, &why) == 1u && !strcmp(why, "ok-maneuver-lanes"));
+    // maneuver +-40 m around the node
+    LaneGuide l130 = lane_guide_from_nav(true, mk(4, 1, 0, 1300, 1));
+    CK(lane_decide(h, l130, &why) == 1u && !strcmp(why, "ok-maneuver-lanes"));
+    LaneGuide l141 = lane_guide_from_nav(true, mk(4, 1, 0, 1410, 1));
+    CK(lane_decide(h, l141, &why) == 6u && !strcmp(why, "ok-straight-lanes"));      // beyond node+40 -> straight
+    // maneuver far beyond the node -> straight lanes
+    CK(lane_decide(h, lane_guide_from_nav(true, mk(4, 1, 0, 3000, 1)), &why) == 6u && !strcmp(why, "ok-straight-lanes"));
+    // turn happens before the node -> nothing
+    CK(lane_decide(h, lane_guide_from_nav(true, mk(4, 1, 0, 200, 1)), &why) == 0u && !strcmp(why, "maneuver-before-node"));
+    // unknown distance
+    CK(lane_decide(h, lane_guide_from_nav(true, mk(4, 1, 0, 0, 1)), &why) == 1u && !strcmp(why, "ok-maneuver-lanes-nodist"));
+    CK(lane_decide(hs, lane_guide_from_nav(true, mk(4, 1, 0, 0, 1)), &why) == 0u && !strcmp(why, "no-matching-lane-nodist"));
+    // roundabout (unmapped man) -> straight lanes, not hidden
+    CK(lane_decide(h, lane_guide_from_nav(true, mk(13, 2, 90, 1000, 1)), &why) == 6u && !strcmp(why, "ok-straight-unmapped-man"));
+    // at the node but no lane serves the turn
+    CK(lane_decide(hs, lane_guide_from_nav(true, mk(4, 1, 0, 1000, 1)), &why) == 0u && !strcmp(why, "no-matching-lane"));
+
+    // USER RULE: slight-right at 1 km, lane node at 200 m -> STRAIGHT lanes (Vietmap or CarPlay alike)
+    uint32_t sd = 0; int ev = icon_ev(5, &sd);
+    CK(ev > 0);
+    if (ev > 0) {
+        const uint8_t d4[4] = {LANE_D_LEFT, LANE_D_STRAIGHT, LANE_D_STRAIGHT, LANE_D_SLIGHT_RIGHT | LANE_D_RIGHT};
+        LaneHint h4 = mkhint(4, 200, d4);
+        LaneGuide sr1k = lane_guide_from_nav(true, mk((uint32_t)ev, sd, 0, 10000, 1));
+        CK(sr1k.man == LANE_MAN_SLIGHT_RIGHT && sr1k.mdist == 1000);
+        CK(lane_decide(h4, sr1k, &why) == 6u && !strcmp(why, "ok-straight-lanes"));
+        // same maneuver at the node (+-40) -> the slight-right lane
+        LaneGuide sr200 = lane_guide_from_nav(true, mk((uint32_t)ev, sd, 0, 2000, 1));
+        CK(lane_decide(h4, sr200, &why) == 8u && !strcmp(why, "ok-maneuver-lanes"));
+    }
+
+    // H50: guidance + known distance -> decision; no distance -> idle rule (straight)
+    LaneHint hh = mkhint(3, -1, d3);
+    CK(lane_decide_h50(hh, left, &why) == 6u);
+    hh.distance_m = 100;
+    CK(lane_decide_h50(hh, left, &why) == 1u);
+    // idle: no straight lane but every lane turns right -> right arrow lanes
+    const uint8_t dr[2] = {LANE_D_RIGHT, LANE_D_RIGHT};
+    LaneHint hr = mkhint(2, -1, dr);
+    CK(lane_decide_h50(hr, none, &why) == 3u);
+}
+
+static void test_lane_resolve()
+{
+    const char *H = "lane_count=3&lane_dirs=02010500000000000000000000000000";   // L | S | S+R
+    nh::State s; nh::init(&s, 10000); nh::Frame f;
+    CK(call(&s, "POST", "/hud/active", "source=lane", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=lane&lane_count=3&lane_dirs=zz", 0) == 400);
+    CK(call(&s, "PUT", "/hud/data", "source=lane&turn_event=2", 0) == 400);          // nav fields no longer accepted
+    CK(call(&s, "PUT", "/hud/data", (std::string("source=lane&") + H + "&node_dist=150").c_str(), 0) == 200);
+    nh::resolve(s, &f);
+    // idle: lane owns nav (idle frame) and straight lanes marked: {22,1,1}
+    CK(f.lanes_owner == nh::S_LANE && f.nav_owner == nh::S_LANE && !strcmp(f.lane_reason, "ok-idle"));
+    CK(f.lanes[0] == 22 && f.lanes[1] == 1 && f.lanes[2] == 1);
+    // Vietmap guidance: left at 150 m (= node) -> only lane 0
+    CK(call(&s, "POST", "/hud/active", "source=vietmap", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&clear=limit&turn_event=4&turn_side=1&dist=1500&unit=1", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.nav_owner == nh::S_VIETMAP && f.lane_guid == 1 && !strcmp(f.lane_reason, "ok-maneuver-lanes"));
+    CK(f.lanes[0] == 1 && f.lanes[1] == 22 && f.lanes[2] == 22);
+    // Vietmap left at 1 km, node 150 m -> straight lanes
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&turn_event=4&turn_side=1&dist=10000&unit=1", 0) == 200);
+    nh::resolve(s, &f);
+    CK(!strcmp(f.lane_reason, "ok-straight-lanes") && f.lanes[0] == 22 && f.lanes[1] == 1 && f.lanes[2] == 1);
+    // maneuver before the node -> no lanes (owner none)
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&turn_event=4&turn_side=1&dist=500&unit=1", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.lanes_owner == nh::S_NONE && !strcmp(f.lane_reason, "maneuver-before-node") && !nzb(f.lanes));
+    // CarPlay wins nav -> CarPlay icon drives the decision
+    CK(call(&s, "POST", "/hud/active", "source=carplay", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=carplay&turn_event=4&turn_side=1&dist=1500&unit=1", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.nav_owner == nh::S_CARPLAY && f.lanes[0] == 1 && f.lanes[1] == 22);
+    // hint goes stale -> lanes gone
+    CK(nh::expire(&s, 3500));
+    nh::resolve(s, &f);
+    CK(f.lanes_owner == nh::S_NONE);
+}
+
+static void test_lane_h50()
+{
+    nh::State s; nh::init(&s, 10000); nh::Frame f;
+    // slots 6,6,5,10 = S+L, S+L, S, S+R: all lanes go straight; slots 1,5,10 = L, S, S+R
+    const char *H50 = "h50_lanes=000001050a00000000";
+    CK(call(&s, "POST", "/hud/active", "source=vietmap", 0) == 200);
+    // no Vietmap maneuver (no nav) -> idle rule: straight lanes, never all-22
+    CK(call(&s, "PUT", "/hud/data", (std::string("source=vietmap&clear=nav&") + H50).c_str(), 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.lanes_owner == nh::S_VIETMAP && f.lane_count == 3 && f.lanes[0] == 22 && f.lanes[1] == 1 && f.lanes[2] == 1);
+    // with Vietmap left at 100 m, own distance = node -> left lane
+    CK(call(&s, "PUT", "/hud/data", (std::string("source=vietmap&turn_event=4&turn_side=1&dist=1000&unit=1&") + H50).c_str(), 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.lanes[0] == 1 && f.lanes[1] == 22 && f.lanes[2] == 22);
+    // winning CarPlay nav (right, far from node) overrides Vietmap's maneuver for the decision
+    CK(call(&s, "POST", "/hud/active", "source=carplay", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=carplay&turn_event=4&turn_side=2&dist=5000&unit=1", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.nav_owner == nh::S_CARPLAY && f.lanes_owner == nh::S_VIETMAP && f.lanes[0] == 22 && f.lanes[1] == 1 && f.lanes[2] == 1);
+    // marks == 0 (no lane for the turn) -> neutral 22, not zero/all-marked
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&turn_event=4&turn_side=1&dist=1000&unit=1&h50_lanes=000001010000000000", 0) == 200);   // L, S? slots 1,1 = L, L
+    CK(call(&s, "PUT", "/hud/data", "source=carplay&turn_event=4&turn_side=2&dist=1000&unit=1", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.lanes_owner == nh::S_VIETMAP && f.lanes[0] == 22 && f.lanes[1] == 22 && f.lanes[2] == 0);
 }
 
 int main()
 {
-    test_http(); test_merge(); test_vietmap_nav_only(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status();
+    test_http(); test_merge(); test_vietmap_nav_only(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status(); test_lane_decide(); test_lane_resolve(); test_lane_h50();
     printf("navhud_logic_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

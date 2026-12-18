@@ -294,6 +294,7 @@ static void *sender_main(void *)
     pthread_mutex_unlock(&g_mu);
     nh_painter_startup_clear(p, armed);
     uint32_t seen_seq = 0, seen_tick = 0;
+    char lane_logkey[64] = "none/";
     long long hud_poll_ms = splim_now_ms();   // jci_setup() vua hoi 1 lan
     while (!g_stop) {
         nh::Frame f;
@@ -308,6 +309,19 @@ static void *sender_main(void *)
         pthread_mutex_unlock(&g_mu);
         if (g_stop) break;
         hud_status_poll(&hud_poll_ms);
+        // Lane decision log: only when the reason / owner changes (frames repeat every tick).
+        {
+            char key[64];
+            snprintf(key, sizeof key, "%s/%s", nh::src_name(f.lanes_owner), f.lane_reason);
+            if (strcmp(key, lane_logkey) != 0) {
+                snprintf(lane_logkey, sizeof lane_logkey, "%s", key);
+                if (f.lane_reason[0])
+                    nh_logf("lanes: owner=%s %s guid=%d man=%d mdist=%d node=%d lanes=%d marks=0x%x",
+                            nh::src_name(f.lanes_owner), f.lane_reason, f.lane_guid, f.lane_man, f.lane_mdist,
+                            f.lane_node, f.lane_count, f.lane_marks);
+                else nh_logf("lanes: none (no lane input)");
+            }
+        }
         nh_painter_step(p, f, seq, armed);
     }
     nh_painter_shutdown(p);

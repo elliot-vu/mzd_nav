@@ -2,7 +2,9 @@
 # run_uninstall.
 # Sourced by installer/run.sh (definitions only; no side effects at load time). Do not run directly.
 run_uninstall() {
+    opt_preflight_state    # unrecognised optimizer state -> refuse before anything changes
     ui_stage 0 "Removing services"
+    opt_off_for_uninstall  # optimizer ON -> original confs back (services run again), active archived
     legacy_cleanup
     ui_fix
     for c in $CONFS; do
@@ -105,6 +107,7 @@ run_uninstall() {
         log "WARN: Mazda alert restore incomplete; saved $ALERT_BACKUP"
         DONE_NOTE="$DONE_NOTE\nMazda alert settings could not be restored. Check Settings."
     fi
+    DONE_NOTE="$DONE_NOTE$OPT_NOTE"
     # Persistent logs are the user's data: keep by default, delete only on explicit confirmation.
     if [ -d "$HLDIR" ]; then
         if ask_yes_no "$MOD_NAME" "Also delete the saved logs from the car? Choose No to keep them." 60; then

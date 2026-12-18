@@ -193,6 +193,63 @@ uint32_t snap_icon(const NaviSnapshot &cur)
     }
     return icon;
 }
+// Maneuver icon (MazdaIcon) -> lane direction class, -1 = no lane meaning.
+int lane_man_from_icon(uint32_t icon)
+{
+    switch (icon) {
+    case 1:  return LANE_MAN_STRAIGHT;
+    case 2: case 11: return LANE_MAN_LEFT;
+    case 3: case 9:  return LANE_MAN_RIGHT;
+    case 4: case 15: case 16: case 30: return LANE_MAN_SLIGHT_LEFT;
+    case 5: case 14: case 17: case 7:  return LANE_MAN_SLIGHT_RIGHT;
+    case 10: case 13: return LANE_MAN_UTURN;
+    default: return -1;
+    }
+}
+
+LaneGuide lane_guide_from_nav(bool has_nav, const NaviSnapshot &nav)
+{
+    LaneGuide g = {false, -1, -1, 0};
+    if (!has_nav) return g;
+    g.icon = snap_icon(nav);
+    if (g.icon == 0) return g;
+    g.present = true;
+    g.man = lane_man_from_icon(g.icon);
+    g.mdist = lane_dist_m(nav);
+    return g;
+}
+
+unsigned lane_decide(const LaneHint &h, const LaneGuide &g, const char **reason)
+{
+    if (!g.present) {
+        unsigned m = lane_marks_for(&h, 0, 0, -1, -1);
+        *reason = m ? "ok-idle" : "no-matching-lane";
+        return m;
+    }
+    const int md = g.mdist, man = g.man;
+    const unsigned marks = lane_marks_for(&h, 1, 1, man, md);
+    const char *r;
+    if (marks != 0)
+        r = (man < 0) ? "ok-straight-unmapped-man"
+          : (md < 0) ? "ok-maneuver-lanes-nodist"
+          : (md >= h.distance_m - 40 && md <= h.distance_m + 40 &&
+             marks != lane_select(h.dirs, h.lane_count, LANE_MAN_STRAIGHT)) ? "ok-maneuver-lanes"
+          : "ok-straight-lanes";
+    else if (md < 0) r = "no-matching-lane-nodist";
+    else if (md < h.distance_m - 40) r = "maneuver-before-node";
+    else r = "no-matching-lane";
+    *reason = r;
+    return marks;
+}
+
+unsigned lane_decide_h50(const LaneHint &h, const LaneGuide &g, const char **reason)
+{
+    if (g.present && h.distance_m >= 0) return lane_decide(h, g, reason);
+    const unsigned m = lane_marks_for(&h, 0, 0, -1, -1);
+    *reason = m ? "ok-idle" : "no-matching-lane";
+    return m;
+}
+
 bool same_maneuver(const NaviSnapshot &a, const NaviSnapshot &b)
 {
     return a.turn_event == b.turn_event && a.turn_side == b.turn_side &&
