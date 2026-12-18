@@ -33,7 +33,8 @@
 
 #define LOG_MAX (256 * 1024)
 #define MAX_BINS 8
-#define ALERT_POLL_MS 120000
+#define ALERT_POLL_MS 15000        /* refresh of cached /speedalert (D-Bus read in usercfg worker) */
+#define ALERT_RETRY_MS 8000        /* after a failed/409 read, keep last good value and retry later */
 
 static const char *g_logpath = "/tmp/health_svc.log";
 static const char *g_proc = "/proc";
@@ -99,6 +100,7 @@ static pthread_mutex_t g_tmu = PTHREAD_MUTEX_INITIALIZER;   /* g_track: collecto
 static long g_sys_up_s;
 static char g_alert_kv[64];                                  /* cached `alert=N;alertfailed=0|1` of usercfg (collector only) */
 static long g_alert_ms;
+static int g_alert_ok;
 
 static int probe(int port, const char *path, char *kv, size_t cap)
 {
@@ -170,10 +172,11 @@ static void collect(void)
             if (HL_SVCS[i].probe == HL_PROBE_SETTINGS) {
                 long nowm = splim_now_ms();
                 f.probed = probe(g_p_uc, "/settings", f.kv, sizeof f.kv);
-                if (f.probed > 0 && (!g_alert_ms || nowm - g_alert_ms > ALERT_POLL_MS)) {   /* slow D-Bus read: rarely, cached */
+                if (f.probed > 0 && (!g_alert_ms || nowm - g_alert_ms > (g_alert_ok ? ALERT_POLL_MS : ALERT_RETRY_MS))) {   /* slow D-Bus read: rarely, cached */
                     char ab[96];
                     g_alert_ms = nowm;
-                    if (probe(g_p_uc, "/speedalert", ab, sizeof ab) > 0) snprintf(g_alert_kv, sizeof g_alert_kv, "%s", ab);
+                    g_alert_ok = probe(g_p_uc, "/speedalert", ab, sizeof ab) > 0;   /* 409/fail: keep last good g_alert_kv */
+                    if (g_alert_ok) snprintf(g_alert_kv, sizeof g_alert_kv, "%s", ab);
                 }
                 if (g_alert_kv[0] && strlen(f.kv) + strlen(g_alert_kv) + 2 < sizeof f.kv) { strcat(f.kv, ";"); strcat(f.kv, g_alert_kv); }
             } else if (HL_SVCS[i].probe == HL_PROBE_SNAPSHOT) {

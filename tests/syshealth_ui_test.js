@@ -266,5 +266,11 @@ if (rl.mousedown) {
     ck(e.num === '1500' && e.unit === 'km', 'cpDist km10 unit');
     ck(T.navDist(undefined, 1).num === '--', 'navDist undefined -> --');
 }());
+/* usercfg Speed Limit Alert mode label */
+(function () {
+    var L = ['\u2014', 'Off', 'Visual', 'Audio & Visual', 'Demo 10 km/h'], i;
+    for (i = 0; i < 5; i++) { ck(T.alertLabel({ alert: String(i) }) === L[i], 'alertLabel ' + i); }
+    ck(T.alertLabel({}) === '\u2014' && T.alertLabel({ alert: '9' }) === '\u2014', 'alertLabel unknown');
+}());
 console.log(fails ? fails + ' FAILED' : 'syshealth_ui_test: all ok');
 process.exit(fails ? 1 : 0);
