@@ -109,7 +109,7 @@ for bg in ("c", "f"):
     for ck in FGS: ICON_STRIPS.append(("123|%s|%s" % (ck, bg), 123, ck, 1.8, bg, ["heart"]))
 
 # ---- mui ten re (toa do 100): o vuong DAC, nen #1c1f23 phu het o ----
-ARR_BG = "#1c1f23"; ARR_FG = "#e6edf3"
+ARR_FG = "#e6edf3"
 def arrow_cells():
     return ["none", "dest", "uL", "uR", "tL", "tR"] + ["r%d" % d for d in range(-150, 151, 30)] + ["o%d" % d for d in range(0, 360, 30)]
 def rot(p, deg, c):
@@ -117,8 +117,8 @@ def rot(p, deg, c):
     return (c[0] + x * math.cos(a) - y * math.sin(a), c[1] + x * math.sin(a) + y * math.cos(a))
 def fitp(s, cx, cy):
     return lambda p: (50 + s * (p[0] - cx), 50 + s * (p[1] - cy))
-def draw_arrow(name, size):
-    cv = Cv(size, 100, ARR_FG, ARR_BG); w0 = 10
+def draw_arrow(name, size, bg):
+    cv = Cv(size, 100, ARR_FG, BG[bg]); w0 = 10
     if name == "none": cv.line([(30, 50), (70, 50)], w0)
     elif name == "dest":
         f = fitp(0.66, 50, 52); pts = bez((50, 88), (24, 58), (28, 16), (50, 16)) + bez((50, 16), (72, 16), (76, 58), (50, 88))
@@ -144,6 +144,7 @@ def draw_arrow(name, size):
         for pl in ([(50, 88), (50, 22)], [(32, 40), (50, 22), (68, 40)]): cv.line([f(rot(p, r, (50, 55))) for p in pl], w0 * 0.7)
     return cv.out()
 ARR_SIZES = (34, 56, 88)
+ARR_BGS = {34: ("p", "f"), 56: ("c", "f"), 88: ("c", "f")}   # nen = nen that cua o chua (p hang chi tiet, f chon, c the)
 
 # ---- o lan: tap mui ten lan duong chuan (than chung tu day, nhanh re ro rang), moi o 1 PNG dac ----
 LANE_KEYS = ["00", "01", "02", "04", "08", "10", "20", "40", "80", "03", "05", "06", "07", "09", "11", "21", "22", "23"]
@@ -260,8 +261,9 @@ def main():
         for n in nm: items.append(("sign_ic_%s_%d_%s_%s.png" % (n, sz, fg, bg), draw_icon(n, sz, COLORS[fg], sw, BG[bg])))
     for z in ARR_SIZES:
         an = ["none", "r0"] if z == 56 else arrow_cells()   # 56 chi dung cho mui ten thang/khong (the BLE)
-        T["arrows"]["%d" % z] = " ".join(an)
-        for n in an: items.append(("sign_ar_%s_%d.png" % (n, z), draw_arrow(n, z)))
+        for bg in ARR_BGS[z]:
+            T["arrows"]["%d|%s" % (z, bg)] = " ".join(an)
+            for n in an: items.append(("sign_ar_%s_%d_%s.png" % (n, z, bg), draw_arrow(n, z, bg)))
     for z in (28, 24):
         for ck, on in (("on", True), ("off", False)):
             T["lanes"]["%d|%s" % (z, ck)] = " ".join(LANE_KEYS)

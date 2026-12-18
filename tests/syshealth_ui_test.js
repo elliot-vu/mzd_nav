@@ -150,9 +150,19 @@ if (rl.mousedown) {
     SVCS[3].mode = { link: 1, limit: 60, icon: 254, ndist: 300 }; timers[0]();
     ck(/>60</.test(c[3].innerHTML) || />60</.test(c[3].innerHTML.replace(/<[^>]*>/g, '><')), 'BLE card shows speed limit from mode.limit');
     SVCS[3].mode = { link: 1, limit: 60, icon: 32, turn_event: 4, turn_side: 2, turn_angle: 0, ndist: 300 }; timers[0]();
-    ck(c[3].innerHTML.indexOf('sign_ar_tR_88') >= 0, 'BLE card arrow follows mapped turn_event/side (turn right), not raw icon');
+    ck(c[3].innerHTML.indexOf('sign_ar_tR_88_c') >= 0, 'BLE card arrow follows mapped turn_event/side (turn right), not raw icon');
     SVCS[3].mode = { link: 1, limit: 60, icon: 31, turn_event: 4, turn_side: 1, turn_angle: 0, ndist: 300 }; timers[0]();
-    ck(c[3].innerHTML.indexOf('sign_ar_tL_88') >= 0, 'BLE card arrow turn left');
+    ck(c[3].innerHTML.indexOf('sign_ar_tL_88_c') >= 0, 'BLE card arrow turn left');
+    (function () {   /* BLE card layout: arrow row and sign row stacked, each inside card inner width (163px), arrow variant = card bg */
+        var h = c[3].innerHTML, rows = h.split('class="sh-r"').slice(1), widths = [], ri, mm, re = /style="width:(\d+)px;height:\d+px/g, w;
+        ck(rows.length === 2, 'BLE card has 2 stacked rows (arrow / bt+sign): ' + rows.length);
+        for (ri = 0; ri < rows.length; ri++) { w = 0; while ((mm = re.exec(rows[ri].split('</div>')[0]))) { w += Number(mm[1]); } widths.push(w); }
+        ck(widths[0] > 0 && widths[0] <= 163 && widths[1] > 0 && widths[1] + 10 <= 163, 'BLE rows fit card width: ' + widths.join(','));
+        ck(rows[0].indexOf('sign_ar_') >= 0 && rows[0].indexOf('sign_sg_') < 0, 'arrow not on sign row');
+        ck(rows[1].indexOf('sign_sg_r_c_56') >= 0, 'sign on its own row, card bg variant');
+        ck(!/sign_ar_[A-Za-z0-9]+_\d+\.png/.test(all + h), 'arrow filenames carry bg variant');
+        ck(/sign_ar_[A-Za-z0-9]+_88_c\.png/.test(c[0].innerHTML + c[3].innerHTML), 'unfocused card arrow uses bg c');
+    })();
     SVCS[3].mode = { link: 0 };
     if (process.env.HS_SERVICES) {   /* whole chain: real health_svc /services JSON (btle /health -> health_svc) -> JS card + detail */
         var real = JSON.parse(fs.readFileSync(process.env.HS_SERVICES, 'utf8')).services.filter(function (s) { return s.name === 'btle_svc'; })[0];
@@ -217,7 +227,7 @@ if (rl.mousedown) {
     var IMGS = vm.runInNewContext(SRC.match(/\/\*SPR-BEGIN\*\/([\s\S]*?)\/\*SPR-END\*\//)[1] + '; IMGS'), want = {}, nf = 0;
     function fname(sh, key, n) {
         var p = key.split('|');
-        return sh === 'icons' ? 'sign_ic_' + n + '_' + p[0] + '_' + p[1] + '_' + p[2] : sh === 'arrows' ? 'sign_ar_' + n + '_' + key : sh === 'lanes' ? 'sign_ln_' + p[0] + '_' + p[1] + '_' + n : 'sign_sg_' + n + '_' + key;
+        return sh === 'icons' ? 'sign_ic_' + n + '_' + p[0] + '_' + p[1] + '_' + p[2] : sh === 'arrows' ? 'sign_ar_' + n + '_' + p[0] + '_' + p[1] : sh === 'lanes' ? 'sign_ln_' + p[0] + '_' + p[1] + '_' + n : 'sign_sg_' + n + '_' + key;
     }
     Object.keys(IMGS).forEach(function (sh) {
         Object.keys(IMGS[sh]).forEach(function (k) {

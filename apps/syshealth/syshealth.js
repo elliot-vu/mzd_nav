@@ -32,13 +32,13 @@
        Moi nen (card c / card focus f / the t / trang p / nut b,bf,bw,bwf,bo / chip ch) co 1 bien the; JS chon theo nen hien tai.
        Khong SVG, khong scale, khong border-radius (nhu GUI goc Mazda). */
     /*SPR-BEGIN*/
-    var IMGS = {icons:{'123|green|c':'heart','123|green|f':'heart','123|grey|c':'heart','123|grey|f':'heart','123|red|c':'heart','123|red|f':'heart','123|yellow|c':'heart','123|yellow|f':'heart','14|dim|ch':'road gps ack','14|ok|bo':'road gps ack','20|dim|f':'nav road bt phone chip heart logs restart ack gps lane sw car clock','20|dim|p':'nav road bt phone chip heart logs restart ack gps lane sw car clock','20|green|t':'nav road bt phone chip heart gear','20|grey|t':'nav road bt phone chip heart gear','20|red|t':'nav road bt phone chip heart gear','20|yellow|t':'nav road bt phone chip heart gear','22|btn|b':'back logs raw tiles','22|btn|bf':'logs raw tiles','22|btn|bo':'ack','22|btn|bw':'restart','22|btn|bwf':'restart','43|blue|c':'bt','43|blue|f':'bt','43|gblue|c':'bt','43|gblue|f':'bt','49|off|c':'road','49|off|f':'road','78|off|c':'nav road bt phone chip gear heart','78|off|f':'nav road bt phone chip gear heart','92|bad|c':'chip','92|bad|f':'chip','92|ok|c':'chip','92|ok|f':'chip'},arrows:{'34':'none dest uL uR tL tR r-150 r-120 r-90 r-60 r-30 r0 r30 r60 r90 r120 r150 o0 o30 o60 o90 o120 o150 o180 o210 o240 o270 o300 o330','56':'none r0','88':'none dest uL uR tL tR r-150 r-120 r-90 r-60 r-30 r0 r30 r60 r90 r120 r150 o0 o30 o60 o90 o120 o150 o180 o210 o240 o270 o300 o330'},lanes:{'24|off':'00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23','24|on':'00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23','28|off':'00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23','28|on':'00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23'},signs:{'32':'r_f r_p n_f n_p','56':'r_c r_f n_c n_f'}};
+    var IMGS = {icons:{'123|green|c':'heart','123|green|f':'heart','123|grey|c':'heart','123|grey|f':'heart','123|red|c':'heart','123|red|f':'heart','123|yellow|c':'heart','123|yellow|f':'heart','14|dim|ch':'road gps ack','14|ok|bo':'road gps ack','20|dim|f':'nav road bt phone chip heart logs restart ack gps lane sw car clock','20|dim|p':'nav road bt phone chip heart logs restart ack gps lane sw car clock','20|green|t':'nav road bt phone chip heart gear','20|grey|t':'nav road bt phone chip heart gear','20|red|t':'nav road bt phone chip heart gear','20|yellow|t':'nav road bt phone chip heart gear','22|btn|b':'back logs raw tiles','22|btn|bf':'logs raw tiles','22|btn|bo':'ack','22|btn|bw':'restart','22|btn|bwf':'restart','43|blue|c':'bt','43|blue|f':'bt','43|gblue|c':'bt','43|gblue|f':'bt','49|off|c':'road','49|off|f':'road','78|off|c':'nav road bt phone chip gear heart','78|off|f':'nav road bt phone chip gear heart','92|bad|c':'chip','92|bad|f':'chip','92|ok|c':'chip','92|ok|f':'chip'},arrows:{'34|f':'none dest uL uR tL tR r-150 r-120 r-90 r-60 r-30 r0 r30 r60 r90 r120 r150 o0 o30 o60 o90 o120 o150 o180 o210 o240 o270 o300 o330','34|p':'none dest uL uR tL tR r-150 r-120 r-90 r-60 r-30 r0 r30 r60 r90 r120 r150 o0 o30 o60 o90 o120 o150 o180 o210 o240 o270 o300 o330','56|c':'none r0','56|f':'none r0','88|c':'none dest uL uR tL tR r-150 r-120 r-90 r-60 r-30 r0 r30 r60 r90 r120 r150 o0 o30 o60 o90 o120 o150 o180 o210 o240 o270 o300 o330','88|f':'none dest uL uR tL tR r-150 r-120 r-90 r-60 r-30 r0 r30 r60 r90 r120 r150 o0 o30 o60 o90 o120 o150 o180 o210 o240 o270 o300 o330'},lanes:{'24|off':'00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23','24|on':'00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23','28|off':'00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23','28|on':'00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23'},signs:{'32':'r_f r_p n_f n_p','56':'r_c r_f n_c n_f'}};
 /*SPR-END*/
     var IMGDIR = 'apps/syshealth/img/';
     /* moi anh = 1 file PNG rieng, hien o kich thuoc nguyen (background-position 0 0); IMGS liet ke file nao co that (bang sinh boi scripts/gen_icon_png.py) */
     function imgFile(sh, key, name) {
         var p = key.split('|');
-        return sh === 'icons' ? 'sign_ic_' + name + '_' + p[0] + '_' + p[1] + '_' + p[2] : sh === 'arrows' ? 'sign_ar_' + name + '_' + key
+        return sh === 'icons' ? 'sign_ic_' + name + '_' + p[0] + '_' + p[1] + '_' + p[2] : sh === 'arrows' ? 'sign_ar_' + name + '_' + p[0] + '_' + p[1]
             : sh === 'lanes' ? 'sign_ln_' + p[0] + '_' + p[1] + '_' + name : 'sign_sg_' + name + '_' + key;
     }
     function spr(sh, key, name, extra, inner) {
@@ -77,7 +77,7 @@
     function qrot(r) { r = Math.round(r / 30) * 30; return r < -150 ? -150 : r > 150 ? 150 : r; }
     /* mui ten re (o vuong dac): ev=turn_event (3 slight, 4 turn, 5 sharp, 6 U, 13 roundabout, 14 straight, 19 dest), side 1=L 2=R, ang=turn_angle */
     function arrow(ev, side, ang, size) {
-        var a = Math.abs(num(ang)), sd = (side === 1 ? -1 : 1), nm;
+        var a = Math.abs(num(ang)), sd = (side === 1 ? -1 : 1), nm, z;
         if (!ev) { nm = 'none'; }
         else if (ev === 19) { nm = 'dest'; }
         else if (ev === 13) { nm = 'o' + ((((Math.round(num(ang) / 30) * 30) % 360) + 360) % 360); }
@@ -87,7 +87,8 @@
         else if (ev === 3) { nm = 'r' + qrot(sd * (a >= 15 && a <= 70 ? a : 40)); }
         else if (ev === 14 || ev === 1 || ev === 9 || ev === 10) { nm = 'r' + qrot(sd * 22); }
         else { nm = side === 1 ? 'tL' : 'tR'; }
-        return spr('arrows', String(nearest([34, 56, 88], size)), nm);
+        z = nearest([34, 56, 88], size);
+        return spr('arrows', z + '|' + (BGC === 'f' ? 'f' : (z === 34 ? 'p' : 'c')), nm);
     }
     function laneDecode(hex, count) { var out = [], i; hex = String(hex || ''); for (i = 0; i + 1 < hex.length && out.length < (count || 0) && out.length < 12; i += 2) { out.push(parseInt(hex.substr(i, 2), 16) || 0); } return out; }
     /* bitmask huong lan (bit0 thang,1 trai,2 phai,3 chech trai,4 chech phai,5 quay dau,6 gat trai,7 gat phai) -> khoa mui ten co san.
@@ -150,7 +151,7 @@
         }
         if (n === 'navigation_hud_svc') {
             o.icon = 'nav'; ev = num(m.turn_event); sd = num(m.turn_side); an = m.turn_angle;
-            o.vis = rr(H - 28 * k, arrow(ev, sd, an, 78 * k, '#e6edf3') + '<span style="display:inline-block;width:' + (6 * k) + 'px"></span>' + sign(m.limit)) + rr(28 * k, (navLanes(m) || laneBar(m.lanes, 130 * k, 20 * k)));
+            o.vis = rr(H - 28 * k, arrow(ev, sd, an, 88, '#e6edf3') + '<span style="display:inline-block;width:6px"></span>' + sign(m.limit)) + rr(28 * k, (navLanes(m) || laneBar(m.lanes, 130 * k, 20 * k)));
             du = navDist(m.dist, m.unit); o.num = du.num; o.unit = du.unit;
             o.status = m.nav_owner ? 'Nav: ' + m.nav_owner : 'No route'; o.sub = m.street || '';
         } else if (n === 'drive_assist_svc') {
@@ -162,7 +163,7 @@
             o.sub = (m.source ? String(m.source).toUpperCase() : '') + (has(m.speed_kmh) ? ' \u00b7 ' + m.speed_kmh + ' km/h' : '');
         } else if (n === 'btle_svc') {
             o.icon = 'bt'; up = num(m.link) ? 1 : 0;
-            o.vis = rr(H, icon('bt', 38 * k, up ? '#58a6ff' : '#6e7681', 2.2) + '<span style="display:inline-block;width:' + (3 * k) + 'px"></span>' + arrow(num(m.turn_event), num(m.turn_side), m.turn_angle, 78 * k, '#e6edf3') + '<span style="display:inline-block;width:' + (3 * k) + 'px"></span>' + sign(m.limit, 48 * k));
+            o.vis = rr(100, arrow(num(m.turn_event), num(m.turn_side), m.turn_angle, 88, '#e6edf3')) + rr(66, icon('bt', 43, up ? '#58a6ff' : '#6e7681', 2.2) + '<span style="display:inline-block;width:10px"></span>' + sign(m.limit));
             d = num(m.ndist); if (m.ndist === undefined || d >= 4294967295) { o.num = '--'; } else if (d >= 1000) { o.num = String(Math.round(d / 100) / 10); o.unit = 'km'; } else { o.num = String(d); o.unit = 'm'; }
             o.status = up ? 'Link up' : 'Link down'; o.sub = m.street ? m.street : (has(m.nav_age_s) ? 'Packet ' + m.nav_age_s + ' s ago' : '');
         } else if (n === 'carplay') {
