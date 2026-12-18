@@ -147,6 +147,9 @@ if (rl.mousedown) {
     for (k = 0; k < c.length; k++) { all += c[k].innerHTML; }
     ck(/<span class="sh-i[^"]*" style="width:\d+px;height:\d+px;background:url\(apps\/syshealth\/img\/sign_ic_[a-z]+_\d+_[a-z]+_[a-z]+\.png\) no-repeat 0 0/.test(all), 'cards contain png icons (one file each)');
     ck(!/<svg|<text[\s>]/.test(all), 'no svg/<text> in cards');
+    SVCS[3].mode = { link: 1, limit: 60, icon: 254, ndist: 300 }; timers[0]();
+    ck(/>60</.test(c[3].innerHTML) || />60</.test(c[3].innerHTML.replace(/<[^>]*>/g, '><')), 'BLE card shows speed limit from mode.limit');
+    SVCS[3].mode = { link: 0 };
     (function () {
         var re = /url\(apps\/syshealth\/img\/([A-Za-z0-9_]+\.png)\)/g, m, n = 0, G = ctx.SysHealth._t.laneGlyph, mk, i, OK = ' 00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23 ', cur = {}, want = { 5: '05', 3: '03', 0: '00', 1: '01', 0x23: '23', 0x41: '03', 0x81: '05', 0x0A: '02', 0x18: '06', 0x11: '11', 0x09: '09', 0x25: '05', 0x24: '04', 0x28: '22', 0x0B: '03', 0xFF: '07', 0xC0: '06', 0x60: '22' };
         while ((m = re.exec(all))) { n++; ck(fs.existsSync(path.join(__dirname, '..', 'apps/syshealth/img', m[1])), 'rendered image exists on disk: ' + m[1]); }

@@ -11,7 +11,7 @@ f5a32497382493a766c36c4503f2b6a2 28699 ui/ui.css
 90662ea2d7b13783b3e4e0bbf9367456 12267 ui/ui.js
 3b6574c12116634f285fc6167a2fcce2 26845 scripts/settings-row.sh
 7cffc6ec6cd699152acbb6f6d230e77e 7308 scripts/apps-menu.sh
-19488127fc2998e5d42128f118bd88c5 527360 syshealth/syshealth.tar
+9d3b379746ce7dd82636383fb4dc408c 527360 syshealth/syshealth.tar
 a882fb8d3b072e5c0a60c05222613a00 22528302 data/vn_speed_waze.idx
 72cef5123945e845693b50a7625cbb91 103712 data/vn_lanes_waze.idx
 c7d8294c482bbbfdaa4331a2c7fd7568 113641618 data/vn_speed_hkt.idx

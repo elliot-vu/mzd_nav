@@ -32,6 +32,7 @@ ck "default source: vietmap inactive" "$(snap limit_owner)" none
 hl() { curl -s http://127.0.0.1:47701/health | tr ';' '\n' | grep "^$1=" | cut -d= -f2-; }
 ck "health link=1 with source!=vietmap" "$(hl link)" 1
 ck "health vietmap_active=0" "$(hl vietmap_active)" 0
+ck "health limit=50 (System Health reads key limit)" "$(hl limit)" 50
 
 curl -s -o /dev/null -X PUT -d 'source=vietmap' http://127.0.0.1:$UCP/settings
 sleep 1.5

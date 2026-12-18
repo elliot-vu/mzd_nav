@@ -162,7 +162,7 @@
             o.sub = (m.source ? String(m.source).toUpperCase() : '') + (has(m.speed_kmh) ? ' \u00b7 ' + m.speed_kmh + ' km/h' : '');
         } else if (n === 'btle_svc') {
             o.icon = 'bt'; up = num(m.link) ? 1 : 0; ev = num(m.icon);
-            o.vis = rr(H, icon('bt', 38 * k, up ? '#58a6ff' : '#6e7681', 2.2) + '<span style="display:inline-block;width:' + (3 * k) + 'px"></span>' + arrow(ev > 0 && ev < 250 ? 14 : 0, 0, 0, 50 * k, '#e6edf3') + '<span style="display:inline-block;width:' + (3 * k) + 'px"></span>' + sign(m.lim, 48 * k));
+            o.vis = rr(H, icon('bt', 38 * k, up ? '#58a6ff' : '#6e7681', 2.2) + '<span style="display:inline-block;width:' + (3 * k) + 'px"></span>' + arrow(ev > 0 && ev < 250 ? 14 : 0, 0, 0, 50 * k, '#e6edf3') + '<span style="display:inline-block;width:' + (3 * k) + 'px"></span>' + sign(m.limit, 48 * k));
             d = num(m.ndist); if (m.ndist === undefined || d >= 4294967295) { o.num = '--'; } else if (d >= 1000) { o.num = String(Math.round(d / 100) / 10); o.unit = 'km'; } else { o.num = String(d); o.unit = 'm'; }
             o.status = up ? 'Link up' : 'Link down'; o.sub = m.street ? m.street : (has(m.nav_age_s) ? 'Packet ' + m.nav_age_s + ' s ago' : '');
         } else if (n === 'carplay') {
@@ -301,7 +301,7 @@
         } else if (n === 'btle_svc') {
             row('bt', 'Link', num(m.link) ? chip('Connected', 'green') : chip('Down', 'red'), ['link']);
             if (def('nav_age_s')) { row('clock', 'Last packet', esc(agoS(m.nav_age_s)), ['nav_age_s']); }
-            row('car', 'Speed limit', function () { return sign(m.lim, 32); }, ['lim']);
+            row('car', 'Speed limit', function () { return sign(m.limit, 32); }, ['limit']);
             ev = num(m.icon); row('nav', 'Next turn', arrow(ev > 0 && ev < 250 ? 14 : 0, 0, 0, 34, '#e6edf3') + ' ' + esc(ev > 0 && ev < 250 ? 'Guidance' : 'None'), ['icon']);
             if (def('ndist')) { row('gps', 'Distance', esc(num(m.ndist) >= 4294967295 ? '-' : fmtM(m.ndist)), ['ndist']); }
             row('road', 'Street', esc(m.street || '-'), ['street']);
