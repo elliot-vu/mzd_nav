@@ -176,7 +176,6 @@
             o.icon = 'gear'; var src = num(m.enabled) ? String(m.source || '-').toLowerCase() : 'off', bc = { waze: ['#5ac8fa', '#17323d'], vietmap: ['#6ea8ff', '#1b2a42'], hkt: ['#b39ddb', '#2a2438'], off: ['#9aa0a6', '#25282c'] };
             o.vis = rr(H * 0.4, '<span class="sh-badge" style="background:' + (bc[src] || bc.off)[1] + ';color:' + (bc[src] || bc.off)[0] + ';font-size:' + (src === 'vietmap' ? 20 * k : 26 * k) + 'px;height:' + (44 * k) + 'px;line-height:' + (44 * k) + 'px">' + esc(src.toUpperCase()) + '</span>')
                 + rr(H * 0.2, '<span class="sh-chip' + (num(m.lanes) ? ' on' : '') + '">' + chipIcon('road', num(m.lanes)) + 'Lanes</span>')
-                + rr(H * 0.2, '<span class="sh-chip' + (num(m.alertdemo) ? ' on' : '') + '">' + chipIcon('ack', num(m.alertdemo)) + 'Alert demo</span>')
                 + rr(H * 0.2, '<span class="sh-chip' + (num(m.alert) > 1 ? ' on' : '') + '">' + chipIcon('ack', num(m.alert) > 1) + 'Alert: ' + esc(alertLabel(m)) + (num(m.alertfailed) ? ' (unchanged)' : '') + '</span>');
             o.num = num(m.enabled) ? 'ON' : 'OFF'; o.status = 'Speed data'; o.sub = num(m.autostreet) ? 'Auto street ' + m.autostreet : 'Auto street off';
         } else if (n === 'btle_shim') {
