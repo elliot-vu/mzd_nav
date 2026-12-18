@@ -143,8 +143,12 @@ void vm_map_h50_icon(int icon, uint32_t *ev, uint32_t *side, int32_t *angle)
         case 0x0F: e = 10; s = 1; break;               // mergeSlightLeft
         case 0x10: e = 10; s = 2; break;               // mergeSlightRight
         case 0x11: e = 14; s = 3; break;               // mergeStraight
-        case 0x17: e = 13; s = 2; a = 270; break;      // roundaboutLeft
-        case 0x18: e = 13; s = 2; a = 90;  break;      // roundaboutRight
+        // 0x17/0x18: car log 2026-12-18 showed Vietmap sends 0x18 ("Right", dist 500, text
+        // "Tai vong xuyen, di the..." cut at 28 B so the exit number is lost) for a roundabout
+        // whose real exit is LEFT -> plain Left/Right is the entry/circulation tag, NOT the exit
+        // direction. Exit unknown -> neutral straight-through glyph instead of a wrong side.
+        case 0x17: e = 13; s = 2; a = 0;   break;      // roundaboutLeft (exit unknown)
+        case 0x18: e = 13; s = 2; a = 0;   break;      // roundaboutRight (exit unknown)
         case 0x19: e = 13; s = 2; a = 225; break;      // roundaboutSharpLeft
         case 0x1A: e = 13; s = 2; a = 135; break;      // roundaboutSharpRight
         case 0x1B: e = 13; s = 2; a = 315; break;      // roundaboutSlightLeft
