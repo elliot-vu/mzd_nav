@@ -1,5 +1,9 @@
 # Ghi chú RE giao thức H50 & DJBT trên Vietmap Live (`tools/vmhud_mac/`)
 
+## Lấy capture H50 trên xe
+
+Trong bộ cài USB, chọn **Save Logs** rồi lấy `logs/vmcap.log` và `logs/vmcap.log.1` nếu có. Shim ghi vào `/data_persist/btle_shim/vmcap.log` và xoay ở 2 MiB. Mỗi dòng có thời điểm nhận (Unix giây), mã lệnh, độ dài payload và toàn bộ payload dạng hex sau giải mã. Capture ghi cả handshake và lệnh chưa biết. Trong một kết nối, shim bỏ qua payload giống hệt lần đã ghi gần nhất của cùng mã lệnh. Thay đổi khoảng cách, lượt xóa làn và lượt gửi lại dữ liệu sau khi thay đổi đều có thể đối chiếu theo thứ tự dòng.
+
 ## Wire format iOS đã đối chiếu (2026-12-18)
 
 Nguồn là `Runner.app/Frameworks/App.framework/App` trong bundle người dùng cung cấp, Vietmap Live 3.4.5 build 179397397. SHA-256 của Mach-O là `d20cc8a75e31657da54899f0ae8f5f8188e99503e3f974e26ada922783aca3da`. Các địa chỉ dưới đây là địa chỉ tĩnh trong Mach-O. Đối chiếu thêm với dữ liệu BLE app gửi trên `9ABC` từ [vmhud_log.txt](vmhud_log.txt).

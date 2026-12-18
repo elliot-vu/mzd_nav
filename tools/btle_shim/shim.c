@@ -15,6 +15,7 @@
  */
 #define _GNU_SOURCE
 #include "btle_core.h"
+#include "h50_capture.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -353,6 +354,7 @@ typedef struct {
   int overflow, sp_eof;
   uint32_t start_ms, last_tick;
   int healthy_done;
+  h50_capture_last captured[256];
   btle_core core;
 } proxy_t;
 
@@ -444,57 +446,55 @@ static void cb_pkt(void *u, int dir, const uint8_t *p, size_t n) {
 static void snoop_tick(uint32_t now) {
   if (g_snoop_n && (uint32_t)(now - g_snoop_flush_ms) >= 1000) { snoop_flush(); g_snoop_flush_ms = now; }
 }
-static uint32_t cap_hash(uint8_t cmd, const uint8_t *pl, size_t pn) {
-  uint32_t h = 2166136261u; size_t i;
-  h ^= cmd; h *= 16777619u;
-  for (i = 0; i < pn; i++) {
-    uint8_t b = pl[i];
-    if (cmd == 0x06 && i >= 1 && i <= 3) b = 0; /* mask nav distance countdown */
-    h ^= b; h *= 16777619u;
-  }
-  return h ? h : 1u;
-}
 static void cb_cap(void *u, uint8_t cmd, const uint8_t *pl, size_t pn) {
+  static const char hex[] = "0123456789ABCDEF";
   static int fd = -1;
-  static long bytes = 0;
-  static uint32_t seen[2048];
-  static size_t seen_n = 0;
-  static unsigned short per_cmd[256];
-  static char line[2 * 4096 + 64];
-  uint32_t h; int off, known = 0; size_t j, m, i;
-  (void)u;
-  switch (cmd) {
-    case 0x23: case 0x08: case 0x0D: case 0x0A:
-    case 0xA1: case 0x03: case 0x04: case 0x05: known = 1; break;
-    default: break;
+  static off_t bytes;
+  proxy_t *x = (proxy_t *)u;
+  h50_capture_last *last = &x->captured[cmd];
+  char line[2 * H50_PAYLOAD_MAX + 64];
+  size_t i, len;
+  int prefix;
+  ssize_t written;
+  if (pn > sizeof last->payload || h50_capture_repeated(last, pl, pn)) return;
+  prefix = snprintf(line, sizeof line, "%u cmd=0x%02X len=%u hex=",
+                    (unsigned)real_unix(), cmd, (unsigned)pn);
+  if (prefix < 0 || (size_t)prefix + pn * 2 >= sizeof line) return;
+  len = (size_t)prefix;
+  for (i = 0; i < pn; i++) {
+    line[len++] = hex[pl[i] >> 4];
+    line[len++] = hex[pl[i] & 15];
   }
-  if (known) {
-    if (per_cmd[cmd]) return;               /* keepalive/config: once per cmd */
-  } else {
-    if (per_cmd[cmd] >= 64) return;          /* per-cmd flood cap */
-    h = cap_hash(cmd, pl, pn);
-    for (i = 0; i < seen_n; i++) if (seen[i] == h) return;  /* unique only */
-    if (seen_n < sizeof seen / sizeof seen[0]) seen[seen_n++] = h;
-  }
+  line[len++] = '\n';
   if (fd < 0) {
     struct stat st;
-    fd = open(BTLE_VMCAP_PATH, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    fd = real_open(BTLE_VMCAP_PATH, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     if (fd < 0) return;
-    if (fstat(fd, &st) == 0) bytes = (long)st.st_size;
+    bytes = fstat(fd, &st) == 0 ? st.st_size : 0;
   }
-  if (bytes >= BTLE_VMCAP_MAX) return;
-  m = pn < 4096 ? pn : 4096;
-  off = snprintf(line, sizeof line, "%u cmd=0x%02X len=%u hex=", (unsigned)real_unix(), cmd, (unsigned)pn);
-  for (j = 0; j < m && off < (int)sizeof line - 3; j++)
-    off += snprintf(line + off, sizeof line - off, "%02X", pl[j]);
-  if (off < (int)sizeof line - 1) line[off++] = '\n';
-  if (write(fd, line, (size_t)off) > 0) { bytes += off; per_cmd[cmd]++; }
+  if (bytes + (off_t)len > BTLE_VMCAP_MAX) {
+    if (rename(BTLE_VMCAP_PATH, BTLE_VMCAP_PATH ".1") != 0) return;
+    real_close(fd);
+    fd = real_open(BTLE_VMCAP_PATH, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    bytes = 0;
+  }
+  written = TEMP_FAILURE_RETRY(write(fd, line, len));
+  if (written == (ssize_t)len) {
+    bytes += written;
+    h50_capture_remember(last, pl, pn);
+  } else {
+    if (written > 0) ftruncate(fd, bytes);
+    real_close(fd);
+    fd = -1;
+  }
 }
 static void cb_vm(void *u, const vmhud_state *st) {
-  (void)u;
   if (st->link) {
     if (vm_changed(st) || mono_ms() - g_last_send_ms >= 250) udp_send(st, 1);
   } else {
+    proxy_t *x = (proxy_t *)u;
+    memset(x->captured, 0, sizeof x->captured);
     udp_send(st, 0);
   }
 }

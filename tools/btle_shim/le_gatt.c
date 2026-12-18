@@ -277,8 +277,7 @@ static void h50_on_speed(le_gatt *g, const uint8_t *payload, size_t plen) {
 }
 
 static void h50_on_nav(le_gatt *g, const uint8_t *p, size_t plen) {
-  char l[320], hx[130];
-  size_t nlen, hi, hn = plen < 48 ? plen : 48;
+  size_t nlen;
   /* iOS _sendDirectionInfo: icon, BE24 metres, literal 1, UTF-8 byte count, text. */
   if (plen < 6 || 6 + (size_t)p[5] != plen) return;
   g->vm.icon = p[0];
@@ -294,11 +293,6 @@ static void h50_on_nav(le_gatt *g, const uint8_t *p, size_t plen) {
   }
   if (p[0] != 0 && !g->h50_nav_street)
     h50_copy_utf8(g->vm.street, sizeof g->vm.street, (const uint8_t *)g->h50_spd_street, strlen(g->h50_spd_street));
-  /* Log the original payload so the transmitted text and icon can be compared. */
-  for (hi = 0; hi < hn; hi++) snprintf(hx + hi * 2, 3, "%02X", p[hi]);
-  hx[hn * 2] = 0;
-  snprintf(l, sizeof l, "h50: nav icon=%d dist=%u street=%s plen=%u raw=%s", g->vm.icon, g->vm.nav_dist, g->vm.street, (unsigned)plen, hx);
-  glog(g, l);
   if (g->io.vm_state) g->io.vm_state(g->io.u, &g->vm);
 }
 
@@ -330,6 +324,7 @@ static void feed_h50(le_gatt *g, const uint8_t *v, size_t n) {
   while (end > 9 && dec[end - 1] == 0) end--;
   if (end < 11 || dec[end - 2] != 0x0D || dec[end - 1] != 0x0A) return;
   cmd = dec[8];
+  if (g->io.cap) g->io.cap(g->io.u, cmd, dec + 9, end - 11);
   if (cmd == 0xFB || cmd == 0xFC || cmd == 0x24) {
     if (cmd == 0xFC) resp = "0.0.0;0.0.0;H50;H50Protocol;";
     else if (cmd == 0x24) resp = "0.0.0;NONE";
@@ -344,7 +339,6 @@ static void feed_h50(le_gatt *g, const uint8_t *v, size_t n) {
     return;
   }
   if (g->h50_done < 3) return;
-  if (g->io.cap) g->io.cap(g->io.u, cmd, dec + 9, (size_t)(end - 11));
   if (cmd == 0x02) {
     h50_on_speed(g, dec + 9, end - 2 - 9);
     return;

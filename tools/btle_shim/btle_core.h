@@ -14,7 +14,7 @@ typedef struct {
   void (*to_ctrl)(void *u, const uint8_t *p, size_t n); /* bytes to UART (complete H4 packets, or raw in passthrough) */
   void (*to_host)(void *u, const uint8_t *p, size_t n); /* bytes to bds */
   void (*log)(void *u, const char *line);
-  void (*on_cap)(void *u, uint8_t cmd, const uint8_t *pl, size_t pn); /* raw lane-candidate capture; may be NULL */
+  void (*on_cap)(void *u, uint8_t cmd, const uint8_t *pl, size_t pn); /* decoded H50 command and payload; may be NULL */
   void (*on_vmhud)(void *u, const vmhud_state *st);     /* each CMD01 and on link change */
   uint32_t (*now_ms)(void *u);
   /* optional observer: one call per complete H4 packet actually written to (dir 0) / read from (dir 1)
