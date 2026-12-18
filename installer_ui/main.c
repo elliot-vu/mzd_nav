@@ -179,6 +179,9 @@ static void build_status(sb_t *o)
     kvget(raw, "total", v, sizeof v);
     snprintf(tmp, sizeof tmp, "%ld", num(v, 0, 999999));
     sb_s(o, ",\"total\":"); sb_s(o, tmp);
+    kvget(raw, "stepup", v, sizeof v);
+    snprintf(tmp, sizeof tmp, "%ld", v[0] ? num(v, 0, 999999) : -1L);
+    sb_s(o, ",\"stepup\":"); sb_s(o, tmp);
     sb_s(o, ",\"stept\":[");
     if (kvget(raw, "stept", v, sizeof v)) {
         char *q, *save = NULL;

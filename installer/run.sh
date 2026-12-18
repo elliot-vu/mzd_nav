@@ -86,6 +86,7 @@ UI_DONE=0; UI_TOTAL=1; UI_FIX=1
 UI_STARTED=""; UI_TOTALSEC=""; START_UP=""; END_LOGGED=0
 MODE=""
 
+NICE=""; command -v nice >/dev/null 2>&1 && nice -n 19 true 2>/dev/null && NICE="nice -n 19"
 upt() { UPT=0; read -r _u1 _u2 < /proc/uptime 2>/dev/null && UPT=${_u1%%.*}; case "$UPT" in ''|*[!0-9]*) UPT=0 ;; esac; }
 log() { # timestamp (car clock may be wrong) + uptime seconds; one `date` fork per call: never log in tight loops
     upt
@@ -96,8 +97,10 @@ log() { # timestamp (car clock may be wrong) + uptime seconds; one `date` fork p
 ui_clean() { printf '%s' "$1" | sed 's/\\n/ /g' | tr '\n\r' '  ' | cut -c1-200; }
 ui_write() { # atomic status file (tmp + mv); no-op when neither UI nor progress file is active
     [ -n "$UI_STATUS" ] || return 0
-    printf 'state=%s\naction=%s\npct=%s\nstep=%s\nmsg=%s\ninstalled=%s\nversion=%s\nstepi=%s\ncountdown=%s\nsteps=%s\nstarted=%s\ntotal=%s\nstept=%s\n' \
-        "$UI_STATE" "$UI_ACTION" "$UI_PCT" "$UI_STEP" "$UI_MSG" "$UI_INSTALLED" "$UI_VERSION" "$UI_STEPI" "$UI_COUNT" "$UI_STEPS" "$UI_STARTED" "$UI_TOTALSEC" "$UI_STEPT" \
+    _sup=""
+    if [ -n "$STEP_N" ]; then upt; _sup=$((UPT - STEP_T0)); [ "$_sup" -ge 0 ] || _sup=0; fi
+    printf 'state=%s\naction=%s\npct=%s\nstep=%s\nmsg=%s\ninstalled=%s\nversion=%s\nstepi=%s\ncountdown=%s\nsteps=%s\nstarted=%s\ntotal=%s\nstept=%s\nstepup=%s\n' \
+        "$UI_STATE" "$UI_ACTION" "$UI_PCT" "$UI_STEP" "$UI_MSG" "$UI_INSTALLED" "$UI_VERSION" "$UI_STEPI" "$UI_COUNT" "$UI_STEPS" "$UI_STARTED" "$UI_TOTALSEC" "$UI_STEPT" "$_sup" \
         > "$UI_STATUS.tmp" 2>/dev/null && mv -f "$UI_STATUS.tmp" "$UI_STATUS" 2>/dev/null || :
     [ -z "$HUD_PROGRESS_HIST" ] || echo "$UI_PCT" >> "$HUD_PROGRESS_HIST" 2>/dev/null || :
 }
@@ -250,7 +253,7 @@ ui_sum_ok() { # $1 = file in $APP: must have a checksums.txt entry and match it
     [ -n "$_us" ] || return 1
     [ "$(wc -c < "$APP/$1" 2>/dev/null | tr -d ' ')" = "${_us#* }" ] || return 1
     if command -v md5sum >/dev/null 2>&1; then
-        [ "$(md5sum "$APP/$1" 2>/dev/null | awk '{print $1}')" = "${_us%% *}" ] || return 1
+        [ "$($NICE md5sum "$APP/$1" 2>/dev/null | awk '{print $1}')" = "${_us%% *}" ] || return 1
     fi
     return 0
 }
@@ -939,9 +942,12 @@ fi
 if awk '$2=="/" && $4 ~ /(^|,)ro(,|$)/ {f=1} END {exit !f}' /proc/mounts; then
     ROOT_WAS_RO=1
 fi
+log "preflight: remount rw / begin"
 mount -o remount,rw / || fail "Cannot remount root read-write"
+log "preflight: remount rw / done"
 ROOT_CHANGED=1
 ( echo 1 > "/sys/class/gpio/Watchdog Disable/value" ) 2>/dev/null || :
+log "preflight: before message/ui_begin"
 message "Running $MODE...\nDo not remove the USB drive."
 ui_begin
 
@@ -960,7 +966,7 @@ HAVE_MD5=0
 command -v md5sum >/dev/null 2>&1 && HAVE_MD5=1
 
 md5f() {
-    if [ "$HAVE_MD5" = 1 ]; then md5sum "$1" 2>/dev/null | awk '{print $1}'
+    if [ "$HAVE_MD5" = 1 ]; then $NICE md5sum "$1" 2>/dev/null | awk '{print $1}'
     else md5 -q "$1" 2>/dev/null; fi
 }
 
@@ -998,7 +1004,7 @@ install_file_do() { # $1=filename in $APP, $2=dest path, $3=sig file (optional)
             fi
             if [ "$HAVE_MD5" = 1 ] && [ -n "$_emd5" ]; then
                 log "Checking installed $_name (md5)..."
-                _dmd5=$(md5sum "$_dst" 2>/dev/null | awk '{print $1}')
+                _dmd5=$($NICE md5sum "$_dst" 2>/dev/null | awk '{print $1}')
                 if [ "$_dmd5" = "$_emd5" ]; then
                     [ -n "$_sig" ] && printf '%s:%s\n' "$_emd5" "$_esz" > "$_sig" 2>/dev/null || :
                     log "Skip unchanged $_name (md5 match)"
@@ -1027,7 +1033,7 @@ install_file_do() { # $1=filename in $APP, $2=dest path, $3=sig file (optional)
     fi
     if [ "$HAVE_MD5" = 1 ] && [ -n "$_emd5" ] && [ -n "$_esz" ]; then
         _tsz=$(wc -c < "$TMP" 2>/dev/null | tr -d ' ')
-        _tmd5=$(md5sum "$TMP" 2>/dev/null | awk '{print $1}')
+        _tmd5=$($NICE md5sum "$TMP" 2>/dev/null | awk '{print $1}')
         [ "$_tsz" = "$_esz" ] && [ "$_tmd5" = "$_emd5" ] || fail "Verify md5/size failed: $_name"
     else
         cmp -s "$_src" "$TMP" || fail "Verify failed: $_name"
@@ -1627,7 +1633,7 @@ run_install() {
                 _emd5=${_sum%% *}; _esz=${_sum#* }
                 [ "$(wc -c < "$APP/$f" | tr -d ' ')" = "$_esz" ] || fail "Size mismatch: app/$f"
                 if [ "$HAVE_MD5" = 1 ]; then
-                    [ "$(md5sum "$APP/$f" 2>/dev/null | awk '{print $1}')" = "$_emd5" ] || fail "MD5 mismatch: app/$f"
+                    [ "$($NICE md5sum "$APP/$f" 2>/dev/null | awk '{print $1}')" = "$_emd5" ] || fail "MD5 mismatch: app/$f"
                 fi
             fi
         fi

@@ -43,7 +43,7 @@
         for (k in SCR) { if (SCR.hasOwnProperty(k)) { $(SCR[k]).className = 'iu-scr' + (k === name ? ' on' : ''); } }
         setFocus(focus || 0);
     }
-    function pill(cls, txt) { $('iu-pill').className = 'iu-pill ' + cls; $('iu-pilltxt').innerHTML = esc(txt); }
+    function pill(cls, txt) { setCls('iu-pill', 'iu-pill ' + cls); setTxt('iu-pilltxt', esc(txt)); }
 
     function act(a) {
         if (a === 'confirm') { show('confirm', 0); return; }
@@ -65,27 +65,46 @@
         return m + ':' + (r < 10 ? '0' : '') + r;
     }
     var TITLES = { install: 'Installing', update: 'Updating', uninstall: 'Uninstalling', logs: 'Saving logs' };
+    // DOM is built once per step list; updates touch only nodes whose value changed (software-rendered Opera).
+    var C = {}, listKey = '', rows = [], rowCache = [];
+    function setTxt(id, v) { if (C[id] !== v) { C[id] = v; $(id).innerHTML = v; } }
+    function setCls(id, v) { if (C['c' + id] !== v) { C['c' + id] = v; $(id).className = v; } }
+    function buildList(steps) {
+        var i, h = '';
+        for (i = 0; i < steps.length; i++) { h += '<div class="iu-li"><span class="m"></span><span class="t"></span></div>'; }
+        $('p-list').innerHTML = h;
+        var d = $('p-list').getElementsByTagName('div'); rows = []; rowCache = [];
+        for (i = 0; i < d.length; i++) {
+            rows.push({ li: d[i], m: d[i].firstChild, t: d[i].lastChild });
+            rowCache.push({ cls: null, mark: null, txt: null });
+        }
+    }
     function renderProg(s) {
-        var i, h = '', steps = s.steps || [], cls, mark;
+        var i, steps = s.steps || [], cls, mark, txt, dur, rc, r, key = steps.join('|'), now = new Date().getTime();
         target = s.pct;
-        $('p-step').innerHTML = esc(s.step || 'Working…');
-        $('p-msg').innerHTML = esc((s.msg || '') + (runAt ? (s.msg ? '  ' : '') + (s.started ? 'Started ' + s.started + ' \u00b7 ' : '') + elapsed() + ' elapsed' : ''));
-        $('p-title').innerHTML = esc(TITLES[s.action] || 'Progress');
-        var now = new Date().getTime(), tt = s.stept || [], dur;
-        if (s.stepi !== lastStepi || s.action !== lastStepAct) { lastStepi = s.stepi; lastStepAct = s.action; stepSince = now; }
+        setTxt('p-step', esc(s.step || 'Working…'));
+        setTxt('p-msg', esc((s.msg || '') + (runAt ? (s.msg ? '  ' : '') + (s.started ? 'Started ' + s.started + ' \u00b7 ' : '') + elapsed() + ' elapsed' : '')));
+        setTxt('p-title', esc(TITLES[s.action] || 'Progress'));
+        if (key !== listKey) { listKey = key; buildList(steps); }
+        var tt = s.stept || [];
+        // seconds the shell has spent in the current step = stepup (at status time) + time since we received it
+        var cur = (s.stepup >= 0) ? s.stepup + Math.floor((now - (s.rxAt || now)) / 1000) : -1;
         for (i = 0; i < steps.length; i++) {
-            if (s.state === 'error' && i === s.stepi) { cls = 'err'; mark = '✕'; }
-            else if (i < s.stepi || s.state === 'done') { cls = 'done'; mark = '✓'; }
+            if (s.state === 'error' && i === s.stepi) { cls = 'err'; mark = '\u2715'; }
+            else if (i < s.stepi || s.state === 'done') { cls = 'done'; mark = '\u2713'; }
             else if (i === s.stepi) { cls = 'cur'; mark = '<span class="iu-spin"></span>'; }
             else { cls = ''; mark = ''; }
             dur = '';
             if (cls === 'done' && tt[i] !== undefined) { dur = ' \u00b7 ' + tt[i] + 's'; }
-            else if (cls === 'cur' && s.state === 'running') { dur = ' \u00b7 ' + Math.floor((now - stepSince) / 1000) + 's'; }
-            h += '<div class="iu-li ' + cls + '"><span class="m">' + mark + '</span>' + esc(steps[i] + dur) + '</div>';
+            else if (cls === 'cur' && s.state === 'running' && cur >= 0) { dur = ' \u00b7 ' + cur + 's'; }
+            txt = esc(steps[i] + dur);
+            rc = rowCache[i]; r = rows[i];
+            if (rc.cls !== cls) { rc.cls = cls; r.li.className = 'iu-li ' + cls; }
+            if (rc.mark !== mark) { rc.mark = mark; r.m.innerHTML = mark; }
+            if (rc.txt !== txt) { rc.txt = txt; r.t.innerHTML = txt; }
         }
-        $('p-list').innerHTML = h;
-        $('p-log').innerHTML = esc((s.log_tail || []).join('\n')).replace(/\n/g, '<br>');
-        $('p-fill').className = 'iu-fill' + (s.state === 'error' ? ' err' : '');
+        setTxt('p-log', esc((s.log_tail || []).join('\n')).replace(/\n/g, '<br>'));
+        setCls('p-fill', 'iu-fill' + (s.state === 'error' ? ' err' : ''));
     }
     function renderDone(s) {
         var ok = s.state === 'done', b = $('b-reboot'), e = $('b-exit2'), rb = ok && (s.action === 'install' || s.action === 'update' || s.action === 'uninstall');
@@ -113,7 +132,7 @@
         return true;
     }
     function apply(s) {
-        st = s;
+        st = s; s.rxAt = new Date().getTime();
         if (pendTimeout()) { return; }
         if (s.state === 'wait') { if (!pending && !errHold) { show('wait'); pill('', 'Starting'); } return; }
         if (pending && s.state === 'menu') { return; }
@@ -149,12 +168,15 @@
             setTimeout(poll, 1000);
         });
     }
+    var lastNum = -1;
     function tick() {
-        var d = target - shown;
+        var d = target - shown, n;
         if (d > 0.05) { shown += Math.max(0.05, d * 0.12); if (shown > target) { shown = target; } }
         else if (d < 0) { shown = target; }
-        $('p-num').innerHTML = Math.round(shown);
-        $('p-fill').style.width = shown + '%';
+        n = Math.round(shown);
+        if (n === lastNum) { return; }
+        lastNum = n; $('p-num').innerHTML = n;
+        $('p-fill').style.width = Math.round(n * 4.4) + 'px';   // bar is 440 px wide: whole-pixel steps, only when % changes
     }
 
     var KEYS = { 37: 'prev', 38: 'prev', 78: 'prev', 39: 'next', 40: 'next', 77: 'next', 13: 'select', 27: 'back', 8: 'back' };
@@ -183,6 +205,13 @@
 
     show('wait');
     poll();
-    setInterval(tick, 80);
-    setInterval(function () { try { if (pending && screen === 'prog' && runAt) { $('p-msg').innerHTML = esc(elapsed() + ' elapsed'); } else if (screen === 'prog' && runAt && st && st.state === 'running') { renderProg(st); } } catch (e) { /* ignore */ } }, 1000);
+    setInterval(tick, 150);
+    var alt = 0;
+    setInterval(function () {
+        try {
+            if (screen === 'wait') { alt = 1 - alt; setCls('wait-spin', 'iu-spin big' + (alt ? ' alt' : '')); }
+            else if (pending && screen === 'prog' && runAt) { setTxt('p-msg', esc(elapsed() + ' elapsed')); }
+            else if (screen === 'prog' && runAt && st && st.state === 'running') { renderProg(st); }
+        } catch (e) { /* ignore */ }
+    }, 1000);
 }());
