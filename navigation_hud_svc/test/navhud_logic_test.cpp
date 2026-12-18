@@ -117,7 +117,7 @@ static void test_painter()
     NhSink sk = { &r, s_m1, s_m2, s_ln, s_ns, s_ab, s_ng, s_now };
     NhPainter p; nh_painter_init(&p, sk);
     nh_painter_startup_clear(&p, false);
-    CK(r.ev.size() == 2 && r.ev[0] == "m1 0 0 0 0 s0");
+    CK(r.ev.size() == 3 && r.ev[0] == "m1 0 0 0 0 s0" && r.ev[2] == "ln 0");
 
     nh::State s; nh::init(&s, 10000); nh::Frame f;
     call(&s, "POST", "/hud/active", "source=lane", 0);
@@ -165,6 +165,38 @@ static void test_painter()
     nh_painter_shutdown(&p);
 }
 
+static void test_lane_clear()
+{
+    Rec r; r.absent = false; r.nng = false; r.now = 100000;
+    NhSink sk = { &r, s_m1, s_m2, s_ln, s_ns, s_ab, s_ng, s_now };
+    NhPainter p; nh_painter_init(&p, sk);
+    nh_painter_startup_clear(&p, false);
+    CK(count(r, "ln 0") == 1);   // startup: explicit 0 lanes (HUD may keep lanes from previous run)
+    nh::State s; nh::init(&s, 10000); nh::Frame f;
+    call(&s, "POST", "/hud/active", "source=vietmap", 0);
+    call(&s, "PUT", "/hud/data", "source=vietmap&turn_event=2&turn_side=1&dist=2000&unit=1", 0);
+    call(&s, "POST", "/hud/active", "source=lane", 0);
+    call(&s, "PUT", "/hud/data", "source=lane&lanes=0400000000000000", 0);
+    nh::resolve(s, &f); r.ev.clear();
+    nh_painter_step(&p, f, 2, false);
+    CK(count(r, "ln 4") >= 1);
+    // lanes cleared while vietmap keeps nav: frame unchanged, still must send 0 lanes once
+    call(&s, "PUT", "/hud/data", "source=lane&clear=lanes", 1);
+    nh::resolve(s, &f); r.ev.clear();
+    nh_painter_step(&p, f, 2, false);
+    CK(count(r, "ln 0") == 1);
+    r.ev.clear(); nh_painter_step(&p, f, 2, false);
+    CK(count(r, "ln") == 0);
+    // lane source deactivated (timeout path) while lanes shown
+    call(&s, "PUT", "/hud/data", "source=lane&lanes=0400000000000000", 2);
+    nh::resolve(s, &f); nh_painter_step(&p, f, 3, false); nh_painter_step(&p, f, 3, false);
+    CK(r.ev.size() > 0);
+    call(&s, "POST", "/hud/deactive", "source=lane", 3);
+    nh::resolve(s, &f); r.ev.clear();
+    nh_painter_step(&p, f, 3, false);
+    CK(count(r, "ln 0") == 1);
+}
+
 static void test_hud_status()
 {
     CK(nh_hud_status_update(NH_HUD_UNKNOWN, 0, 8) == NH_HUD_UNKNOWN);      // reply 0 som: chua chot
@@ -197,7 +229,7 @@ static void test_hud_status()
 
 int main()
 {
-    test_http(); test_merge(); test_painter(); test_hud_status();
+    test_http(); test_merge(); test_painter(); test_lane_clear(); test_hud_status();
     printf("navhud_logic_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

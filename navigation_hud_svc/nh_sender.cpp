@@ -123,6 +123,7 @@ void nh_painter_init(NhPainter *p, const NhSink &sink)
 {
     memset(p, 0, sizeof *p);
     p->sink = sink;
+    p->lane_dirty = true;
 }
 
 bool nh_painter_yield(NhPainter *p, bool carplay_armed)
@@ -132,7 +133,10 @@ bool nh_painter_yield(NhPainter *p, bool carplay_armed)
 
 void nh_painter_startup_clear(NhPainter *p, bool carplay_armed)
 {
-    if (!nh_painter_yield(p, carplay_armed) && send_clear(p)) nh_logf("hud sender: startup HUD clear");
+    if (!nh_painter_yield(p, carplay_armed) && send_clear(p)) {
+        nh_logf("hud sender: startup HUD clear");
+        if (!absent(p)) { const uint8_t z[8] = {0, 0, 0, 0, 0, 0, 0, 0}; if (lane_send(p, z)) p->lane_dirty = false; }
+    }
 }
 
 void nh_painter_step(NhPainter *p, const Frame &f, uint32_t seq, bool carplay_armed)
@@ -150,12 +154,14 @@ void nh_painter_step(NhPainter *p, const Frame &f, uint32_t seq, bool carplay_ar
             p->last_processed = seq - 1;
             p->was_lane_mode = false;
             p->was_vm_nav_mode = false;
+            p->lane_dirty = true;
         }
         p->was_absent = ab;
     }
     if (nh_painter_yield(p, carplay_armed)) {
         if (!p->yielded) nh_logf("hud: native nav (NNG) running -> yielding HUD");
         p->yielded = true;
+        p->lane_dirty = true;
         memset(&p->prev, 0, sizeof p->prev);
         p->prev_splim = 0;
         p->was_vm_nav_mode = false;
@@ -188,6 +194,14 @@ void nh_painter_step(NhPainter *p, const Frame &f, uint32_t seq, bool carplay_ar
             if (lanes_nz) lane_navisig_once(p);
             lane_send(p, f.lanes);
         }
+    }
+    // Hop lanes rong (moi ly do: clear/deactive/timeout/doi uu tien/doi nav owner): gui 0 lan tuong minh 1 lan,
+    // ke ca khi khung nav khong doi (khong co Msg2) hoac trang thai HUD khong ro (khoi dong/present/yield).
+    if (!lanes_nz && !absent(p) && (lane_nonzero(p->lane_last) || p->lane_dirty)) {
+        const uint8_t z[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        if (lane_send(p, z)) p->lane_dirty = false;
+    } else if (lanes_nz) {
+        p->lane_dirty = false;
     }
     p->was_lane_mode = lane_mode;
     p->was_vm_nav_mode = vm_nav_mode;

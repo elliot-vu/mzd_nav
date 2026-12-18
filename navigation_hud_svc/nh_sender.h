@@ -54,6 +54,7 @@ struct NhPainter {
     hudlogic::SettleState  settle;
     bool                   msg2_sent;
     uint8_t                lane_last[8];
+    bool                   lane_dirty;   // HUD lanes state unknown (startup/present/yield) -> send one explicit 0-lane
     bool                   navisig_done;
     long long              last_hb_ms;
     uint16_t               last_nz_splim;

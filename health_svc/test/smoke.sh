@@ -59,7 +59,7 @@ class H(BaseHTTPRequestHandler):
 HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
 echo "svc=drive_assist_svc;pid=1;enabled=1;source=hkt;lanes=1;autostreet=0;speed_idx=1;lane_idx=1;fix_age_s=2;limit=50" > "$T/da.txt"
-echo "svc=btle_svc;pid=2;enabled=1;source=hkt;vietmap_active=0;ble_age_s=-1;limit=0" > "$T/bt.txt"
+echo "svc=btle_svc;pid=2;enabled=1;source=hkt;vietmap_active=0;ble_age_s=1;limit=60;link=1;icon=254;ndist=300;street=Le Loi" > "$T/bt.txt"
 python3 -I "$T/stub.py" $DAP "$T/da.txt" & PIDS="$PIDS $!"
 python3 -I "$T/stub.py" $BTP "$T/bt.txt" & PIDS="$PIDS $!"
 echo "svc=carplay_so;armed=1;tbt_entity=1;road=Le Loi;turn_event=5;dist_m=250" > "$T/cp.txt"
@@ -85,6 +85,8 @@ ck "navhud mode has limit_owner" "$(svc navigation_hud_svc "['mode']['limit_owne
 ck "drive ok" "$(svc drive_assist_svc "['state']")" ok
 ck "drive mode speed_idx" "$(svc drive_assist_svc "['mode']['speed_idx']")" 1
 ck "btle ok" "$(svc btle_svc "['state']")" ok
+ck "btle mode.limit passes through /services" "$(svc btle_svc "['mode']['limit']")" 60
+[ -n "$HS_DUMP" ] && curl -s http://127.0.0.1:$HP/services > "$HS_DUMP"
 ck "carplay lib loaded" "$(svc carplay "['lib_loaded']")" 1
 ck "carplay state ok" "$(svc carplay "['state']")" ok
 ck "carplay owner from navhud" "$(svc carplay "['mode']['nav_owner']")" none

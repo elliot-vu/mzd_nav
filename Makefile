@@ -363,7 +363,8 @@ $(BUILD)/health_logic_test: health_svc/test/health_logic_test.c health_svc/healt
 	cc -std=gnu99 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Icore -Ihealth_svc -o $@ health_svc/test/health_logic_test.c health_svc/health_logic.c
 
 health_smoke: $(BUILD)/health_host $(BUILD)/usercfg_host $(BUILD)/navhud_host
-	sh health_svc/test/smoke.sh $(BUILD)/health_host $(BUILD)/usercfg_host $(BUILD)/navhud_host
+	HS_DUMP=$(BUILD)/hs_services.json sh health_svc/test/smoke.sh $(BUILD)/health_host $(BUILD)/usercfg_host $(BUILD)/navhud_host
+	HS_SERVICES=$(BUILD)/hs_services.json node tests/syshealth_ui_test.js
 
 # ---------------------------------------------------------------- installer_ui (loopback bridge for the full-screen USB installer page; musl static ARMv7, source installer_ui/)
 installer_ui: $(BUILD)/installer_ui
