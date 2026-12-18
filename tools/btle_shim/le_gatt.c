@@ -299,8 +299,8 @@ static void h50_on_speed(le_gatt *g, const uint8_t *payload, size_t plen) {
 }
 
 static void h50_on_nav(le_gatt *g, const uint8_t *p, size_t plen) {
-  char l[160];
-  size_t nlen;
+  char l[320], hx[130];
+  size_t nlen, hi, hn = plen < 48 ? plen : 48;
   if (plen < 6) return;
   g->vm.st.icon = p[0];
   g->vm.st.nav_dist = ((unsigned)p[1] << 16) | ((unsigned)p[2] << 8) | p[3];
@@ -314,7 +314,10 @@ static void h50_on_nav(le_gatt *g, const uint8_t *p, size_t plen) {
   }
   if (!g->h50_nav_street)
     h50_copy_utf8(g->vm.st.street, sizeof g->vm.st.street, (const uint8_t *)g->h50_spd_street, strlen(g->h50_spd_street));
-  snprintf(l, sizeof l, "h50: nav icon=%d dist=%u street=%s", g->vm.st.icon, g->vm.st.nav_dist, g->vm.st.street);
+  /* diagnostic: full CMD 0x06 payload (icon,dist24,unit,len,text...) to find roundabout exit info */
+  for (hi = 0; hi < hn; hi++) snprintf(hx + hi * 2, 3, "%02X", p[hi]);
+  hx[hn * 2] = 0;
+  snprintf(l, sizeof l, "h50: nav icon=%d dist=%u street=%s plen=%u raw=%s", g->vm.st.icon, g->vm.st.nav_dist, g->vm.st.street, (unsigned)plen, hx);
   glog(g, l);
   if (g->io.vm_state) g->io.vm_state(g->io.u, &g->vm.st);
 }
