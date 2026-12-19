@@ -6,7 +6,9 @@
 #   package.conf   manifest = DATA (parsed with `read`, never sourced): api=1 id= title= desc= [version= order=
 #                  actions= probe= firmware= reboot= install_desc= uninstall_desc= logs_desc= uninstall_confirm=]
 #   package.sh     code: defines pkg_<id>_install / _uninstall / _logs (per `actions`) and optional pkg_<id>_preflight.
-#                  Sourced ONLY when the package is opened (PKG_ID / PKG_DIR are set first).
+#                  Sourced ONLY when the package is opened (PKG_ID / PKG_DIR are set first). After the open sets APP
+#                  ($PKG_DIR/app) and SUMS, an optional pkg_<id>_load verifies (pkg_check_dir) and sources the
+#                  package's own modules; failure = package refused, nothing changed.
 #   checksums.txt  "md5 size relpath" for every file of the package except itself
 # To add a package: copy installer/packages/_template, edit package.conf, write the functions, `make checksums`.
 # Directories starting with `_` or `.` are ignored. Max 16 packages. A broken package (missing file, checksum
@@ -17,7 +19,7 @@ PKGDIR="$MYDIR/packages"
 PKG_MAX=16
 PKG_IDS=""; PKG_N=0; PKG_VALID=0
 FEAT_LINES=""; FEATURE=""
-PKG_ID=""; PKG_DIR=""; PK_ACTIONS=""; PK_REBOOT=""; PK_LINES=""; PKG_REBOOT=0; PG=""
+PKG_ERR=""; PKG_ID=""; PKG_DIR=""; PK_ACTIONS=""; PK_REBOOT=""; PK_LINES=""; PKG_REBOOT=0; PG=""
 
 pkg_set() { eval "P_${1}_${2}=\$3"; }
 pkg_get() { eval "PG=\${P_${1}_${2}:-}"; }
@@ -157,6 +159,24 @@ pkg_snapshot() { # f_<id>=title|desc|status|on|ok|why per package, once (the sta
     done
 }
 
+pkg_check_dir() { # pkg_check_dir <dir> <file...>: each file present, md5 + size match <dir>/checksums.txt (ONE md5sum + ONE ls + ONE awk).
+    # Fail-closed: a file without an entry is a failure. rc 1 + PKG_ERR on any problem. Used by a package's loader.
+    _cd=$1; shift
+    [ -f "$_cd/checksums.txt" ] && [ -s "$_cd/checksums.txt" ] || { PKG_ERR="${_cd##*/}/checksums.txt missing"; return 1; }
+    for _cf in "$@"; do
+        [ -f "$_cd/$_cf" ] && [ -s "$_cd/$_cf" ] && [ -r "$_cd/$_cf" ] || { PKG_ERR="${_cd##*/}/$_cf missing"; return 1; }
+    done
+    _cw=$#; [ "$HAVE_MD5" = 1 ] || _cw=0
+    _co=$(cd "$_cd" && { [ "$HAVE_MD5" != 1 ] || $NICE md5sum "$@" 2>/dev/null; ls -ln "$@" 2>/dev/null; } | awk -v want="$#" -v wm="$_cw" '
+        NR==FNR { if (NF >= 3) { m[$3]=$1; z[$3]=$2 } next }
+        NF==2 && length($1)==32 { c++; if (!($2 in m) || m[$2] != $1) { print "BAD " $2 " md5"; bad=1 } next }
+        NF>=9 { s++; n=$NF; if (!(n in z) || z[n] != $5) { print "BAD " n " size"; bad=1 } }
+        END { if (c != wm || s != want) print "BAD (incomplete check " c+0 "/" s+0 ")" }' "$_cd/checksums.txt" - 2>/dev/null)
+    [ -z "$_co" ] || { PKG_ERR="${_cd##*/}: ${_co%%
+*}"; return 1; }
+    return 0
+}
+
 # --- Open a package: verify its code loads, define its functions, publish its labels. rc 1 = refused (row disabled).
 pkg_open() {
     pkg_valid "$1" || { log "packages: open-$1 ignored (unknown or disabled)"; return 1; }
@@ -165,6 +185,12 @@ pkg_open() {
         pkg_fail "$1" "package.sh error"; pkg_snapshot; PKG_ID=""; return 1
     fi
     . "$PKG_DIR/package.sh"
+    APP="$PKG_DIR/app"; SUMS="$APP/checksums.txt"   # payload helpers (install_file*, sums_verify) work on the open package
+    if command -v "pkg_${1}_load" >/dev/null 2>&1; then
+        # optional loader: verifies the package's own modules (pkg_check_dir) BEFORE sourcing them; failure = nothing changed
+        PKG_ERR=""
+        "pkg_${1}_load" || { pkg_fail "$1" "${PKG_ERR:-Package modules missing or corrupt}"; pkg_snapshot; PKG_ID=""; return 1; }
+    fi
     pkg_get "$1" actions; PK_ACTIONS=$PG
     for _pa in $PK_ACTIONS; do
         command -v "pkg_${1}_$_pa" >/dev/null 2>&1 || { pkg_fail "$1" "Missing pkg_${1}_$_pa"; pkg_snapshot; PKG_ID=""; return 1; }

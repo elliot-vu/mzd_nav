@@ -6,10 +6,6 @@ b9f3ceb56c996fdb27592fa5cdc49f80 117019 bin/drive_assist_svc
 67c3b8cf5359f745cc14459de9254031 76155 bin/btle_svc
 b8f310cbb1581f373545f7ceef872438 124388 bin/health_svc
 38a11977fc6ff3ec182ce213fd9f6f8d 4507 bin/libsyshealth_favorite.so
-4dbc2de0a14823cd998d577eeedefba5 50732 bin/installer_ui
-7ee629e07a6a13bb5c76ad4315471d3f 3932 ui/ui_index.html
-0a179aa999e254f4ba66fb56fb153647 29697 ui/ui.css
-961cdb90459a98d15e3f81e0f50b5a0e 17932 ui/ui.js
 3b6574c12116634f285fc6167a2fcce2 26845 scripts/settings-row.sh
 a4dd9d80ae9430d9e8e36850efcf21d2 9487 scripts/apps-menu.sh
 3161904cf8440c5a3f85ad0abcdf7ff8 635392 syshealth/syshealth.tar

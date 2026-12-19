@@ -5,8 +5,9 @@
 # libpatch-blmjcicarplay.so. User settings belong to the separate early-started program `usercfg`
 # (/data_persist/usercfg, HTTP 127.0.0.1:47650, launched by an sm.conf process entry); the .so
 # no longer has a settings client (Vietmap BLE lives in btle_svc).
-# Code lives in lib/*.sh (sourced below; verified against lib/checksums.txt BEFORE anything is changed).
-# Single menu: Install/Update | Uninstall | Save Logs. The CMU Service Optimizer is part of Install/Update/Uninstall (optimizer/).
+# Framework code lives in lib/*.sh (sourced below; verified against lib/checksums.txt BEFORE anything is changed);
+# the Mazda HUD package ("nav") has its own lib/, app/ payload and optimizer/ under packages/nav/.
+# Menu per package: Install/Update | Uninstall | Save Logs. The CMU Service Optimizer is part of nav's Install/Update/Uninstall.
 # UI: when /jci/opera/opera + installer_ui + ui files are present and verified, a full-screen page
 #   (secondary Opera, loopback bridge `installer_ui`) shows the menu and a progress percentage; any failure
 #   falls back to the jci-dialog flow. Progress state is a key=value status file written atomically.
@@ -21,15 +22,13 @@ export PATH
 
 SELF=$(readlink -f "$0" 2>/dev/null) || exit 1
 MYDIR=$(dirname "$SELF")
-APP="$MYDIR/app"
 LIBDIR="$MYDIR/lib"
+UIPAY="$MYDIR/ui"   # payload of the full-screen page (installer_ui + ui files + checksums.txt); framework, not part of a package
 
-# --- Modules (lib/ sits next to run.sh on the USB). Fail-closed: every module must exist and match
-# lib/checksums.txt (md5 + size) BEFORE anything is sourced or changed. ---
-LIB_MODULES="common ui packages savelogs preflight cphud btle_shim services legacy gui data install uninstall"
-# optimizer/ (CMU Service Optimizer: recipe + smedit.awk + optimizer.sh) is verified the same way, against optimizer/checksums.txt.
-OPTDIR="$MYDIR/optimizer"
-OPT_PARTS="recipe smedit.awk optimizer.sh"
+# --- Framework modules (lib/ sits next to run.sh on the USB). Fail-closed: every module must exist and match
+# lib/checksums.txt (md5 + size) BEFORE anything is sourced or changed. A package's own modules (packages/<id>/lib,
+# optimizer/) are verified the same way when the package is OPENED (package.sh: pkg_<id>_load). ---
+LIB_MODULES="common ui packages svc preflight"
 lib_bad() { echo "[hud-installer] installer module problem: $1; nothing changed" >&2; exit 1; }
 lib_check() { # lib_check <dir> <file name> <label>: exists, md5 + size match <dir>/checksums.txt
     _lf="$1/$2"
@@ -44,12 +43,9 @@ lib_check() { # lib_check <dir> <file name> <label>: exists, md5 + size match <d
 }
 [ -s "$LIBDIR/checksums.txt" ] || lib_bad "lib/checksums.txt missing"
 for _m in $LIB_MODULES; do lib_check "$LIBDIR" "$_m.sh" lib; done
-[ -s "$OPTDIR/checksums.txt" ] || lib_bad "optimizer/checksums.txt missing"
-for _m in $OPT_PARTS; do lib_check "$OPTDIR" "$_m" optimizer; done
 for _m in $LIB_MODULES; do
     . "$LIBDIR/$_m.sh"
 done
-. "$OPTDIR/optimizer.sh"
 
 trap cleanup 0
 trap 'exit 1' 1 2 15
@@ -100,17 +96,10 @@ done
 [ "$MP" = / ] || mount -o remount,rw "$MP" 2>/dev/null || :
 mkdir -p "$MYDIR/logs" 2>/dev/null || :
 
-ALREADY=0
-{ [ -f "$CPHUD_HOOK" ] || [ -d "$MOD_DIR" ] || [ -f "$BLIB" ] || [ -d "$UCDIR" ] || [ -d "$NHDIR" ] || [ -d "$BSDIR" ] || [ -d "$HSDIR" ]; } && ALREADY=1
-UI_INSTALLED=$ALREADY
-UI_VERSION=$(awk '$3=="bin/libpatch-blmjcicarplay.so" {print "build " substr($1,1,8); exit}' "$APP/checksums.txt" 2>/dev/null)
-if [ "$ALREADY" = 1 ]; then
-    ACT_LBL="Update"; ACT_MODE="update"
-    PROMPT_TXT="Already installed. What would you like to do?"
-else
-    ACT_LBL="Install"; ACT_MODE="install"
-    PROMPT_TXT="What would you like to do?"
-fi
+# Defaults until a package is opened (pkg_open sets the real installed state / labels / version).
+UI_INSTALLED=0; UI_VERSION=""
+ACT_LBL="Install"; ACT_MODE="install"
+PROMPT_TXT="What would you like to do?"
 
 # ==============================================================================
 # Home (package list scanned from packages/, lib/packages.sh) -> package menu (its declared actions; full-screen page, else jci-dialog / terminal)
@@ -124,8 +113,8 @@ fi
 [ -n "$MODE" ] || pkg_classic
 
 # A failing redirect on `exec` kills a non-interactive shell silently (UI would vanish): probe first, fall back to /tmp.
-# Run log: package "hud" keeps logs/<mode>.log; any other package logs/<id>-<mode>.log.
-if [ "$PKG_ID" = hud ]; then RUNLOG="$MYDIR/logs/${MODE}.log"; else RUNLOG="$MYDIR/logs/${PKG_ID}-${MODE}.log"; fi
+# Run log: package "nav" keeps logs/<mode>.log; any other package logs/<id>-<mode>.log.
+if [ "$PKG_ID" = nav ]; then RUNLOG="$MYDIR/logs/${MODE}.log"; else RUNLOG="$MYDIR/logs/${PKG_ID}-${MODE}.log"; fi
 ( : >> "$RUNLOG" ) 2>/dev/null || RUNLOG="/tmp/hud-installer-${PKG_ID}-${MODE}.log"
 exec >> "$RUNLOG" 2>&1
 upt; START_UP=$UPT; UI_STARTED=$(date '+%H:%M:%S' 2>/dev/null)

@@ -10,8 +10,8 @@
 #   make test      # gom: btle_smoke vmhud_logic_test cp_logic_test core_test lane_test match_test hud_logic_test vm_logic_test splim_logic_test da_smoke
 #                  #       script_test (tests/run_all.sh) + host --marks-selftest + lane_regression.sh + btle_test
 #   make core_test / hud_logic_test / vm_logic_test / / splim_logic_test / script_test  # từng suite riêng
-#   make payload   # chép .so + libbtle_shim.so + scripts/settings-row.sh vào installer/app/
-#                  # và tạo lại installer/app/checksums.txt
+#   make payload   # chép .so + libbtle_shim.so + scripts/settings-row.sh vào installer/packages/nav/app/ (+ installer/ui/)
+#                  # và tạo lại các checksums.txt (nav/app, ui, lib, nav/lib, nav/optimizer, từng package)
 #   make clean
 #
 # Layout: cphud/ (C++ .so, AGPL) · jcidbus/ (binding libjcidbus dùng chung .so + navigation_hud_svc) · navigation_hud_svc/ (gửi HUD) · drive_assist_svc/ (tốc độ + làn) · core/ (C99 libc+libm, dùng chung .so và tools/) ·
@@ -26,7 +26,9 @@ TRIPLE      := arm-cortexa9_neon-linux-gnueabi
 MUSL_IMAGE  ?= muslcc/x86_64:armv7l-linux-musleabihf
 
 BUILD   := build
-APP     := installer/app
+NAV     := installer/packages/nav
+APP     := $(NAV)/app
+UIP     := installer/ui
 DRUN    := $(DOCKER) run --rm --platform linux/amd64 -v "$(CURDIR)":/work -w /work
 
 .PHONY: checksums all so lanetest host lane_test match_test core_test hud_logic_test splim_logic_test script_test test payload clean _so vmprobe _vmprobe btle_shim _btle_shim btle_test usercfg usercfg_host usercfg_test usercfg_smoke navhud _navhud navhud_host navhud_test navhud_smoke drive_assist _drive_assist drive_assist_host da_smoke vm_logic_test vmhud_logic_test cp_logic_test cp_health_test symcheck btle_svc _btle_svc btle_svc_host btle_smoke health_svc health_svc_host health_logic_test health_smoke apps_test installer_ui installer_ui_host installer_ui_test hudlog_test
@@ -404,16 +406,21 @@ test: apps_test installer_ui_test hudlog_test core_test lane_test match_test hud
 	@$(MAKE) --no-print-directory btle_test
 
 # ---------------------------------------------------------------- payload cho bộ cài USB
-# Chép sản phẩm build vào installer/app/ rồi tạo lại checksums.txt (md5 size tên) cho các
-# file CÓ MẶT. Index (vn_speed_waze.idx) do scripts/build_index.py sinh (cả tốc độ + làn), đặt thủ công vào installer/app/.
-CKSUM_FILES := bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc bin/libsyshealth_favorite.so bin/installer_ui ui/ui_index.html ui/ui.css ui/ui.js scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.tar data/vn_speed_waze.idx data/vn_lanes_waze.idx data/vn_speed_hkt.idx data/vn_lanes_hkt.idx
-# Module installer/lib/*.sh nằm trên USB cạnh run.sh (KHÔNG trong app/); checksum riêng installer/lib/checksums.txt.
+# Chép sản phẩm build vào installer/packages/nav/app/ (payload gói nav) và installer/ui/ (trang toàn màn hình, thuộc framework)
+# rồi tạo lại checksums.txt (md5 size tên) cho các file CÓ MẶT. Index (vn_speed_waze.idx) do scripts/build_index.py sinh
+# (cả tốc độ + làn), đặt thủ công vào installer/packages/nav/app/data/.
+CKSUM_FILES := bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc bin/libsyshealth_favorite.so scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.tar data/vn_speed_waze.idx data/vn_lanes_waze.idx data/vn_speed_hkt.idx data/vn_lanes_hkt.idx
+# Trang UI (installer/ui/, framework): checksum riêng installer/ui/checksums.txt.
+UI_FILES := installer_ui ui_index.html ui.css ui.js
+# Module framework installer/lib/*.sh nằm trên USB cạnh run.sh; checksum riêng installer/lib/checksums.txt.
 LIB_FILES := $(notdir $(wildcard installer/lib/*.sh))
-# CMU Service Optimizer (installer/optimizer/): cạnh run.sh trên USB, checksum riêng installer/optimizer/checksums.txt.
+# Module riêng của gói nav (installer/packages/nav/lib/*.sh): checksum riêng nav/lib/checksums.txt, xác minh khi mở gói.
+NAVLIB_FILES := $(notdir $(wildcard $(NAV)/lib/*.sh))
+# CMU Service Optimizer (installer/packages/nav/optimizer/): checksum riêng nav/optimizer/checksums.txt.
 OPTIMIZER_FILES := recipe smedit.awk optimizer.sh
 
 payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc favorite_mmui installer_ui
-	@mkdir -p $(APP)/bin $(APP)/scripts $(APP)/ui $(APP)/data $(APP)/syshealth
+	@mkdir -p $(APP)/bin $(APP)/scripts $(APP)/data $(APP)/syshealth $(UIP)
 	cp $(SODIR)/libpatch-blmjcicarplay.so $(APP)/bin/libpatch-blmjcicarplay.so
 	cp $(BTLE_OBJ)/libbtle_shim.so $(APP)/bin/libbtle_shim.so
 	cp $(BUILD)/usercfg $(APP)/bin/usercfg
@@ -422,10 +429,11 @@ payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc favorite_m
 	cp $(BUILD)/btle_svc $(APP)/bin/btle_svc
 	cp $(BUILD)/health_svc $(APP)/bin/health_svc
 	cp $(BUILD)/libsyshealth_favorite.so $(APP)/bin/libsyshealth_favorite.so
-	cp $(BUILD)/installer_ui $(APP)/bin/installer_ui
 	chmod 755 $(APP)/bin/*
-	cp installer_ui/www/index.html $(APP)/ui/ui_index.html
-	cp installer_ui/www/ui.css installer_ui/www/ui.js $(APP)/ui/
+	cp $(BUILD)/installer_ui $(UIP)/installer_ui
+	chmod 755 $(UIP)/installer_ui
+	cp installer_ui/www/index.html $(UIP)/ui_index.html
+	cp installer_ui/www/ui.css installer_ui/www/ui.js $(UIP)/
 	cp scripts/apps-menu.sh $(APP)/scripts/apps-menu.sh
 	cp scripts/settings-row.sh $(APP)/scripts/settings-row.sh
 	chmod 755 $(APP)/scripts/*.sh
@@ -435,30 +443,23 @@ payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc favorite_m
 	@$(MAKE) --no-print-directory checksums
 	@cat $(APP)/checksums.txt
 
-# Chỉ tạo lại checksums (app/checksums.txt + lib/checksums.txt) từ file hiện có, không build.
+# Chỉ tạo lại checksums (nav/app, ui, lib, nav/lib, nav/optimizer, từng package) từ file hiện có, không build.
 checksums:
 	@md5() { if command -v md5sum >/dev/null 2>&1; then md5sum "$$1" | cut -d' ' -f1; else md5 -q "$$1"; fi; }; \
+	 sums() { d=$$1; shift; K=$$d/checksums.txt; : > $$K; for f in "$$@"; do [ -f "$$d/$$f" ] || continue; echo "$$(md5 "$$d/$$f") $$(wc -c < "$$d/$$f" | tr -d ' ') $$f" >> $$K; done; }; \
+	 sums $(APP) $(CKSUM_FILES); \
+	 sums $(UIP) $(UI_FILES); \
+	 sums installer/lib $(LIB_FILES); \
+	 sums $(NAV)/lib $(NAVLIB_FILES); \
+	 sums $(NAV)/optimizer $(OPTIMIZER_FILES); \
 	 CK=$(APP)/checksums.txt; \
-	 printf '' > $$CK; \
-	 for f in $(CKSUM_FILES); do \
-	   [ -f "$(APP)/$$f" ] || continue; \
-	   echo "$$(md5 "$(APP)/$$f") $$(wc -c < "$(APP)/$$f" | tr -d ' ') $$f" >> $$CK; \
-	 done; \
-	 LK=installer/lib/checksums.txt; printf '' > $$LK; \
-	 for f in $(LIB_FILES); do \
-	   echo "$$(md5 "installer/lib/$$f") $$(wc -c < "installer/lib/$$f" | tr -d ' ') $$f" >> $$LK; \
-	 done; \
-	 OK=installer/optimizer/checksums.txt; printf '' > $$OK; \
-	 for f in $(OPTIMIZER_FILES); do \
-	   echo "$$(md5 "installer/optimizer/$$f") $$(wc -c < "installer/optimizer/$$f" | tr -d ' ') $$f" >> $$OK; \
-	 done; \
 	 V=$$(awk '$$3=="bin/libpatch-blmjcicarplay.so" {print "build " substr($$1,1,8); exit}' $$CK); \
-	 if [ -n "$$V" ] && [ -f installer/packages/hud/package.conf ]; then \
-	   sed "s/^version=.*/version=$$V/" installer/packages/hud/package.conf > installer/packages/hud/package.conf.tmp && mv installer/packages/hud/package.conf.tmp installer/packages/hud/package.conf; \
+	 if [ -n "$$V" ] && [ -f $(NAV)/package.conf ]; then \
+	   sed "s/^version=.*/version=$$V/" $(NAV)/package.conf > $(NAV)/package.conf.tmp && mv $(NAV)/package.conf.tmp $(NAV)/package.conf; \
 	 fi; \
 	 for d in installer/packages/*/; do \
 	   d=$${d%/}; PK=$$d/checksums.txt; : > $$PK; \
-	   for f in $$(cd $$d && find . -type f ! -name checksums.txt | sed 's#^\./##' | sort); do \
+	   for f in $$(cd $$d && find . -maxdepth 1 -type f ! -name checksums.txt | sed 's#^\./##' | sort); do \
 	     echo "$$(md5 "$$d/$$f") $$(wc -c < "$$d/$$f" | tr -d ' ') $$f" >> $$PK; \
 	   done; \
 	 done

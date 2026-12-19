@@ -167,14 +167,14 @@ ui_start() {
     [ "${HUD_NO_UI:-0}" != 1 ] || return 1
     [ -x /jci/opera/opera ] && [ -d /jci/opera/opera_home ] && [ -x /usr/bin/dbus-send ] || return 1
     [ -S "/tmp/${WAYLAND_DISPLAY:-wayland-0}" ] || return 1
-    for _uf in bin/installer_ui ui/ui_index.html ui/ui.css ui/ui.js; do
-        [ -f "$APP/$_uf" ] && [ -s "$APP/$_uf" ] || { log "UI: payload ${_uf##*/} missing/corrupt -> classic menu"; return 1; }
+    for _uf in installer_ui ui_index.html ui.css ui.js; do
+        [ -f "$UIPAY/$_uf" ] && [ -s "$UIPAY/$_uf" ] || { log "UI: payload $_uf missing/corrupt -> classic menu"; return 1; }
     done
-    ( SV_STRICT=1; sums_verify bin/installer_ui ui/ui_index.html ui/ui.css ui/ui.js ) >/dev/null || { log "UI: payload checksum mismatch -> classic menu"; return 1; }
+    ( APP="$UIPAY"; SUMS="$UIPAY/checksums.txt"; SV_STRICT=1; sums_verify installer_ui ui_index.html ui.css ui.js ) >/dev/null || { log "UI: payload checksum mismatch -> classic menu"; return 1; }
     UI_DIR=$(mktemp -d /tmp/hudui.XXXXXX 2>/dev/null) || return 1
     UI_STATUS="$UI_DIR/status"; UI_REQ="$UI_DIR/req"; UI_LOG="$UI_DIR/tail.log"
-    mkdir "$UI_DIR/www" && cp "$APP/bin/installer_ui" "$UI_DIR/installer_ui" && chmod 755 "$UI_DIR/installer_ui" &&
-        cp "$APP/ui/ui_index.html" "$UI_DIR/www/index.html" && cp "$APP/ui/ui.css" "$APP/ui/ui.js" "$UI_DIR/www/" &&
+    mkdir "$UI_DIR/www" && cp "$UIPAY/installer_ui" "$UI_DIR/installer_ui" && chmod 755 "$UI_DIR/installer_ui" &&
+        cp "$UIPAY/ui_index.html" "$UI_DIR/www/index.html" && cp "$UIPAY/ui.css" "$UIPAY/ui.js" "$UI_DIR/www/" &&
         cp -R /jci/opera/opera_home "$UI_DIR/opera-home" || { log "UI: cannot stage files"; ui_stop; UI_STATUS=$_uk; return 1; }
     : > "$UI_LOG"
     UI_STATE=home; FEATURE=""; UI_FEATS=$(pkg_ids_joined); pkg_snapshot; ui_write
@@ -236,24 +236,4 @@ ui_menu() { # wait for the page's choice -> MODE (or exit); helper/opera death -
         [ $(( $(date +%s) - _um )) -lt 900 ] || exit 0
         ui_sleep
     done
-}
-ui_begin() { # per-operation step list + work weights (payload KB + fixed units)
-    UI_ACTION=$MODE; UI_STATE=running; UI_PCT=0; UI_DONE=0; UI_STEPI=0
-    _ub=0
-    case "$MODE" in
-        install|update)
-            UI_STEPS="Checking files|HUD library|Services|Bluetooth hook|Speed & lane data|Settings & menu|Service optimizer"; _un=13
-            for _uf in $REQUIRED $OPTIONAL; do
-                [ -f "$APP/$_uf" ] || continue
-                _us=$(fsize "$APP/$_uf")
-                _ub=$((_ub + ${_us:-0} / 1024))
-            done ;;
-        uninstall)
-            UI_STEPS="Removing services|Applications menu & Settings|HUD library & Bluetooth hook|Cleaning up"; _un=11 ;;
-        *) UI_STEPS=""; _un=1 ;;
-    esac
-    UI_FIX=$((_ub / 40 + 50))
-    UI_TOTAL=$((_ub + _un * UI_FIX))
-    progress 0 "Starting"
-    log "ui_begin: $MODE (steps: ${UI_STEPS:-none}, total work $UI_TOTAL)"
 }

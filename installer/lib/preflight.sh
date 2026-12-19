@@ -1,22 +1,7 @@
 #!/bin/sh
-# Pre-flight and payload file helpers (backup_once, checksums, install_file).
+# Framework payload helpers shared by every package (backup_once, checksums, install_file*); they work on the
+# OPEN package's payload dir ($APP = $PKG_DIR/app, $SUMS = $APP/checksums.txt, both set by pkg_open).
 # Sourced by installer/run.sh (definitions only; no side effects at load time). Do not run directly.
-preflight_common() { # sm.conf present, remount rw /, watchdog off, first message + ui_begin
-[ -f /jci/sm/sm.conf ] || fail "Missing /jci/sm/sm.conf"
-
-if awk '$2=="/" && $4 ~ /(^|,)ro(,|$)/ {f=1} END {exit !f}' /proc/mounts; then
-    ROOT_WAS_RO=1
-fi
-log "preflight: remount rw / begin"
-mount -o remount,rw / || fail "Cannot remount root read-write"
-log "preflight: remount rw / done"
-ROOT_CHANGED=1
-( echo 1 > "/sys/class/gpio/Watchdog Disable/value" ) 2>/dev/null || :
-log "preflight: before message/ui_begin"
-message "Running $MODE...\nDo not remove the USB drive."
-ui_begin
-}
-
 backup_once() {
     if [ -e "$2" ] || [ -L "$2" ]; then
         [ -f "$2" ] && [ -s "$2" ] && [ ! -L "$2" ] || fail "Invalid backup: $2"
@@ -27,7 +12,7 @@ backup_once() {
     fi
 }
 
-SUMS="$APP/checksums.txt"
+SUMS=""
 HAVE_MD5=0
 command -v md5sum >/dev/null 2>&1 && HAVE_MD5=1
 
@@ -126,35 +111,4 @@ sums_verify() { # $@ = paths relative to $APP. ONE md5sum + ONE awk for all (eac
         END { if (tot != want) print "BAD (md5sum failed: " tot+0 "/" want ")" }' "$SUMS" - 2>/dev/null)
     [ -z "$_svo" ] || { echo "$_svo"; return 1; }
     return 0
-}
-
-idx_installed_current() { # data/*.idx already installed with a verified sig (same test install_file uses to skip) -> USB copy is never read
-    case "$1" in data/*.idx) ;; *) return 1 ;; esac
-    _ib=${1##*/}
-    [ -f "$MOD_DIR/$_ib" ] && [ -f "$MOD_DIR/.$_ib.sig" ] || return 1
-    _is=$(lookup_sum "$1" 2>/dev/null || :)
-    [ -n "$_is" ] && [ "$_is" != "${_is#* }" ] || return 1
-    [ "$(fsize "$MOD_DIR/$_ib")" = "${_is#* }" ] && [ "$(cat "$MOD_DIR/.$_ib.sig" 2>/dev/null)" = "${_is%% *}:${_is#* }" ]
-}
-
-preflight_payload() { # every REQUIRED payload file present + size/md5 match checksums.txt (before the first change)
-    # Speed: one batched md5sum; big data/*.idx already installed+verified (install will skip them, never read) are
-    # presence-checked only. A file that must be copied is still fully hashed here (and again after the copy).
-    _pl=""
-    for f in $REQUIRED; do
-        [ -f "$APP/$f" ] && [ -s "$APP/$f" ] && [ -r "$APP/$f" ] || fail "Missing/corrupt USB file: app/$f"
-        if idx_installed_current "$f"; then log "preflight: $f already installed+verified -> not hashed"; continue; fi
-        _pl="$_pl $f"
-    done
-    [ -f "$SUMS" ] || return 0
-    if [ "$HAVE_MD5" = 1 ]; then
-        # shellcheck disable=SC2086
-        _bad=$(sums_verify $_pl) || fail "MD5 mismatch: app/${_bad#BAD }"
-    else
-        for f in $_pl; do
-            _sum=$(lookup_sum "$f" 2>/dev/null || :)
-            [ -n "$_sum" ] && [ "$_sum" != "${_sum#* }" ] || continue
-            [ "$(fsize "$APP/$f")" = "${_sum#* }" ] || fail "Size mismatch: app/$f"
-        done
-    fi
 }
