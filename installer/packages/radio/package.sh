@@ -177,3 +177,51 @@ pkg_radio_uninstall() {
     log "Removed Radio Autoplay preload from jciMMUI"
     progress 100 "Radio Autoplay uninstalled"
 }
+
+# Save Logs: radio_*.log of /data_persist/hudlogs -> USB logs/radio/ (one cp, sizes verified, NOTHING is deleted on the car) +
+# state.txt (hook present/md5, stock library md5, the sm.conf lines that reference the hook). Needs no other package.
+pkg_radio_logs() {
+    local dst src n bad
+    radio_paths
+    dst="$MYDIR/logs/radio"
+    progress 10 "Preparing"
+    mkdir -p "$dst" 2>/dev/null || fail "Cannot create logs/radio on the USB drive"
+    progress 30 "Collecting hook state"
+    ts7
+    {
+        echo "Radio Autoplay state $TS7"
+        if [ -f "$RADIO_HOOK" ]; then echo "hook: installed ($RADIO_HOOK)"; else echo "hook: not installed"; fi
+        echo "--- md5 (hook, stock MMUI System library) ---"
+        md5sum "$RADIO_HOOK" "$RADIO_LIBRARY" 2>&1
+        echo "--- $RADIO_DIR ---"
+        ls -la "$RADIO_DIR" 2>&1
+        echo "--- lines of sm.conf / sm_WCP.conf that reference the hook ---"
+        grep -n -F "$RADIO_HOOK" "$RADIO_CONF_DIR/sm.conf" "$RADIO_CONF_DIR/sm_WCP.conf" 2>&1 || echo "(none)"
+    } > "$dst/state.txt" 2>&1 || :
+    progress 55 "Copying radio logs"
+    set -- /data_persist/hudlogs/radio_*.log
+    if [ -f "$1" ]; then
+        n=$#
+        cp -f "$@" "$dst/" 2>/dev/null || :
+        # sizes of every source file vs its copy: ONE ls + ONE awk (each spawn costs ~0.3 s on the car)
+        bad=$({ ls -ln "$@" 2>/dev/null; echo ---; ls -ln "$dst"/radio_*.log 2>/dev/null; } | awk -v want="$n" '
+            function base(p) { sub(/^.*\//, "", p); return p }
+            /^---$/ { copy=1; next }
+            NF >= 9 { if (copy) c[base($NF)]=$5; else { s[base($NF)]=$5; k++ } }
+            END { for (f in s) if (c[f] != s[f]) b++; print (k == want ? b + 0 : want) }')
+        case "$bad" in 0) ;; *) fail "Radio log copy mismatch ($bad of $n files); nothing was deleted from the car" ;; esac
+        log "radio logs: copied and verified $n file(s) to $dst"
+        [ -z "$LOGS_NOTE_FILE" ] || printf 'Radio: %s log file(s).\n' "$n" > "$LOGS_NOTE_FILE" 2>/dev/null || :
+    else
+        log "radio logs: no radio_*.log in /data_persist/hudlogs (state.txt saved)"
+    fi
+    sync
+    progress 100 "Radio logs saved"
+    if [ "$LOGS_ALL" != 1 ]; then
+        run_end ok
+        UI_STATE=done; UI_STEPI=1; UI_MSG="Radio logs saved to logs/radio/ on the USB drive. You can remove it now (no reboot needed)."
+        progress 100 "Done"
+        if [ "$UI_MODE" = 1 ]; then ui_wait_req exit 120 || :; else sleep 3; fi
+        killall -q jci-dialog 2>/dev/null || :
+    fi
+}

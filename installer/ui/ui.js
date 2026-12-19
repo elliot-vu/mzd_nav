@@ -10,7 +10,7 @@
     var lastStepi = -1, lastStepAct = '', stepSince = 0;
     var feats = [], hf = 0, hoff = 0, pendTo = '', PAGE = 4, hrow = [];
     var ready = false, errHold = false, started = false, runAt = 0, PEND_MS = 20000;
-    var rbp = 0, sel = '', held = '', outq = [], sending = false, sendAt = 0, md = null, pgen = 0, pbusy = false;
+    var rbp = 0, lg = 0, sel = '', held = '', outq = [], sending = false, sendAt = 0, md = null, pgen = 0, pbusy = false;
 
     function esc(t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function xhr(method, path, body, cb, tmo) {
@@ -108,12 +108,13 @@
             if (f && hrow[k].i !== i) { hrow[k].i = i; hrow[k].el.setAttribute('data-i', String(i)); hrow[k].el.setAttribute('data-act', 'open'); }
         }
         d = feats.length > PAGE ? ' \u00b7 ' + (hoff + 1) + '-' + Math.min(hoff + PAGE, feats.length) + ' of ' + feats.length : '';
-        setTxt('h-hint', esc(rbp ? 'Reboot required: installed changes apply after a reboot' + d : 'Turn the knob or tap to choose, press to confirm' + d));
-        setCls('b-exit-h', 'iu-btn' + (hf === feats.length ? ' focus' : ''));
-        setCls('b-reboot-h', 'iu-btn ok' + (rbp ? '' : ' hide') + (rbp && hf === feats.length + 1 ? ' focus' : ''));
+        setTxt('h-hint', esc(rbp ? 'Reboot required to apply changes' + d : 'Knob or tap to choose' + d));
+        setCls('b-logs-h', 'iu-btn' + (lg ? '' : ' hide') + (lg && hf === feats.length ? ' focus' : ''));
+        setCls('b-exit-h', 'iu-btn' + (hf === feats.length + lg ? ' focus' : ''));
+        setCls('b-reboot-h', 'iu-btn ok' + (lg ? ' r2' : '') + (rbp ? '' : ' hide') + (rbp && hf === feats.length + lg + 1 ? ' focus' : ''));
     }
     function homeFocus(n) {
-        var cnt = feats.length + 1 + rbp, d = n >= hf ? 1 : -1, g = 0;
+        var cnt = feats.length + lg + 1 + rbp, d = n >= hf ? 1 : -1, g = 0;
         n = ((n % cnt) + cnt) % cnt;
         while (g < cnt && n < feats.length && feats[n].ok === false) { n = (n + d + cnt) % cnt; g++; }   // disabled rows are never focused
         hf = n; fi = hf;
@@ -170,6 +171,16 @@
             kick();
             return;
         }
+        if (a === 'logs-all') {
+            // one request saves the logs of every package: show progress at once; the shell takes it from the home page
+            lastAct = 'logs'; pending = 1; errHold = false; started = false; runAt = new Date().getTime(); pendingAt = new Date().getTime();
+            target = 0; shown = 0; sel = ''; pendTo = '';
+            show('prog');
+            renderProg({ state: 'running', action: 'logs', pct: 0, step: 'Starting\u2026', msg: '', steps: [], stepi: 0, log_tail: [] });
+            if (st && st.state === 'home') { send(a); } else { held = a; }
+            kick();
+            return;
+        }
         if (a === 'later') {
             // "Reboot later": the shell finishes its cleanup (a few seconds) and starts a fresh run at home; keep the Done page until then
             pendTo = 'home'; pendingAt = new Date().getTime(); pending = 0; errHold = false; started = false; held = '';
@@ -180,7 +191,7 @@
         if (a === 'reboot' || a === 'exit') { send(a); kick(); }
     }
     function pick() {
-        if (screen === 'home') { if (hf < feats.length) { if (feats[hf].ok !== false) { act('open-' + feats[hf].id); } } else if (hf === feats.length) { act('exit'); } else { act('reboot'); } return; }
+        if (screen === 'home') { if (hf < feats.length) { if (feats[hf].ok !== false) { act('open-' + feats[hf].id); } } else if (lg && hf === feats.length) { act('logs-all'); } else if (hf === feats.length + lg) { act('exit'); } else { act('reboot'); } return; }
         if (items[fi]) { act(items[fi].getAttribute('data-act')); }
     }
 
@@ -295,6 +306,7 @@
         if (s.state === 'loading') { if (!pending && !errHold && (screen === '' || screen === 'wait')) { setTxt('wait-h', 'Loading&hellip;'); setTxt('wait-sub', esc(s.msg || 'Checking packages&hellip;')); show('wait'); pill('', 'Loading'); } return; }
         if (pending && (s.state === 'menu' || s.state === 'home')) {
             if (held && s.state === 'menu' && s.feature === sel) { send(held); held = ''; }
+            else if (held === 'logs-all' && s.state === 'home') { send(held); held = ''; }
             return;
         }
         if ((errHold || started) && (s.state === 'menu' || s.state === 'home')) { return; }
@@ -303,11 +315,12 @@
         pending = 0;
         feats = s.features || [];
         rbp = s.reboot_pending ? 1 : 0;
-        if (hf > feats.length + rbp) { hf = 0; }
+        lg = s.logs_all ? 1 : 0;
+        if (hf > feats.length + lg + rbp) { hf = 0; }
         setHeader(s);
         if (s.state === 'home') {
             drawHome();
-            if (hf > feats.length) { hf = 0; }
+            if (hf > feats.length + lg + rbp) { hf = 0; }
             if (screen !== 'home') { show('home', screen === '' || screen === 'wait' ? 0 : hf); } else { renderHome(); }
         } else if (s.state === 'menu') {
             sel = s.feature || sel;
@@ -404,7 +417,7 @@
                     if (feats[i] && feats[i].ok !== false) { homeFocus(i); act('open-' + feats[i].id); }
                     return;
                 }
-                if (screen === 'home') { homeFocus(feats.length + (n.getAttribute('data-act') === 'reboot' ? 1 : 0)); act(n.getAttribute('data-act')); return; }
+                if (screen === 'home') { i = n.getAttribute('data-act'); homeFocus(feats.length + (i === 'logs-all' ? 0 : lg + (i === 'reboot' ? 1 : 0))); act(i); return; }
                 items = focusables();
                 for (i = 0; i < items.length; i++) { if (items[i] === n) { setFocus(i); } }
                 act(n.getAttribute('data-act'));

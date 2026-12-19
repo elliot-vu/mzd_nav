@@ -149,7 +149,7 @@ pkg_status_text() { # PG := short status for the row
 pkg_snapshot() { # f_<id>=title|desc|status|on|ok|why per package, once (the status file carries it); usable packages also
     # get m_<id>=actions|reboot|version|install_desc|uninstall_desc|logs_desc|confirm (all from package.conf, no spawn)
     # so the page can draw the package menu the moment a row is chosen, before pkg_open has finished
-    FEAT_LINES=""
+    FEAT_LINES=""; LA_IDS=""; UI_LOGSALL=0   # LA_IDS = usable packages declaring `logs`, in order: the home page's "Save Logs"
     for _ps in $PKG_IDS; do
         pkg_get "$_ps" title; pkg_flat "$PG"; _pt=$PG
         pkg_get "$_ps" desc; pkg_flat "$PG"; _pd2=$PG
@@ -159,13 +159,16 @@ pkg_snapshot() { # f_<id>=title|desc|status|on|ok|why per package, once (the sta
         FEAT_LINES="${FEAT_LINES}f_${_ps}=${_pt}|${_pd2}|${_pst}|${_pon}|${_pok}|${PG}
 "
         [ "$_pok" = 1 ] || continue
-        pkg_get "$_ps" actions; _pm=$PG; pkg_get "$_ps" reboot; _pm="$_pm|$PG"
+        pkg_get "$_ps" actions; _pm=$PG
+        case " $_pm " in *" logs "*) LA_IDS="${LA_IDS:+$LA_IDS }$_ps" ;; esac
+        pkg_get "$_ps" reboot; _pm="$_pm|$PG"
         for _pk in version install_desc uninstall_desc logs_desc uninstall_confirm; do
             pkg_get "$_ps" "$_pk"; pkg_flat "$PG"; _pm="$_pm|$PG"
         done
         FEAT_LINES="${FEAT_LINES}m_${_ps}=${_pm}
 "
     done
+    [ -z "$LA_IDS" ] || UI_LOGSALL=1
 }
 
 pkg_check_dir() { # pkg_check_dir <dir> <file...>: each file present, md5 + size match <dir>/checksums.txt (ONE md5sum + ONE ls + ONE awk).
@@ -291,8 +294,17 @@ ui_home() { # pkg_snapshot already ran in ui_start
                             log "UI: request 'reboot' dropped (no reboot pending)"
                         fi
                         break ;;
+                    logs-all)
+                        if [ -n "$LA_IDS" ]; then
+                            # Save the logs of every package (run.sh calls run_logs_all); answer the page at once, like ui_menu
+                            MODE=logs; LOGS_ALL=1; PKG_ID=""; FEATURE=""; PK_ACTIONS="logs"; PK_REBOOT=""; PK_LINES=""
+                            log "UI: request taken: logs-all"
+                            UI_ACTION=logs; UI_STATE=running; UI_PCT=0; UI_STEP="Starting"; UI_MSG=""; UI_STEPS=""; UI_STEPI=0; ui_write
+                            return 0
+                        fi
+                        log "UI: request 'logs-all' dropped (no package offers logs)"; break ;;
                     later) log "UI: request 'later' ignored at home"; break ;;
-                    *) log "UI: request '$REQ' dropped (home: only open-<id>/reboot/exit are accepted)" ;;
+                    *) log "UI: request '$REQ' dropped (home: only open-<id>/reboot/exit/logs-all are accepted)" ;;
                 esac
             fi
             if ! kill -0 "$UI_HELPER" 2>/dev/null || ! kill -0 "$UI_OPERA" 2>/dev/null; then
@@ -346,6 +358,7 @@ pkg_classic_run() {
     fi
 }
 pkg_classic() { # exactly one usable package -> straight into it (old behaviour); several -> pick one first
+    pkg_snapshot   # LA_IDS (packages with `logs`) for the "save all logs" choice
     if [ "$PKG_VALID" -le 1 ]; then
         pkg_first && pkg_open "$PG" || exit 1
         pkg_classic_run; return 0
@@ -366,6 +379,18 @@ pkg_classic() { # exactly one usable package -> straight into it (old behaviour)
                     *) exit 0 ;;
                 esac
             done
+            if [ -n "$LA_IDS" ]; then   # end of the cycle: one more choice, save the logs of every package
+                killall -q jci-dialog 2>/dev/null || :
+                /jci/tools/jci-dialog --3-button-dialog \
+                    --title="$MOD_NAME" \
+                    --text="Save the logs of all packages to the USB drive?" \
+                    --ok-label="Save all logs" --cancel-label="Packages" --button3-label="Exit"
+                case "$?" in
+                    0) MODE=logs; LOGS_ALL=1; PKG_ID=""; return 0 ;;
+                    1) ;;
+                    *) exit 0 ;;
+                esac
+            fi
         else
             echo "=== $MOD_NAME ==="
             _pn=0
@@ -374,7 +399,9 @@ pkg_classic() { # exactly one usable package -> straight into it (old behaviour)
                 _pn=$((_pn + 1)); pkg_get "$_pc" title; _pt=$PG; pkg_status_text "$_pc"
                 echo "$_pn) $_pt - $PG"
             done
-            printf "Select [1-%s], other = Exit: " "$_pn"; read CHOICE
+            [ -z "$LA_IDS" ] || echo "l) Save logs of all packages"
+            printf "Select [1-%s]%s, other = Exit: " "$_pn" "${LA_IDS:+, l = save all logs}"; read CHOICE
+            case "$CHOICE" in l|L) if [ -n "$LA_IDS" ]; then MODE=logs; LOGS_ALL=1; PKG_ID=""; return 0; fi; exit 0 ;; esac
             case "$CHOICE" in ''|*[!0-9]*) exit 0 ;; esac
             [ "$CHOICE" -ge 1 ] && [ "$CHOICE" -le "$_pn" ] || exit 0
             _pn=0
@@ -386,4 +413,71 @@ pkg_classic() { # exactly one usable package -> straight into it (old behaviour)
             [ -z "$MODE" ] || return 0
         fi
     done
+}
+
+# --- Save Logs for ALL packages (home page button / classic menu): run every usable package's `logs` action (LA_IDS, in
+# order). Each package is opened exactly like a normal open (pkg_open: checksums of its own modules) and its action runs
+# in a SUBSHELL with LOGS_ALL=1, so one failing package (fail -> exit 1) or a broken one never stops the others. In that
+# subshell `progress` is rescaled into the package's slice of the bar; a package must not wait for the Done screen,
+# run_end or exit in this mode (LOGS_ALL=1), and may leave a one-line note in $LOGS_NOTE_FILE for the summary.
+run_logs_all() {
+    _lan=0; LA_STEPS=""; LA_OK=""; LA_BAD=""; LA_NOTES=""
+    for _li in $LA_IDS; do
+        _lan=$((_lan + 1)); pkg_get "$_li" title; pkg_flat "$PG"; LA_STEPS="${LA_STEPS:+$LA_STEPS|}$PG"
+    done
+    UI_ACTION=logs; UI_STATE=running; UI_STEPS=$LA_STEPS; UI_STEPI=0
+    LA_TMP=$(mktemp -d /tmp/hudla.XXXXXX 2>/dev/null) || LA_TMP=""
+    progress 1 "Saving logs of all packages"
+    message "Saving logs of all packages to USB...\nDo not remove the USB drive."
+    _lai=0
+    for _li in $LA_IDS; do
+        pkg_get "$_li" title; pkg_flat "$PG"; LA_TITLE=$PG
+        LA_LO=$((_lai * 99 / _lan)); LA_HI=$(((_lai + 1) * 99 / _lan)); LA_I=$_lai
+        ui_stage "$_lai" "$LA_TITLE"
+        log "logs-all: package $_li ($((_lai + 1))/$_lan)"
+        if ! pkg_open "$_li"; then
+            log "logs-all: $_li could not be opened (${PKG_ERR:-package refused})"
+            LA_BAD="${LA_BAD:+$LA_BAD, }$LA_TITLE"; _lai=$((_lai + 1)); continue
+        fi
+        LOGS_NOTE_FILE=""; [ -z "$LA_TMP" ] || LOGS_NOTE_FILE="$LA_TMP/$_li.note"
+        (
+            LOGS_ALL=1
+            progress() { # package progress 0..100 -> its slice of the bar; step list/index belong to this run
+                case "$1" in ''|*[!0-9]*) _lp=0 ;; *) _lp=$1 ;; esac
+                [ "$_lp" -le 100 ] || _lp=100
+                _lq=$((LA_LO + _lp * (LA_HI - LA_LO) / 100))
+                [ "$_lq" -ge "$UI_PCT" ] || _lq=$UI_PCT
+                UI_PCT=$_lq; UI_STEPI=$LA_I; UI_STEPS=$LA_STEPS
+                [ -z "$2" ] || UI_STEP=$(ui_clean "$LA_TITLE: $2")
+                ui_write
+            }
+            pkg_run logs
+        )
+        _lrc=$?
+        if [ "$_lrc" = 0 ]; then
+            LA_OK="${LA_OK:+$LA_OK, }$LA_TITLE"
+            if [ -n "$LOGS_NOTE_FILE" ] && [ -f "$LOGS_NOTE_FILE" ]; then read -r _lnt < "$LOGS_NOTE_FILE" 2>/dev/null || _lnt=""; LA_NOTES="$LA_NOTES${_lnt:+ $_lnt}"; fi
+            log "logs-all: $_li saved"
+        else
+            LA_BAD="${LA_BAD:+$LA_BAD, }$LA_TITLE"; log "logs-all: $_li FAILED (rc $_lrc)"
+        fi
+        UI_PCT=$LA_HI; _lai=$((_lai + 1))
+    done
+    LOGS_ALL=0; LOGS_NOTE_FILE=""
+    [ -z "$LA_TMP" ] || rm -rf "$LA_TMP" 2>/dev/null || :
+    [ -n "$LA_OK" ] || fail "No logs could be saved (${LA_BAD:-no package})"
+    LA_SUM="Logs saved to logs/ on the USB drive: $LA_OK."
+    [ -z "$LA_BAD" ] || LA_SUM="$LA_SUM Failed: $LA_BAD."
+    log "logs-all: saved [$LA_OK] failed [${LA_BAD:-none}]"
+    sync
+    message "$LA_SUM\nYou can remove the USB drive (no reboot needed)."
+    run_end ok
+    UI_STATE=done; UI_STEPI=$_lan; UI_MSG=$(ui_clean "$LA_SUM$LA_NOTES You can remove it now (no reboot needed).")
+    progress 100 "Done"
+    if [ "$UI_MODE" = 1 ]; then
+        ui_wait_req exit 120 || :
+    else
+        sleep 5
+    fi
+    killall -q jci-dialog 2>/dev/null || :
 }

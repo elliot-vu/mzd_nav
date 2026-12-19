@@ -7,7 +7,7 @@
 # no longer has a settings client (Vietmap BLE lives in btle_svc).
 # Framework code lives in lib/*.sh (sourced below; verified against lib/checksums.txt BEFORE anything is changed);
 # the Mazda HUD package ("nav") has its own lib/, app/ payload and optimizer/ under packages/nav/.
-# Menu per package: Install/Update | Uninstall | Save Logs. The CMU Service Optimizer is part of nav's Install/Update/Uninstall.
+# Menu per package: Install/Update | Uninstall | Save Logs; the home page also has one Save Logs for ALL packages (run_logs_all). The CMU Service Optimizer is part of nav's Install/Update/Uninstall.
 # UI: when /jci/opera/opera + installer_ui + ui files are present and verified, a full-screen page
 #   (secondary Opera, loopback bridge `installer_ui`) shows the menu and a progress percentage; any failure
 #   falls back to the jci-dialog flow. Progress state is a key=value status file written atomically.
@@ -141,13 +141,15 @@ fi
 
 # A failing redirect on `exec` kills a non-interactive shell silently (UI would vanish): probe first, fall back to /tmp.
 # Run log: package "nav" keeps logs/<mode>.log; any other package logs/<id>-<mode>.log.
-if [ "$PKG_ID" = nav ]; then RUNLOG="$MYDIR/logs/${MODE}.log"; else RUNLOG="$MYDIR/logs/${PKG_ID}-${MODE}.log"; fi
-( : >> "$RUNLOG" ) 2>/dev/null || RUNLOG="/tmp/hud-installer-${PKG_ID}-${MODE}.log"
+# Save Logs of ALL packages (LOGS_ALL=1, from the home page or the classic menu): logs/logs-all.log.
+if [ "$LOGS_ALL" = 1 ]; then RUNLOG="$MYDIR/logs/logs-all.log"
+elif [ "$PKG_ID" = nav ]; then RUNLOG="$MYDIR/logs/${MODE}.log"; else RUNLOG="$MYDIR/logs/${PKG_ID}-${MODE}.log"; fi
+( : >> "$RUNLOG" ) 2>/dev/null || RUNLOG="/tmp/hud-installer-${PKG_ID:-all}-${MODE}.log"
 exec 5>&1 6>&2
 exec >> "$RUNLOG" 2>&1
 upt; START_UP=$UPT; UI_STARTED=$(date '+%H:%M:%S' 2>/dev/null)
 ts7; log "=== $MODE START $TS7 up=${UPT}s ==="
-pkg_get "$PKG_ID" title; log "${PG:-$MOD_NAME}: $MODE (package $PKG_ID)"
+if [ "$LOGS_ALL" = 1 ]; then log "Save Logs for all packages: $LA_IDS"; else pkg_get "$PKG_ID" title; log "${PG:-$MOD_NAME}: $MODE (package $PKG_ID)"; fi
 if [ "$ST_RESUME" != 1 ] && [ -n "$ST_SCAN" ]; then   # where the time to the first screen went (ms since run.sh start)
     _sp=$ST_T0; _st="startup timing: start=up ${ST_T0}cs"
     for _sk in "libs:$ST_LIB" "ui_launched:$ST_LAUNCH" "scan:$ST_SCAN" "page_ready:$ST_PAGE" "shown:$ST_SHOWN"; do
@@ -158,6 +160,7 @@ if [ "$ST_RESUME" != 1 ] && [ -n "$ST_SCAN" ]; then   # where the time to the fi
 fi
 
 # Save Logs (never reaches the common pre-flight)
+[ "$LOGS_ALL" != 1 ] || { run_logs_all; exit 0; }
 [ "$MODE" != logs ] || { pkg_run logs; exit 0; }
 
 # ==============================================================================

@@ -172,6 +172,10 @@ run_install() {
         md5f "$c" > "$BBAK/$_n.written.md5"
         log "Hooked bds in $c"
     done
+    # fresh start for the shim's crash strikes (a car locked at 3 recovers by reinstalling)
+    if [ -e "$BDIR/btle_crash" ] || [ -e "$BDIR/btle_crash.tmp" ]; then
+        rm -f "$BDIR/btle_crash" "$BDIR/btle_crash.tmp" 2>/dev/null && log "btle shim crash counter cleared" || log "WARN: cannot clear btle_crash"
+    fi
     if [ -f "$APP/enable_snoop" ]; then
         : > "$BDIR/btle_snoop" && log "HCI snoop enabled (btle_snoop created)" || log "WARN: cannot create btle_snoop"
     else

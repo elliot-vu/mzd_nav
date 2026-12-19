@@ -76,5 +76,11 @@ int  btle_core_passthrough(const btle_core *c);
 void btle_core_set_passthrough(btle_core *c, const char *why);
 int  btle_core_host_tx_pending(const btle_core *c); /* bytes queued from host not yet sent to ctrl */
 void btle_core_reset_parsers(btle_core *c);   /* glue calls on tcflush */
+int btle_core_le_ready(const btle_core *c);    /* 1 once "LE setup done" (advertising armed) */
+/* Crash-counter "healthy" decision (pure). ready_ms = how long le_ready has held (0 if not), up_ms = proxy age.
+ * Returns 0 = not yet, 1 = early (LE setup done and >= BTLE_READY_GRACE_MS), 2 = fallback (up_ms >= BTLE_HEALTHY_MS). */
+#define BTLE_READY_GRACE_MS 2000u
+#define BTLE_HEALTHY_MS 120000u
+int btle_healthy_rule(int le_ready, uint32_t ready_ms, uint32_t up_ms);
 
 #endif

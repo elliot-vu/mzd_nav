@@ -85,6 +85,12 @@ void btle_core_set_passthrough(btle_core *c, const char *why) {
 }
 
 int btle_core_passthrough(const btle_core *c) { return c->pt; }
+int btle_core_le_ready(const btle_core *c) { return !c->pt && c->le_state == BTLE_LE_READY; }
+int btle_healthy_rule(int le_ready, uint32_t ready_ms, uint32_t up_ms) {
+  if (le_ready && ready_ms >= BTLE_READY_GRACE_MS) return 1;
+  if (up_ms >= BTLE_HEALTHY_MS) return 2;
+  return 0;
+}
 int btle_core_host_tx_pending(const btle_core *c) { return (int)(c->hb.n + c->qn); }
 void btle_core_reset_parsers(btle_core *c) { c->hb.n = 0; c->cb.n = 0; }
 

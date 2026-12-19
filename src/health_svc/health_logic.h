@@ -135,7 +135,7 @@ size_t hl_kv_append_prefixed(char *dst, size_t cap, const char *src, const char 
 /* Replaces '.' by '_' in KEY positions only (before the first '=' of each entry), in place. */
 void hl_kv_dots_to_us(char *kv);
 /* Grace after bds start while the shim's btle_crash counter still includes the in-progress start.
- * shim.c increments the counter BEFORE activating and resets it after BTLE_HEALTHY_MS (120 s); +10 s margin. */
+ * shim.c increments the counter BEFORE activating and resets it once LE setup is done + ~2 s (early, ~25 s after bds start), or after BTLE_HEALTHY_MS (120 s) as fallback; +10 s margin covers the fallback. */
 #define HL_SHIM_HEALTHY_S 130
 /* Raw btle_crash value -> real crash count. While bds runs with the shim loaded and is younger than
  * HL_SHIM_HEALTHY_S, raw>=1 includes the current start: real=raw-1, *starting=1. Else real=raw (raw<0 kept). */

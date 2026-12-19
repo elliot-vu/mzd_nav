@@ -436,8 +436,9 @@ io_bench() {
     echo "=== END IO BENCH ==="
 }
 
-run_logs() { # Save Logs (MODE=logs); ends with exit 0
-    UI_ACTION=logs; UI_STATE=running; UI_STEPS="Collecting diagnostics|Copying logs"; UI_STEPI=0
+run_logs() { # Save Logs (MODE=logs); ends with exit 0. LOGS_ALL=1 (combined run, own subshell): same work, but the step list,
+    # Done screen, END marker and exit belong to run_logs_all; the hudlogs question is still asked (once, here).
+    [ "$LOGS_ALL" = 1 ] || { UI_ACTION=logs; UI_STATE=running; UI_STEPS="Collecting diagnostics|Copying logs"; UI_STEPI=0; }
     progress 4 "Collecting diagnostics"
     message "Collecting logs to USB...\nDo not remove the USB drive."
     dump_runtime_diag > "$MYDIR/logs/diag.log" 2>&1
@@ -529,6 +530,10 @@ run_logs() { # Save Logs (MODE=logs); ends with exit 0
             log "hudlogs: user kept logs on the car"
             HL_NOTE=" Logs were kept on the car."
         fi
+    fi
+    if [ "$LOGS_ALL" = 1 ]; then
+        [ -z "$LOGS_NOTE_FILE" ] || printf '%s\n' "${HL_NOTE# }" > "$LOGS_NOTE_FILE" 2>/dev/null || :
+        return 0
     fi
     message "Logs saved to logs/ on USB!\nYou can remove the USB drive (no reboot needed)."
     run_end ok

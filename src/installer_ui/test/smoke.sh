@@ -161,6 +161,13 @@ has "ask_h" "$ST" '"ask_h":"Reboot now?"'
 has "ask_yes" "$ST" '"ask_yes":"Reboot"'
 eq "later 204" "$(code -X POST -d a=later "$B/action?t=$TOKEN")" 204
 rm -f "$D/req"
+has "logs_all absent -> 0" "$ST" '"logs_all":0'
+printf "state=home\nlogs_all=1\n" > "$D/status.new" && mv "$D/status.new" "$D/status"
+has "logs_all=1" "$(curl -s -m 5 "$B/status?t=$TOKEN")" '"logs_all":1'
+eq "logs-all 204" "$(code -X POST -d a=logs-all "$B/action?t=$TOKEN")" 204
+eq "logs-all content" "$(cat "$D/req")" logs-all
+rm -f "$D/req"
+eq "logs-allx 400" "$(code -X POST -d a=logs-allx "$B/action?t=$TOKEN")" 400
 # exit
 eq "exit" "$(code -X POST -d a=exit "$B/action?t=$TOKEN")" 204
 i=0; while kill -0 $PID 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done

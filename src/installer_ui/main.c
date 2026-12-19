@@ -481,6 +481,8 @@ static void build_status(sb_t *o)
     sb_s(o, ",\"countdown\":"); sb_s(o, tmp);
     kvget(raw, "reboot_pending", v, sizeof v);
     sb_s(o, ",\"reboot_pending\":"); sb_s(o, v[0] == '1' ? "1" : "0");
+    kvget(raw, "logs_all", v, sizeof v);
+    sb_s(o, ",\"logs_all\":"); sb_s(o, v[0] == '1' ? "1" : "0");
     kvget(raw, "ask_h", v, sizeof v);
     sb_s(o, ",\"ask_h\":"); sb_js(o, v);
     kvget(raw, "ask_yes", v, sizeof v);
@@ -730,7 +732,7 @@ static int handle(int fd)
             return 0;
         }
         if (strcmp(a, "install") && strcmp(a, "update") && strcmp(a, "uninstall") && strcmp(a, "logs") &&
-            strcmp(a, "reboot") && strcmp(a, "later") && strcmp(a, "exit") && strcmp(a, "back") &&
+            strcmp(a, "logs-all") && strcmp(a, "reboot") && strcmp(a, "later") && strcmp(a, "exit") && strcmp(a, "back") &&
             strcmp(a, "yes") && strcmp(a, "no") &&
             !(!strncmp(a, "open-", 5) && id_ok(a + 5))) { reply_err(fd, 400); return 0; }
         if (access(g_req, F_OK) == 0) { reply_err(fd, 409); return 0; }

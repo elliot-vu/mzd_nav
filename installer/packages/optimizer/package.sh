@@ -44,3 +44,33 @@ pkg_optimizer_uninstall() {
     DONE_NOTE="\nAll services run again.$SMCONF_NOTE"
     [ "$OPT_WAS_ON" != 1 ] || DONE_NOTE="$DONE_NOTE\nService Optimizer was turned off (all services run again)."
 }
+
+# Save Logs: update.log + a listing of the optimizer state dir -> USB logs/optimizer/ (copy only, size verified, read-only on the car).
+pkg_optimizer_logs() {
+    local dst
+    dst="$MYDIR/logs/optimizer"
+    progress 10 "Preparing"
+    mkdir -p "$dst" 2>/dev/null || fail "Cannot create logs/optimizer on the USB drive"
+    progress 40 "Collecting optimizer state"
+    ts7
+    { echo "Service Optimizer state $TS7"; echo "state: $(opt_state)"
+      ls -la "$OPT_BASE" "$OPT_ACTIVE" 2>&1; } > "$dst/state.txt" 2>&1 || :
+    progress 70 "Copying update log"
+    if [ -f "$OPT_LOG" ]; then
+        cp -f "$OPT_LOG" "$dst/update.log" 2>/dev/null && [ "$(fsize "$dst/update.log")" = "$(fsize "$OPT_LOG")" ] ||
+            fail "Optimizer log copy failed or size mismatch"
+        log "optimizer logs: update.log copied and verified"
+        [ -z "$LOGS_NOTE_FILE" ] || printf 'Optimizer: update.log.\n' > "$LOGS_NOTE_FILE" 2>/dev/null || :
+    else
+        log "optimizer logs: no update.log (state.txt saved)"
+    fi
+    sync
+    progress 100 "Optimizer logs saved"
+    if [ "$LOGS_ALL" != 1 ]; then
+        run_end ok
+        UI_STATE=done; UI_STEPI=1; UI_MSG="Optimizer logs saved to logs/optimizer/ on the USB drive. You can remove it now (no reboot needed)."
+        progress 100 "Done"
+        if [ "$UI_MODE" = 1 ]; then ui_wait_req exit 120 || :; else sleep 3; fi
+        killall -q jci-dialog 2>/dev/null || :
+    fi
+}

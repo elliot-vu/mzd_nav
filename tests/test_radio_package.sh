@@ -188,6 +188,6 @@ for sym in VBS_AM_LastModeStatus_enable VBS_AM_GetLastMode VBS_AM_SetLastMode; d
 done
 LC_ALL=C grep -aFq 'hook 3.2 loaded' "$BUILT"
 LC_ALL=C grep -aFq 'boot radio stop' "$BUILT"
-grep -qx 'version=3.2' "$ROOT/installer/packages/radio/package.conf"
+grep -qx 'version=3.3' "$ROOT/installer/packages/radio/package.conf"
 
 printf 'Radio package lifecycle passed\n'

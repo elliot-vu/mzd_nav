@@ -245,6 +245,9 @@ eq "reinstall: navhud marker x2" "$(cnt '<!--navigation_hud_svc-->' "$JCI/sm/sm.
 eq "reinstall: da marker x2" "$(cnt '<!--drive_assist_svc-->' "$JCI/sm/sm.conf")" 2
 eq "reinstall: bs marker x2" "$(cnt '<!--btle_svc-->' "$JCI/sm/sm.conf")" 2
 eq "reinstall: usercfg service x1" "$(cnt 'name="usercfg"' "$JCI/sm/sm_WCP.conf")" 1
+# crash counter cu (3 = PASSTHROUGH) phai bi xoa khi cai lai
+echo 3 > "$DP/btle_shim/btle_crash"; echo 1 > "$DP/btle_shim/btle_crash.tmp"; runit 1; eq "crash counter reset rc" "$?" 0
+[ ! -e "$DP/btle_shim/btle_crash" ] && [ ! -e "$DP/btle_shim/btle_crash.tmp" ] && ok || bad "reinstall: btle_crash phai bi xoa"
 # snoop opt-in: co file -> tao co; bo file -> cai lai go co
 : > "$NAPP/enable_snoop"; runit 1; eq "snoop on rc" "$?" 0
 [ -f "$DP/btle_shim/btle_snoop" ] && ok || bad "snoop: enable_snoop phai tao co"
@@ -500,6 +503,41 @@ mkpkgs; mkfake fakea; rm -f "$SB/jcid.calls"; printf '2\n' > "$SB/jcid.seq"
 runit ""; eq "6e: dialog Exit rc" "$?" 0
 [ ! -f "$HOOK" ] && ok || bad "6e: dialog Exit van chay"
 rm -f "$JCI/tools/jci-dialog" "$SB/jcid.seq" "$SB/jcid.calls"; rmdir "$JCI/tools" 2>/dev/null
+mkpkgs
+
+# =================== 6f. Save Logs for ALL packages (home button / terminal "l") ===================
+mkpkgs; mkfake fakea 30; mkfake fakeb 40; rm -f "$SB/pk_fakea.logs" "$SB/pk_fakeb.logs"
+# fakeb: package.sh hong (checksum lech) -> bi bo qua, KHONG chan cac package khac
+echo "# tamper" >> "$USB/packages/fakeb/package.sh"
+# fakec: logs that bai (fail) -> cac package khac van chay
+mkfake fakec 50; sed -i.b 's#echo ran > "[^"]*";#fail "boom";#' "$USB/packages/fakec/package.sh"; rm -f "$USB/packages/fakec/package.sh.b"; pkgsums fakec
+mkdir -p "$DP/hudlogs"; printf 'line a\n' > "$DP/hudlogs/vmcap_20261218.log"; printf 'rad\n' > "$DP/hudlogs/radio_20261218.log"
+( HUD_ASK_ANSWER=no; export HUD_ASK_ANSWER; runit "l" ); eq "6f: logs-all rc" "$?" 0
+has "6f: menu co l)" "l) Save logs of all packages" "$SB/stdout.txt"
+[ -s "$USB/logs/logs-all.log" ] && ok || bad "6f: thieu logs/logs-all.log"
+[ -f "$SB/pk_fakea.logs" ] && ok || bad "6f: fakea logs khong chay"
+[ ! -f "$SB/pk_fakeb.logs" ] && ok || bad "6f: package hong khong duoc chay"
+has "6f: nav da luu" "logs-all: nav saved" "$USB/logs/logs-all.log"
+has "6f: fakea da luu" "logs-all: fakea saved" "$USB/logs/logs-all.log"
+has "6f: fakec that bai ghi log" "logs-all: fakec FAILED" "$USB/logs/logs-all.log"
+[ -f "$USB/logs/hudlogs/vmcap_20261218.log" ] && ok || bad "6f: nav hudlogs chua copy"
+[ -s "$DP/hudlogs/vmcap_20261218.log" ] && ok || bad "6f: answer=no ma van xoa log tren xe"
+# khong package nao co logs -> khong co tuy chon l
+mkpkgs; sed -i.b 's#^actions=.*#actions=install uninstall#' "$USB/packages/nav/package.conf"; rm -f "$USB/packages/nav/package.conf.b"; pkgsums nav
+mkfake fakea 30; sed -i.b 's#^actions=.*#actions=install uninstall#' "$USB/packages/fakea/package.conf"; rm -f "$USB/packages/fakea/package.conf.b"; pkgsums fakea
+runit "l"; eq "6f: khong co logs -> thoat rc" "$?" 0
+! grep -q "Save logs of all" "$SB/stdout.txt" && ok || bad "6f: khong package logs ma van hien tuy chon"
+# radio + optimizer: action logs doc lap (khong can nav)
+PKGS="optimizer radio"; mkpkgs; PKGS=""
+mkdir -p "$DP/hudlogs" "$DP/cmu-service-trim"; printf 'rad1\n' > "$DP/hudlogs/radio_20261218.log"; printf 'rad2\n' > "$DP/hudlogs/radio_20261218_2.log"
+printf 'opt log\n' > "$DP/cmu-service-trim/update.log"
+runit "l"; eq "6f: radio+optimizer logs-all rc" "$?" 0
+eq "6f: radio log 1" "$(cat "$USB/logs/radio/radio_20261218.log" 2>/dev/null)" rad1
+eq "6f: radio log 2" "$(cat "$USB/logs/radio/radio_20261218_2.log" 2>/dev/null)" rad2
+[ -s "$USB/logs/radio/state.txt" ] && ok || bad "6f: thieu radio state.txt"
+eq "6f: optimizer update.log" "$(cat "$USB/logs/optimizer/update.log" 2>/dev/null)" "opt log"
+[ -s "$USB/logs/optimizer/state.txt" ] && ok || bad "6f: thieu optimizer state.txt"
+[ -s "$DP/hudlogs/radio_20261218.log" ] && [ -s "$DP/cmu-service-trim/update.log" ] && ok || bad "6f: log tren xe bi xoa"
 mkpkgs
 
 # =================== 6. Save Logs ===================

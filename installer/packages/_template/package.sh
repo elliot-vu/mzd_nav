@@ -15,4 +15,8 @@
 # NOTE: rename `_template` to your id in the function names below (the folder name and `id=` must match).
 pkg__template_install() { log "example install"; progress 100 "Done"; }
 pkg__template_uninstall() { log "example uninstall"; progress 100 "Done"; }
+# Save Logs also runs from the home page's "Save Logs" (all packages): then LOGS_ALL=1 and the function runs in a SUBSHELL
+# (fail = this package only fails). In that mode do NOT set UI_STATE=done, wait for Exit, call run_end or exit: just return;
+# progress 0..100 is rescaled by the framework; an optional one-line note for the summary goes to "$LOGS_NOTE_FILE".
+# Save into "$MYDIR/logs/<something>/", verify sizes, and never delete on-car logs without the user's confirmation (ask_yes_no).
 pkg__template_logs() { log "example logs"; progress 100 "Done"; }

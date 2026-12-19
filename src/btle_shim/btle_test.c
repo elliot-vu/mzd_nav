@@ -713,10 +713,22 @@ static void test_blelog(void) {
   CHECK(log_time_now(ts) == LOG_TIME_LEN && strlen(ts) == LOG_TIME_LEN);
 }
 
+static void test_healthy_rule(void) {
+  CHECK(btle_healthy_rule(0, 0, 5000) == 0);
+  CHECK(btle_healthy_rule(1, 0, 5000) == 0);
+  CHECK(btle_healthy_rule(1, BTLE_READY_GRACE_MS - 1, 5000) == 0);
+  CHECK(btle_healthy_rule(1, BTLE_READY_GRACE_MS, 5000) == 1);
+  CHECK(btle_healthy_rule(0, 0, BTLE_HEALTHY_MS - 1) == 0);
+  CHECK(btle_healthy_rule(0, 0, BTLE_HEALTHY_MS) == 2);
+  CHECK(btle_healthy_rule(1, 100, BTLE_HEALTHY_MS) == 2);
+  CHECK(btle_healthy_rule(1, BTLE_READY_GRACE_MS, BTLE_HEALTHY_MS) == 1);
+}
+
 int main(int argc, char **argv) {
   int iters = 300000;
   if (argc > 1 && !strcmp(argv[1], "-v")) g_verbose = 1;
   test_blelog();
+  test_healthy_rule();
   test_flow();
   test_le_probes();
   test_observer();

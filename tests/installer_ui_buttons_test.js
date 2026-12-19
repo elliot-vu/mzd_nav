@@ -60,7 +60,7 @@ else {
         '$("d-cd").innerHTML="Changes take effect only after a reboot.";$("b-exit2").innerHTML="Reboot later";chk("done"+i,["b-reboot","b-exit2"]);}' +
         'for(i=0;i<C.length;i++){scr("confirm");$("cf-h").innerHTML=i===3?"Uninstall "+L+"?":"Uninstall CarPlay Boot Timing?";$("cf-p").innerHTML=C[i];chk("confirm"+i,["b-cancel","b-doun"]);}' +
         'for(i=0;i<M.length;i++){scr("ask");$("ask-h").innerHTML=i>8?L:"Delete logs from the car?";$("ask-p").innerHTML=M[i];$("b-yes").innerHTML="Yes, delete";chk("ask"+i,["b-no","b-yes"]);}' +
-        'scr("home");$("b-reboot-h").className="iu-btn ok";$("h-hint").innerHTML=L;chk("home",["b-reboot-h","b-exit-h"]);' +
+        'scr("home");$("b-reboot-h").className="iu-btn ok";$("h-hint").innerHTML=L;chk("home",["b-reboot-h","b-exit-h"]);scr("home");$("b-logs-h").className="iu-btn";$("b-reboot-h").className="iu-btn ok r2";$("h-hint").innerHTML="Reboot required to apply changes";chk("homeall",["b-logs-h","b-reboot-h","b-exit-h","h-hint"]);' +
         'scr("menu");$("d-install").innerHTML=L;$("d-logs").innerHTML=L;chk("menu",["b-back","b-exit"]);' +
         'var pre=document.createElement("pre");pre.id="iu-probe";pre.appendChild(document.createTextNode(out.join("\\n")));document.body.appendChild(pre);}());</script>';
     var page = html.replace(/<link[^>]*ui\.css[^>]*>/, '<style>' + css + '</style>').replace(/<script src="ui\.js[^>]*><\/script>/, probe);

@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <signal.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdarg.h>
@@ -67,7 +68,6 @@
 #define BTLE_SNOOP_PATH "/tmp/btle_snoop.btsnoop"
 #endif
 #define BTLE_SNOOP_MAX (8 * 1024 * 1024)
-#define BTLE_HEALTHY_MS 120000u
 #define BTLE_CRASH_MAX 3
 #define OUT_CAP (64 * 1024)
 #define OUT_HIGH (16 * 1024)
@@ -266,6 +266,57 @@ static int write_counter(int v) {
   return rename(CRASH_FILE ".tmp", CRASH_FILE);
 }
 
+/* ---- fatal-signal strike: after the early reset a real crash must still count ----
+ * Armed by decide_mode (strike = n+1 written for this run). The handler only uses raw syscalls. */
+static volatile sig_atomic_t g_reset_done;   /* counter already reset this run */
+static volatile sig_atomic_t g_in_fatal;
+static char g_strike_buf[16];
+static int g_strike_len;
+static struct sigaction g_old_sa[5];
+static const int g_fatal_sigs[5] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+
+static void fatal_handler(int sig, siginfo_t *info, void *ctx) {
+  int i, idx = -1, fd, saved = errno;
+  struct sigaction old;
+  if (g_in_fatal) { signal(sig, SIG_DFL); errno = saved; return; }
+  g_in_fatal = 1;
+  if (g_reset_done && g_strike_len > 0) {
+    fd = (int)syscall(SYS_open, CRASH_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+      if (syscall(SYS_write, fd, g_strike_buf, g_strike_len) < 0) { /* best effort */ }
+      syscall(SYS_fsync, fd);
+      syscall(SYS_close, fd);
+    }
+  }
+  for (i = 0; i < 5; i++) if (g_fatal_sigs[i] == sig) idx = i;
+  if (idx < 0) { signal(sig, SIG_DFL); errno = saved; return; }
+  old = g_old_sa[idx];
+  sigaction(sig, &old, NULL);               /* restore the previous disposition */
+  if ((old.sa_flags & SA_SIGINFO) && old.sa_sigaction) {
+    g_in_fatal = 0;
+    old.sa_sigaction(sig, info, ctx);
+  } else if (!(old.sa_flags & SA_SIGINFO) && old.sa_handler != SIG_DFL && old.sa_handler != SIG_IGN) {
+    g_in_fatal = 0;
+    old.sa_handler(sig);
+  } else if (old.sa_handler == SIG_DFL && info && info->si_code <= 0) {
+    raise(sig);                             /* sent by kill/abort: re-raise under the default action */
+  }
+  /* SIG_DFL on a hardware fault: return, the faulting instruction re-executes and dies */
+  errno = saved;
+}
+
+static void install_fatal_handlers(int strike) {
+  struct sigaction sa;
+  int i;
+  g_strike_len = snprintf(g_strike_buf, sizeof g_strike_buf, "%d\n", strike);
+  if (g_strike_len < 0 || g_strike_len >= (int)sizeof g_strike_buf) g_strike_len = 0;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_sigaction = fatal_handler;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = SA_SIGINFO;
+  for (i = 0; i < 5; i++) sigaction(g_fatal_sigs[i], &sa, &g_old_sa[i]);
+}
+
 static volatile int g_mode; /* 0 undecided, 1 proxy allowed, 2 pure pass-through */
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
 
@@ -278,6 +329,7 @@ static void decide_mode(void) {
   if (n >= BTLE_CRASH_MAX) { lgp(1, "mode: crash counter %d >= %d: PASSTHROUGH (delete %s to retry)", n, BTLE_CRASH_MAX, CRASH_FILE); g_mode = 2; return; }
   if (write_counter(n + 1) != 0) { lgp(1, "mode: cannot persist crash counter (errno %d): PASSTHROUGH", errno); g_mode = 2; return; }
   lgp(1, "mode: activating shim (crash counter now %d)", n + 1);
+  install_fatal_handlers(n + 1);
   g_mode = 1;
 }
 
@@ -348,6 +400,7 @@ typedef struct {
   int overflow, sp_eof;
   uint32_t start_ms, last_tick;
   int healthy_done;
+  uint32_t ready_since;              /* ms when LE setup became ready (0 = not ready) */
   btle_core core;
 } proxy_t;
 
@@ -608,9 +661,19 @@ static void *proxy_main(void *arg) {
       snoop_tick(now);
       blelog_tick(now);
       if (x->core.gatt.vm.link && x->core.le_handle >= 0 && now - g_last_send_ms >= 1000) udp_send(&x->core.gatt.vm, 1);
-      if (!x->healthy_done && now - x->start_ms >= BTLE_HEALTHY_MS) {
-        x->healthy_done = 1;
-        if (write_counter(0) == 0) lgp(0, "healthy for %us: crash counter reset", BTLE_HEALTHY_MS / 1000);
+      if (!x->healthy_done) {
+        int le = btle_core_le_ready(&x->core), rule;
+        if (!le) x->ready_since = 0;
+        else if (!x->ready_since) x->ready_since = now ? now : 1;
+        rule = btle_healthy_rule(le, le ? now - x->ready_since : 0, now - x->start_ms);
+        if (rule) {
+          x->healthy_done = 1;
+          if (write_counter(0) == 0) {
+            g_reset_done = 1;
+            if (rule == 1) lgp(0, "healthy: LE setup done + %ums grace: crash counter reset (early rule)", BTLE_READY_GRACE_MS);
+            else lgp(0, "healthy for %us: crash counter reset (fallback rule)", BTLE_HEALTHY_MS / 1000);
+          } else lgp(1, "healthy but crash counter reset FAILED errno=%d (rule %d)", errno, rule);
+        }
       }
     }
     if (x->overflow) {

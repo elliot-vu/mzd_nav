@@ -24,6 +24,7 @@ function run(opts) {
             var a = shell.slot; shell.slot = null;
             if (shell.state === 'home') {
                 if (a === 'reboot' && shell.rbp) { shell.got.push(a); shell.state = 'ask'; }
+                else if (a === 'logs-all' && shell.opts.logsAll) { shell.got.push(a); shell.state = 'running'; }
                 else if (a.indexOf('open-') === 0 && shell.opts.refuse) { shell.got.push(a); shell.refused = 1; }
                 else if (a.indexOf('open-') === 0) { shell.got.push(a); shell.state = 'menu'; shell.feature = a.substr(5); }
                 else { shell.dropped.push(a); }
@@ -50,6 +51,7 @@ function run(opts) {
         if (shell.state === 'cleanup') { s.state = 'done'; s.action = 'install'; }
         if (shell.state === 'done') { s.action = 'install'; }
         s.reboot_pending = shell.rbp ? 1 : 0;
+        s.logs_all = shell.opts.logsAll ? 1 : 0;
         if (shell.state === 'ask') { s.msg = 'sure?'; s.ask_h = 'Reboot now?'; s.ask_yes = 'Reboot'; s.ask_no = 'Not now'; }
         if (shell.opts.reboot) { s.pkg.reboot = ['install']; }
         return JSON.stringify(s);
@@ -238,3 +240,25 @@ r.shell.state = 'loading'; r.adv(1500);
 ok(r.screen() === 's-home', 'a stale loading status never replaces a later screen, got ' + r.screen());
 console.log(fails ? 'installer_ui_flow_test: ' + fails + ' FAIL' : 'installer_ui_flow_test: all ok');
 process.exit(fails ? 1 : 0);
+
+// 12) home "Save Logs" (all packages): shown only with logs_all; touch -> request logs-all at once -> progress screen
+r = run({ openMs: 100 }); r.adv(2500);
+ok(/hide/.test(r.$('b-logs-h').className), 'no Save Logs button without logs_all');
+r = run({ openMs: 100, logsAll: 1 }); r.adv(2500);
+ok(!/hide/.test(r.$('b-logs-h').className), 'Save Logs button visible with logs_all');
+r.click('b-logs-h', 'logs-all'); r.adv(1500);
+ok(r.shell.got.join() === 'logs-all', 'shell got logs-all: ' + r.shell.got.join() + ' dropped ' + r.shell.dropped.join());
+ok(r.screen() === 's-prog', 'progress screen after Save Logs, got ' + r.screen());
+// 13) commander: focus order rows -> Save Logs -> Exit; select on Save Logs sends logs-all
+r = run({ openMs: 100, logsAll: 1 }); r.adv(2500);
+function ev2(list) { var i; for (i = 0; i < list.length; i++) { r.shell.ievs.push(list[i]); r.shell.iseq++; } }
+r.adv(600); ev2(['next']); r.adv(700);
+ok(/focus/.test(r.$('b-logs-h').className) && !/focus/.test(r.$('b-exit-h').className), 'next from the only row focuses Save Logs: ' + r.$('b-logs-h').className);
+ev2(['next']); r.adv(700);
+ok(/focus/.test(r.$('b-exit-h').className), 'next again focuses Exit');
+ev2(['prev']); r.adv(700); ev2(['select']); r.adv(1500);
+ok(r.shell.got.join() === 'logs-all', 'commander select on Save Logs sent logs-all: ' + r.shell.got.join());
+// 14) shell refuses logs-all (no package with logs any more): dropped request, page does not hang for good
+r = run({ openMs: 100 }); r.adv(2500); r.$('b-logs-h').attrs['data-act'] = 'logs-all'; r.shell.opts.logsAll = 0;
+r.click('b-logs-h', 'logs-all'); r.adv(1500);
+ok(r.shell.dropped.join() === 'logs-all' || r.shell.got.length === 0, 'logs-all without logs_all is dropped by the shell');

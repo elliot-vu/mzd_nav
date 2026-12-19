@@ -147,7 +147,7 @@ ui_req_take() { # consume the request file written by the helper; REQ = its word
     [ -n "$UI_REQ" ] && [ -f "$UI_REQ" ] || return 1
     REQ=$(cat "$UI_REQ" 2>/dev/null); rm -f "$UI_REQ"
     case "$REQ" in
-        install|update|uninstall|logs|reboot|later|exit|yes|no|back) return 0 ;;
+        install|update|uninstall|logs|logs-all|reboot|later|exit|yes|no|back) return 0 ;;
         open-*) _ri=${REQ#open-}
                 case "$_ri" in ''|*[!a-z0-9]*) return 1 ;; esac
                 [ "${#_ri}" -le 12 ] && return 0 ;;

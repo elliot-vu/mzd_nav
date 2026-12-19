@@ -88,7 +88,7 @@ Mã nằm ở `src/btle_shim/`. Sản phẩm là `libbtle_shim.so`, LD_PRELOAD v
 ### Bước 3: Tích hợp
 - **Đưa LIMIT sang `.so` jciCARPLAY:** shim gửi UDP loopback (hoặc file `/tmp`), phía `.so` gọi `splim_engine_publish_external()`. Giữ nguyên hợp đồng atomic (cũ > 8 s → ẩn).
 - **Config:** thêm `source=vmhud`, row Settings, `settings-row.sh`.
-- **Bộ cài:** `installer/run.sh` cài/gỡ hook LD_PRELOAD cho bds (backup `sm*.conf` vào `/data_persist/btle_shim/backup/`); trạng thái ở `/data_persist/btle_shim/` (`btle_off`, `btle_crash`). (Bộ `installer_btle/` riêng đã bỏ.)
+- **Bộ cài:** `installer/run.sh` cài/gỡ hook LD_PRELOAD cho bds (backup `sm*.conf` vào `/data_persist/btle_shim/backup/`); trạng thái ở `/data_persist/btle_shim/` (`btle_off`, `btle_crash`). `btle_crash` = bộ đếm sập: +1 mỗi lần bds khởi động, reset 0 khi LE setup xong +2 s (`btle_healthy_rule`, dự phòng 120 s); sau reset, handler SIGSEGV/BUS/ILL/FPE/ABRT (async-signal-safe) ghi lại strike nếu bds sập thật; ≥3 → PASSTHROUGH; Install xoá file này. (Bộ `installer_btle/` riêng đã bỏ.)
 
 ## 4. Rủi ro
 - **Hỏng BT điện thoại / CarPlay không dây** nếu proxy lỗi.
