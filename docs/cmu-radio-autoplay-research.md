@@ -1,0 +1,103 @@
+# Tắt radio tự phát khi khởi động CMU 74.00.324A
+
+**Mục tiêu của bản thử.** Chặn CMU tự chọn radio, kể cả khi radio đang phát trước lúc tắt ACC hoặc reboot. Người dùng vẫn có thể chọn đài. Phương án can thiệp vào lúc khôi phục Last Mode và các đường tự chọn nguồn dự phòng đã xác định trong MMUI. Dịch vụ `jciRadio` tiếp tục phục vụ các thành phần phụ thuộc.
+
+Bản ELF sửa sẵn cạnh firmware chỉ thay nhánh lưu Last Mode khi WCP có thể kết nối và một nhánh fallback sau reconnect. Đối chiếu tĩnh cho thấy bản đó vẫn giữ đường khôi phục trực tiếp một nguồn FM đã sẵn sàng lúc boot. Vì vậy, nó chưa đáp ứng đầy đủ yêu cầu tắt radio tự phát khi nguồn cuối là FM.
+
+## Phạm vi
+
+- Artifact chính là `/Users/elliotvu/workspace/retrofit/extracted/rootfs1upd/rootfs`. [jci/version.ini](/Users/elliotvu/workspace/retrofit/extracted/rootfs1upd/rootfs/jci/version.ini:4) ghi `MAZ_CMU-150_74.00.324`, flavor `cmu150_ADR`, patch `A`.
+- Phạm vi đề xuất gồm AM/FM và các nguồn radio DAB/SAT nếu có trên cấu hình xe. Hành vi mong đợi là yên lặng khi CMU tự khôi phục radio, phát bình thường khi người dùng chọn đài, và giữ hành vi khởi động hiện có của các nguồn khác.
+- Bằng chứng là phân tích tĩnh các ELF ARM EABI5 bằng radare2, đối chiếu byte bằng Python và kiểm tra cấu hình đi kèm. REA MCP/CLI không được cung cấp trong phiên này. Địa chỉ trong báo cáo là VA của ELF. VA trùng offset file ở các vị trí code và chuỗi được liệt kê trong bảng diff. Phân tích chưa có log từ CMU thật.
+
+## Luồng chọn nguồn audio khi khởi động
+
+| Bước | Bằng chứng trong `jci/mmui/uia/libjciuiasystem.so` |
+| --- | --- |
+| Nạp UIA System | Cả [sm.conf](/Users/elliotvu/workspace/retrofit/extracted/rootfs1upd/rootfs/jci/sm/sm.conf:156) và [sm_WCP.conf](/Users/elliotvu/workspace/retrofit/extracted/rootfs1upd/rootfs/jci/sm/sm_WCP.conf:157) khởi chạy `jciMMUI`. [mmui_config.xml](/Users/elliotvu/workspace/retrofit/extracted/rootfs1upd/rootfs/jci/mmui/mmui_config.xml:35) cấu hình `UIA_SYSTEM_Open` từ ELF này. |
+| Đọc Last Mode | `UIA_SYSTEM_InitGui` gọi `UIA_SYSTEM_VBS_AM_GetLastMode` tại `0xf564`. Wrapper gọi `VBS_AM_GetLastMode` tại `0x34678`. Đường callback VBS còn có `UIA_SYSTEM_VBS_AM_LastModeStatus_cb` tại `0x33b2c`, gọi hàm localize và gửi event tại `0x34264`. Các log tại `0x6842c` và `0x68460` mô tả fallback FM cho nguồn previous hoặc last broadcast không hợp lệ. |
+| Nhận Last Mode đầu phiên GUI | `UIA_SYSTEM_OnNotifyLastModeState` tại `0x1675c` xác thực event, kiểm tra cờ tại `0x16794–0x1679c`, rồi truyền ba trường active, previous và last broadcast vào `UIA_SYSTEM_AudioSourceManager_setLastModeStack` tại `0x16828`. Cờ được xóa ở `0x16894`. Handler tiếp tục gửi trạng thái volume cho các UIA tại `0x16914` hoặc `0x1698c`. |
+| Khôi phục trực tiếp | `setLastModeStack` tra ba nguồn theo tên và gọi `UIA_SYSTEM_AudioStack_restore` tại `0x3c388`. Khi đủ điều kiện và nguồn sẵn sàng, nó gọi `UIA_SYSTEM_Application_activate_audio` tại `0x3c444`. Hàm này đi qua `UIA_SYSTEM_Application_activate` tại `0x395c0` cho đường thông thường. |
+| Nguồn chưa sẵn sàng | `setLastModeStack` có đường gọi `waitForReconnect` tại `0x3c4a8`. Callback availability có đường gọi `activate` tại `0x3c860`. Khi hết hạn reconnect, callback gọi `activatePrevious(1)` tại `0x3bde8` trên đường fallback. `activatePrevious` thử nguồn previous có sẵn trước, rồi last broadcast tại `0x3b3d8–0x3b40c`, và có đường gọi `activate` tại `0x3b910`. |
+| Chọn nguồn thủ công | `uiaSystem_SelectApplication` gọi `UIA_SYSTEM_AudioSourceManager_selectApp` tại `0xe2a8`. Đường chọn app hợp lệ và sẵn sàng gọi `activate` tại `0x3bb38`. Đây là lý do đặt điều kiện tại event Last Mode thay vì tại hàm `activate` dùng chung. |
+
+### Hành vi stock với `NONE`
+
+`setLastModeStack` so sánh tên nguồn active với chuỗi `NONE` ở `0x3c2a4–0x3c2b8`. Khi khớp, nó đặt `audioNone = 1` tại `0x3c2c8` và dùng đối tượng CarPlay làm giá trị active nội bộ trước khi khôi phục stack. Log stock tại `0x6a8c8` ghi `Replace audio app to CARPLAY, active audio source is NONE`. Cờ `audioNone` làm nhánh tại `0x3c3c0–0x3c3d0` bỏ qua kích hoạt trực tiếp. Trong callback availability, nhánh tại `0x3c7ec–0x3c804` cũng dùng cờ này để bỏ qua kích hoạt với mã trạng thái `2`. Cần kiểm tra thêm các mã availability khác và tác động lên luồng kết nối CarPlay thật.
+
+Ở cấp cấu hình, tìm `autoplay`, `audiooff`, `audionone`, `lastmode` trong các XML thuộc `jci/settings/configurations` không ra kết quả. [blm_radio-system.xml](/Users/elliotvu/workspace/retrofit/extracted/rootfs1upd/rootfs/jci/settings/configurations/blm_radio-system.xml:1) chứa tần số, band, HD và metadata đài. [SourceMatrix.lua](/Users/elliotvu/workspace/retrofit/extracted/rootfs1upd/rootfs/jci/am/SourceMatrix.lua:23) định nghĩa cách phân xử nguồn đã yêu cầu audio. Trong các vị trí được kiểm tra, quyết định khôi phục nguồn nằm ở MMUI System.
+
+## Đối chiếu ELF sửa sẵn
+
+Bản tham chiếu có sẵn tại `/Users/elliotvu/workspace/retrofit/cmu-no-radio-autoplay/payload/libjciuiasystem.so`. Cả hai ELF dài 674.047 byte. So sánh toàn bộ file cho thấy các byte thay đổi chỉ nằm trong bốn vùng bên dưới.
+
+| Vị trí | Thay đổi quan sát được | Tác dụng và giới hạn |
+| --- | --- | --- |
+| `0x35284` | `ldr r4, [r3, 0x14]` thành `ldr r4, [r3]` trong `UIA_SYSTEM_VBS_AM_SetLastMode`. Bảng tại VA `0x8a6f0` chứa con trỏ tới `NONE` ở offset `0` và `fmradio` ở offset `0x14`. Active được truyền vào `VBS_AM_SetLastMode` ở `0x354e0–0x354ec`. | Nhánh WCP có thể kết nối ghi `NONE` vào active thay cho FM. Phạm vi là nhánh lưu cụ thể này, nên một Last Mode FM đã tồn tại vẫn có thể được khôi phục trực tiếp. |
+| `0x687bd–0x687dc` | Log đổi từ `Change last active source to FM!.` sang `Save NONE for last active source.`. | Phù hợp với thay đổi khi lưu. |
+| `0x3bde4` | Đối số của `activatePrevious` đổi từ `1` sang `3` trong callback hết hạn reconnect. | Đánh dấu đường gọi fallback của timer. Timer có thể chạy sau reconnect ngoài giai đoạn khởi động. |
+| `0x3b498–0x3b4df` | Tận dụng vùng code log. Nếu đối số là `3`, đổi nó về `1`, rồi so candidate với đối tượng `fmradio`. Nếu trùng, gọi `UIA_SYSTEM_WaitTimer_stop`, xóa con trỏ `current` và `previous` tại `0x8bd34` và `0x8bd38`, rồi trả `0`. | Chặn candidate FM tại đúng đường fallback đó. Điều kiện so riêng FM, nên AM/DAB/SAT nằm ngoài điều kiện này. Giá trị trả `0` cũng bỏ qua đoạn `popPrevious` và `deactivate` mà callback chỉ thực hiện khi kết quả bằng `1`. Cần kiểm tra trạng thái audio/UI nếu dùng cách này. |
+
+SHA-256 dùng để tái lập đối chiếu.
+
+```text
+stock    32431c6b74c8ba531fcc10c50748075416e0f7dc1a3f903f182d816a0f3f5fc2
+payload  a822c3e8d18b08db826e0dd5ffc82a0eb1c03936101b32048d082b4287652a13
+```
+
+## So sánh với tắt hẳn radio
+
+| Lựa chọn | Phạm vi sửa |
+| --- | --- |
+| Chỉ phát khi người dùng chọn | Phân biệt yêu cầu chủ động với khôi phục và fallback tự động. Bao phủ Last Mode, reconnect hết hạn và các event chọn lại last broadcast. Giữ AM/FM và các nguồn radio có mặt trên xe dùng được từ menu và Favorites. |
+| Tắt hẳn ở tầng chọn nguồn | Một chính sách đơn giản hơn về hành vi: từ chối radio ở cả đường tự động lẫn thủ công. Để sản phẩm hoàn chỉnh cần đồng bộ trạng thái nguồn trong Entertainment, Favorites và các đường chọn đài khác, đồng thời xử lý Last Mode cũ để CMU có trạng thái audio hợp lệ khi bật. Chưa xác định được một điểm chung bao phủ mọi đường kích hoạt. |
+| Dừng dịch vụ radio | `jciMMUI` và `dmserver` đều khai báo phụ thuộc `jciRadio` trong cả cấu hình thường và WCP. Đổi `autorun` hay bỏ binary radio có thể ảnh hưởng đến khởi động MMUI và trình quản lý thiết bị. [sm.conf](/Users/elliotvu/workspace/retrofit/extracted/rootfs1upd/rootfs/jci/sm/sm.conf:156), [sm_WCP.conf](/Users/elliotvu/workspace/retrofit/extracted/rootfs1upd/rootfs/jci/sm/sm_WCP.conf:157) |
+
+Chặn tự phát là thay đổi ít ảnh hưởng hơn trên firmware này. Chưa tìm thấy công tắc stock tắt toàn bộ radio trong phần cấu hình đã kiểm tra.
+
+## Phạm vi bản patch thử
+
+1. Event Last Mode đầu phiên đi qua điểm gọi `0x16828`. Patch truyền `NONE` nếu tên nguồn active là `amradio`, `fmradio`, `dab`, `satradio` hoặc `xmaudio`. Hai trường `previous` và `lastBroadcast` vẫn được truyền vào hàm stock, sau đó event tiếp tục áp dụng trạng thái volume và context.
+2. Khi tìm nguồn thay thế, patch loại radio ở hai phép kiểm tra trong `activatePrevious` (`0x3b3dc`, `0x3b3f8`) và ba phép kiểm tra trong `UIA_SYSTEM_AudioStack_getFirstAvailableSource` (`0x3a398`, `0x3a3bc`, `0x3a3d8`). Event tự chọn last broadcast đi qua bộ lọc tại `0x3dd18`. Nguồn hiện hành trong phiên và đường chọn đài chủ động vẫn dùng logic stock.
+3. Các đoạn mã mới dùng lại vùng log chẩn đoán trong ELF, nên một số dòng chi tiết của handler Last Mode và đường reconnect sẽ vắng mặt. Bộ cài kiểm tra SHA-256 của thư viện trước khi sửa và của bản tạo ra trước khi thay file. [Mã patch ARM](../tools/radio_patch/radio.s)
+
+SHA-256 của ELF sau patch là `74dc12ec750ab103d133898d8bb7dcfd334bff43f40410f91b8d20fe87d2131b`. Package mang các đoạn byte thay đổi và tạo ELF từ bản stock trên xe. Có thể dựng lại các đoạn byte bằng `python3 -I tools/radio_patch/build.py /đường/dẫn/ELF-stock --payload installer/packages/radio/payload` với Clang hỗ trợ ARMv7, sau đó chạy `make checksums`.
+
+## Cài và gỡ trên CMU
+
+Giải nén [cmu-radio-autoplay-package.zip](../build/cmu-radio-autoplay-package.zip) vào thư mục gốc của bộ cài đa package hiện có. Sau khi giải nén, package nằm ở `packages/radio/`.
+
+1. Mở bộ cài đa package trên xe đang đỗ. Ở trang đầu, chọn **Radio Autoplay** (ID `radio`), rồi chọn **Install**. Package dành cho CMU-150 ADR **74.00.324A** có ELF MMUI stock đúng SHA-256 ở trên. Nếu bộ cài báo sai checksum, lưu log để đối chiếu bản đang có trên xe.
+2. Khởi động lại CMU ở màn hình hoàn tất để nạp thư viện đã sửa. Trước khi kiểm tra lần khởi động kế tiếp, chọn FM thủ công và xác nhận đài đang phát. Thực hiện ca reboot và ca tắt ACC trong bảng dưới.
+3. Muốn hoàn nguyên, mở lại **Radio Autoplay**, chọn **Uninstall**, rồi khởi động lại. Package phục hồi ELF gốc từ `/jci/mmui/uia/libjciuiasystem.so.radio-original`. Sau khi CMU khởi động lại, có thể lặp ca FM để so với hành vi stock.
+
+Log cài, cập nhật và gỡ nằm cạnh bộ cài trong thư mục `logs/`, theo tên `radio-install.log`, `radio-update.log` và `radio-uninstall.log`. Khi ghi kết quả thử, kèm nguồn đang phát ngay trước reboot, loại reboot hoặc chu kỳ ACC, trạng thái Bluetooth/CarPlay và thời điểm nghe âm thanh đầu tiên. Log bộ cài xác nhận thao tác với ELF. Log MMUI xác định đường nguồn audio đã đi qua.
+
+## Ma trận kiểm chứng trên CMU
+
+| Ca thử | Điều kiện đạt |
+| --- | --- |
+| Tắt ACC khi đang nghe FM/AM, chờ CMU tắt hẳn rồi bật lại. Lặp với DAB/SAT nếu có. | Radio không phát từ lúc bật ACC đến khi người dùng chọn nguồn. Entertainment và Favorites mở được. Chọn đài thủ công phát đúng và điều chỉnh âm lượng được. |
+| Reboot CMU khi nguồn cuối là FM, rồi thử ACC ngắn và cold boot | Xác định lần nào nhận Last Mode đầu phiên. Ghi lại thời điểm có audio so với `GetLastMode` và `setLastModeStack`. |
+| Khởi động với USB hoặc Bluetooth, cả khi thiết bị hiện diện và vắng mặt | Nguồn còn sẵn sàng giữ hành vi stock. Nếu thiết bị vắng mặt và fallback chọn radio, radio vẫn yên lặng trong toàn bộ thời gian chờ và sau khi timeout. |
+| CarPlay có dây, WCP tự kết nối, và ngắt/kết nối lại sau khi hệ thống đã lên | Kiểm tra vào được CarPlay, nghe media được khi chọn, và xác nhận ngắt kết nối ngoài boot không tự chuyển sang radio. |
+| Chọn FM thủ công, chuyển sang nguồn khác rồi quay lại FM trong cùng phiên | Radio phát lại bình thường. Cờ No Audio và trạng thái nguồn trên giao diện cập nhật đúng. |
+| Kiểm tra tiếng giao diện, chỉ đường và cuộc gọi khi CMU đang yên lặng ở Mazda Home | Các đường audio khác vẫn hoạt động theo cấu hình xe. |
+| Đang nghe FM đã chọn thủ công, phát chỉ đường hoặc nhận cuộc gọi rồi kết thúc | Xác nhận khôi phục nguồn hiện hành sau gián đoạn tạm thời, trong khi CMU vẫn bỏ qua radio nếu phải tìm nguồn thay thế. |
+| Hoàn nguyên và lặp ca FM stock | Kiểm tra lại SHA-256 của ELF gốc và đối chiếu hành vi khởi động ban đầu. |
+
+Các dấu mốc nên thu là `last mode audio stack received from VIP`, `UIA_SYSTEM_AudioSourceManager_setLastModeStack`, `Replace audio app to CARPLAY, active audio source is NONE`, `activate_audio`, và `reconnectTimerExpired`. Nếu tiếng FM xuất hiện trước khi MMUI nhận Last Mode, ưu tiên truy tiếp đường audio từ VIP/TAU vì điểm can thiệp trong MMUI có thể đến muộn.
+
+## Tái lập phân tích tĩnh
+
+Chạy từ thư mục rootfs đã giải nén. Các lệnh mở file để đọc.
+
+```sh
+elf=jci/mmui/uia/libjciuiasystem.so
+shasum -a 256 "$elf"
+r2 -Nq -A -c 'axt @ sym.UIA_SYSTEM_VBS_AM_GetLastMode; axt @ sym.UIA_SYSTEM_AudioSourceManager_setLastModeStack; axt @ sym.activatePrevious; q' "$elf"
+r2 -Nq -c 'pd 10 @ 0x1681c; pd 10 @ 0x3c2a4; pd 10 @ 0x3c3bc; pd 8 @ 0x3c43c; q' "$elf"
+r2 -Nq -c 'pd 12 @ 0x35270; pd 26 @ 0x3b478; pd 11 @ 0x3bde0; ps @ 0x687ac; q' "$elf"
+```
+
+Các nhánh ARM của patch đã qua kiểm thử với Unicorn ở hai địa chỉ nạp. Chu trình cài, cập nhật và gỡ đã chạy trong môi trường giả lập với BusyBox và OpenSSL ARM stock. Sau khi gỡ, SHA-256 khớp ELF gốc. Cần chạy ma trận trên CMU thật để xác nhận liệu VIP/TAU có phát trước MMUI, chính sách `NONE` tương tác thế nào với CarPlay, và xe thực tế có đi qua fallback FM khi thiết bị ngoài vắng mặt.
