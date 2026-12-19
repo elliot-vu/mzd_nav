@@ -16,8 +16,8 @@ daemon riêng, không còn autorun.
 
 | Thư mục | Nội dung |
 |---------|----------|
-| `cphud/` | Mã C++ của `.so` (AGPL, từ `mzd-carplay-hud`) gồm HUD + engine tốc độ |
-| `core/` | C99 dùng chung: index/map-match, NMEA, LDS GPS, D-Bus, config |
+| `src/cphud/` | Mã C++ của `.so` (AGPL, từ `mzd-carplay-hud`) gồm HUD + engine tốc độ |
+| `src/core/` | C99 dùng chung: index/map-match, NMEA, LDS GPS, D-Bus, config |
 | `tools/` | `lanetest` (dò mã làn HUD, chỉ dùng khi dev, không có trong bộ cài USB), `splimd_host` (test trên máy dev) |
 | `scripts/` | `build_index.py`, `settings-row.sh` |
 | `installer/` | Bộ cài/gỡ qua USB (`run.sh` + `app/` payload) |

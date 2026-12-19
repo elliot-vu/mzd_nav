@@ -52,7 +52,7 @@ Không cần bật chỉ đường. Thuần phần mềm (không ESP32, không p
 
 ## 3. Kế hoạch
 ### Bước 1: Probe shim (đang làm)
-Mã nằm ở `tools/btle_shim/`. Sản phẩm là `libbtle_shim.so`, LD_PRELOAD vào `bds`.
+Mã nằm ở `src/btle_shim/`. Sản phẩm là `libbtle_shim.so`, LD_PRELOAD vào `bds`.
 - **Proxy UART:**
   - Hook `open("/dev/ttymxc3")`: shim mở UART thật, trả cho bds một đầu của `socketpair`.
   - Một thread proxy chuyển dữ liệu hai chiều và parse luồng H4.

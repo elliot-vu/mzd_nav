@@ -16,7 +16,7 @@ function ck(c, m) { if (!c) { fails++; console.log('FAIL: ' + m); } }
 var ANCHOR = 'framework.registerAppLoaded("system", null, true);';
 var sh = fs.readFileSync(path.join(ROOT, 'scripts/apps-menu.sh'), 'utf8');
 var BLOCK = /write_block\(\) \{\ncat <<'JS'\n([\s\S]*?)\nJS\n/.exec(sh)[1];
-var GUI = fs.readFileSync(path.join(ROOT, 'apps/syshealth/syshealth.js'), 'utf8');
+var GUI = fs.readFileSync(path.join(ROOT, 'src/apps/syshealth/syshealth.js'), 'utf8');
 var RT = fs.readFileSync(RUNTIME, 'utf8');
 /* Faithful excerpt of the stock systemApp (only the methods our block / their runtime touch). */
 var STUB = [

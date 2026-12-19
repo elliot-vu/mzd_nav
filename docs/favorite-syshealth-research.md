@@ -22,11 +22,11 @@ Trong `libjciuiacommon.so`, bảng `screen_list` gán `CarPlayUI` vào nhóm FIM
 
 ## Cách map trong bộ cài
 
-1. `health_svc/favorite_mmui.c` bọc callback của app Common qua `TUIMAPPER_Register2` trong tiến trình `jciMMUI`. Callback vẫn gọi handler gốc và trả lại nguyên kết quả. Khi `key == 0x14`, `pressType == 0` và handler trả `0x74`, hook ghi tín hiệu dùng một lần vào `/tmp`. Bộ cài kiểm tra phiên bản qua menu patcher và đối chiếu hai binary MMUI trước khi thêm preload cho cấu hình có dây và WCP.
+1. `src/health_svc/favorite_mmui.c` bọc callback của app Common qua `TUIMAPPER_Register2` trong tiến trình `jciMMUI`. Callback vẫn gọi handler gốc và trả lại nguyên kết quả. Khi `key == 0x14`, `pressType == 0` và handler trả `0x74`, hook ghi tín hiệu dùng một lần vào `/tmp`. Bộ cài kiểm tra phiên bản qua menu patcher và đối chiếu hai binary MMUI trước khi thêm preload cho cấu hình có dây và WCP.
 2. Sau khi GUI đã ổn định ở `FavoritesRadioTab`, `FavoritesCommTab` hoặc `FavoritesNaviTab`, khối trong `scripts/apps-menu.sh` hỏi `health_svc` có tín hiệu mới không. Endpoint `POST /favorite` tiêu thụ tín hiệu và bỏ tín hiệu quá 5 giây. GUI dùng lại loader System Health nếu template Favorites vẫn giữ focus. Lần mở Favorites từ AM/FM và lần bấm giữ đi theo hành vi stock. Overlay tự đóng khi app, context hoặc sequence đổi.
 3. Firmware có `displayedFunction` trong bảng context và gọi `templateDisplayed()` sau khi GUI hoàn tất transition. GUI chỉ kiểm tra vòng đời template. Quyền hiển thị video tiếp tục do MMUI và CarPlay xử lý.
 
-Điểm tích hợp GUI nằm ở `jci/gui/framework/js/BaseApp.js` (dòng 294), `jci/gui/framework/js/GuiFramework.js` (dòng 1603), và `jci/gui/apps/favorites/js/favoritesApp.js` (dòng 284). Hai phần của System Health nằm ở `scripts/apps-menu.sh` và `apps/syshealth/syshealth.js`. Back ở màn hình chính System Health hiện đóng overlay và lộ context bên dưới. Nếu đi theo luồng trên thì context đó là Favorites. Quay thẳng sang CarPlay bằng Back là hành vi riêng.
+Điểm tích hợp GUI nằm ở `jci/gui/framework/js/BaseApp.js` (dòng 294), `jci/gui/framework/js/GuiFramework.js` (dòng 1603), và `jci/gui/apps/favorites/js/favoritesApp.js` (dòng 284). Hai phần của System Health nằm ở `scripts/apps-menu.sh` và `src/apps/syshealth/syshealth.js`. Back ở màn hình chính System Health hiện đóng overlay và lộ context bên dưới. Nếu đi theo luồng trên thì context đó là Favorites. Quay thẳng sang CarPlay bằng Back là hành vi riêng.
 
 ## Kiểm chứng
 

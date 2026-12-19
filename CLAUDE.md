@@ -7,18 +7,18 @@ Bộ mod cho **Mazda Connect CMU150** đã root (ARMv7 Cortex-A9, i.MX6, firmwar
 
 | Thành phần | Nguồn | Vai trò | Cổng (127.0.0.1) |
 |---|---|---|---|
-| `libpatch-blmjcicarplay.so` | `cphud/` (AGPL) | LD_PRELOAD vào `jciCARPLAY`, CHỈ client nav CarPlay → navigation_hud_svc; `/health` chỉ đọc | 47663 |
-| `navigation_hud_svc` | `navigation_hud_svc/` | **Chủ DUY NHẤT** đường gửi HUD (Msg1/Msg2/`SetRecommLaneReq`/`tmc.NaviSignal`), merge nguồn + quyết định làn | 47660 |
-| `drive_assist_svc` | `drive_assist_svc/` | Engine tốc độ + làn: GPS LDS → `gps_filter` → map-match idx → đẩy `splim`/`lane` | cb 47661 |
-| `btle_svc` | `btle_svc/` | Toàn bộ logic Vietmap BLE: nhận UDP 47654 từ shim → nguồn `vietmap` | cb 47662 |
-| `usercfg` | `usercfg/` | Chủ duy nhất config mod + Speed Limit Alert Mazda (D-Bus) | 47650 |
-| `health_svc` + app System Health | `health_svc/`, `apps/syshealth/` | Giám sát service, log, restart | 47670 |
-| `libbtle_shim.so` | `tools/btle_shim/` | LD_PRELOAD vào `bds`, giả HUD BLE Vietmap | UDP 47654 |
+| `libpatch-blmjcicarplay.so` | `src/cphud/` (AGPL) | LD_PRELOAD vào `jciCARPLAY`, CHỈ client nav CarPlay → navigation_hud_svc; `/health` chỉ đọc | 47663 |
+| `navigation_hud_svc` | `src/navigation_hud_svc/` | **Chủ DUY NHẤT** đường gửi HUD (Msg1/Msg2/`SetRecommLaneReq`/`tmc.NaviSignal`), merge nguồn + quyết định làn | 47660 |
+| `drive_assist_svc` | `src/drive_assist_svc/` | Engine tốc độ + làn: GPS LDS → `gps_filter` → map-match idx → đẩy `splim`/`lane` | cb 47661 |
+| `btle_svc` | `src/btle_svc/` | Toàn bộ logic Vietmap BLE: nhận UDP 47654 từ shim → nguồn `vietmap` | cb 47662 |
+| `usercfg` | `src/usercfg/` | Chủ duy nhất config mod + Speed Limit Alert Mazda (D-Bus) | 47650 |
+| `health_svc` + app System Health | `src/health_svc/`, `src/apps/syshealth/` | Giám sát service, log, restart | 47670 |
+| `libbtle_shim.so` | `src/btle_shim/` | LD_PRELOAD vào `bds`, giả HUD BLE Vietmap | UDP 47654 |
 
 Mọi service (trừ .so/shim) chạy sớm qua `/jci/sm/sm.conf` + `sm_WCP.conf`: 2 dòng có marker `<!--tên-->` chèn ngay trước `<service ... bds>`; cài tại `/data_persist/<tên>/<tên>`. HTTP chỉ bind loopback, timeout 3 s, bỏ qua SIGPIPE. KHÔNG còn `splimd`/`splimctl`/autorun.
 
 ## Hợp đồng dữ liệu — ĐỪNG phá
-- Limit đóng gói atomic (`core/splim_pack.h`: bit0..7 limit, bit8..31 thời gian ×100 ms). >8 s là cũ → ẩn; chỉ hiện `5 ≤ limit ≤ 200`; mất fix >5 s hoặc tắt → 0. Nhấp nháy = xen kẽ `<limit>`/`0` (`flags` bit0 trong `.idx`).
+- Limit đóng gói atomic (`src/core/splim_pack.h`: bit0..7 limit, bit8..31 thời gian ×100 ms). >8 s là cũ → ẩn; chỉ hiện `5 ≤ limit ≤ 200`; mất fix >5 s hoặc tắt → 0. Nhấp nháy = xen kẽ `<limit>`/`0` (`flags` bit0 trong `.idx`).
 - Config **`/data_persist/usercfg/config`** (`enabled=0|1`, `source=waze|vietmap|hkt`, `lanes=0|1`, `autostreet=0|1|2`), usercfg ghi nguyên tử (tmp+fsync+rename); di cư 1 lần từ `/data_persist/splimd/config` (copy, không xoá).
 - **Nguồn tốc độ gắn nguồn làn** (gid riêng mỗi nguồn → làn phải cùng bản build): `waze` → `vn_speed_waze.idx` + `vn_lanes_waze.idx`; `hkt` → `vn_speed_hkt.idx` + `vn_lanes_hkt.idx`; `vietmap` → limit từ BLE, engine chỉ match `vn_speed_hkt.idx` để lấy way cho làn `vn_lanes_hkt.idx` (limit matcher KHÔNG BAO GIỜ publish). Index ở `/data_persist/splimd/`.
 
@@ -26,43 +26,43 @@ Mọi service (trừ .so/shim) chạy sớm qua `/jci/sm/sm.conf` + `sm_WCP.conf
 - Musl tĩnh (`make usercfg`). API: `GET /settings` → `enabled=1;source=hkt;lanes=1;autostreet=0;alertdemo=0` (tức thì, không chạm D-Bus); ghi bằng `PUT|POST /settings` hoặc `GET /settings?set=1&k=v` (Opera trên xe không gửi được PUT preflight); khoá `alert*` → 400; `lanes=2` → 400.
 - `POST|DELETE /settings/listen url=http://127.0.0.1:<port>/<path>` (≤8, push ngay 1 lần, rớt sau 3 lỗi); callback `POST /usercfg-cb` body = dòng settings.
 - `GET /speedalert` → `alert=<0..4>;alertfailed=0|1`; `PUT /speedalert alert=1..4` (Off/Visual/Audio&Visual/Demo 10 km/h). Alert chạy worker riêng, đồng thời → 409. Demo chỉ lộ qua `alertdemo`.
-- Crash log `core/crash_log.h` (async-signal-safe) → `/data_persist/usercfg/crash.log`; giải mã bằng `addr2line -e build/usercfg.debug`.
+- Crash log `src/core/crash_log.h` (async-signal-safe) → `/data_persist/usercfg/crash.log`; giải mã bằng `addr2line -e build/usercfg.debug`.
 
 ## navigation_hud_svc
 - API: `POST /hud/active|/hud/deactive source=carplay|vietmap|lane|splim`; `PUT /hud/data` (409 chưa active, 400 field sai nguồn; nav: turn_event/side/angle/number/dist/unit/street; `limit`; `h50_lanes`; lane: `lane_count`/`lane_dirs`/`node_dist`; `clear=nav|limit|lanes`); `GET /hud/snapshot` (`dist` ×10), `GET /hud/sources`.
 - Ưu tiên: nav carplay > vietmap > lane; limit vietmap > splim (chỉ nguồn active **đã ghi `limit`**); lanes chỉ lane. Nguồn ≠ carplay tự deactive sau 10 s không request (client heartbeat ≤2 s).
 - Quyết định làn (`hud_logic.*`, `nh_merge.cpp`): drive_assist chỉ gửi hint THÔ (cũ >3 s bỏ); có nav dẫn đường → `lane_marks_for` (nút ±40 m → làn rẽ, nút trước manoeuvre → làn thẳng, rẽ trước nút → 0 làn); không dẫn đường → khung idle (nút ≤300 m). Lý do lộ trong snapshot (`lane_reason`).
 - Full clear đúng 1 lần mỗi sự kiện (khởi động, HUD absent|unknown→present). `GetHUDStatus` hỏi mỗi 5 s; reply 0 chỉ thành absent khi uptime ≥60 s.
-- `core/ld_reexec.h`: các service glibc tự `setenv LD_LIBRARY_PATH=/jci/lib:/usr/lib` + re-exec 1 lần (sm.conf không có biến này).
+- `src/core/ld_reexec.h`: các service glibc tự `setenv LD_LIBRARY_PATH=/jci/lib:/usr/lib` + re-exec 1 lần (sm.conf không có biến này).
 
 ## drive_assist_svc
 - Glibc 2.11 (`make drive_assist`). GPS LDS + `gps_filter` → `splim_match` → hint làn (`lane_hold` + `LaneHoldGuard`), client usercfg, autostreet, ghép làn với CarPlay qua `GET /hud/snapshot`. `source=vietmap` → KHÔNG activate `splim`.
 - Log phụ: `lane_loss` (luôn bật, replay bằng `tools/lane_loss_to_nmea.py`), `lane_match` (bật bằng flag `/data_persist/splimd/lane_log`).
-- **Auto Street/Lane** (`core/autostreet.*` thuần C, glue `hudnav_switch.cpp`): `dlopen libjcidbus.so` (RTLD_GLOBAL) rồi `libjcisettings_client.so` để đổi `CHudNavigation` (3=Lane+TBT, 4=Street+TBT). Có hint làn → 3; hết hint giữ 2 s → 4. Throttle ≥3 s/ghi, đọc getter trước mỗi lần ghi (đã đúng → skip), lệch → enforce tối đa 5 lần rồi nghỉ 60 s, 3 lỗi ghi liên tiếp → tắt. Bắt đầu sau uptime 30 s. State `/data_persist/splimd/autostreet.state`. Sim: `splimd_host --autostreet`.
+- **Auto Street/Lane** (`src/core/autostreet.*` thuần C, glue `hudnav_switch.cpp`): `dlopen libjcidbus.so` (RTLD_GLOBAL) rồi `libjcisettings_client.so` để đổi `CHudNavigation` (3=Lane+TBT, 4=Street+TBT). Có hint làn → 3; hết hint giữ 2 s → 4. Throttle ≥3 s/ghi, đọc getter trước mỗi lần ghi (đã đúng → skip), lệch → enforce tối đa 5 lần rồi nghỉ 60 s, 3 lỗi ghi liên tiếp → tắt. Bắt đầu sau uptime 30 s. State `/data_persist/splimd/autostreet.state`. Sim: `splimd_host --autostreet`.
 
 ## btle_svc
 - Glibc 2.11 (`make btle_svc`). UDP 47654 luôn bind; gói `VMHUD1 link=1 lim=50 cam=.. spd=.. icon=.. ndist=.. st=<utf8>` (link=0 = ngắt). **NAV đẩy mọi lúc link lên, độc lập nguồn tốc độ**; chỉ LIMIT bị cổng `enabled && source=vietmap` (`vm_plan`). Cổng đóng → `clear=limit` (KHÔNG gửi `limit=0`, sẽ che splim).
 - Shim: dấu chân `/data_persist/btle_shim/` + dòng `LD_PRELOAD ... <!--btle_shim-->` trong service `bds`. Tắt: tạo `btle_off`. Snoop HCI opt-in bằng file `installer/packages/nav/app/enable_snoop` trên USB.
 
 ## health_svc + System Health
-- Musl tĩnh. API: `GET /services` (color red|green|yellow), `GET /logs?svc=&lines=`, `POST /restart` (chỉ usercfg/navhud/drive_assist/btle; 202/409/429), `POST /ack`. Collector 1,5 s khi có request trong 30 s, còn lại 20 s. Yellow = bất thường/vừa restart, giữ tới Ack hoặc 600 s.
-- GUI ES5 `apps/syshealth/` cho **Opera xe không GPU**: CSS phẳng (không gradient/rgba/shadow/transform/transition/animation/border-radius/SVG), DOM dựng 1 lần, chỉ ghi khi đổi, list slot cố định, app ẩn = tắt poll. PNG sprite **không alpha** sinh bởi `python3 -I scripts/gen_icon_png.py`. Menu chèn bằng `scripts/apps-menu.sh` (khoá md5 systemApp.js, fail-closed; tương thích MZD Tweaks).
+- Musl tĩnh. API: `GET /services` (color red|green|yellow), `GET /logs?svc=&lines=`, `POST /restart` (chỉ src/usercfg/navhud/drive_assist/btle; 202/409/429), `POST /ack`. Collector 1,5 s khi có request trong 30 s, còn lại 20 s. Yellow = bất thường/vừa restart, giữ tới Ack hoặc 600 s.
+- GUI ES5 `src/apps/syshealth/` cho **Opera xe không GPU**: CSS phẳng (không gradient/rgba/shadow/transform/transition/animation/border-radius/SVG), DOM dựng 1 lần, chỉ ghi khi đổi, list slot cố định, app ẩn = tắt poll. PNG sprite **không alpha** sinh bởi `python3 -I scripts/gen_icon_png.py`. Menu chèn bằng `scripts/apps-menu.sh` (khoá md5 systemApp.js, fail-closed; tương thích MZD Tweaks).
 
 ## Ràng buộc thiết bị
-- Xe **glibc 2.11, libstdc++ 6.0.14**: symbol tối đa **GLIBC_2.4 / GLIBCXX_3.4.11** (kiểm `objdump -T` sau build); **cấm `std::chrono`, `condition_variable::wait_for`**; `-D_GLIBCXX_USE_CXX11_ABI=0`; liên luồng chỉ `std::atomic` + pthread; `core/` đọc đồng hồ bằng syscall (không `-lrt`).
+- Xe **glibc 2.11, libstdc++ 6.0.14**: symbol tối đa **GLIBC_2.4 / GLIBCXX_3.4.11** (kiểm `objdump -T` sau build); **cấm `std::chrono`, `condition_variable::wait_for`**; `-D_GLIBCXX_USE_CXX11_ABI=0`; liên luồng chỉ `std::atomic` + pthread; `src/core/` đọc đồng hồ bằng syscall (không `-lrt`).
 - **Idx hỏng KHÔNG BAO GIỜ được làm sập process**: `splim_index_open`/`lane_index` validate chặt, mọi truy cập kiểm biên.
 - `.so` không bao giờ được chặn luồng OEM/D-Bus của jciCARPLAY.
 
 ## Bố cục mã khác
-- `core/` — C99 dùng chung (`splim_index`, `lane_index`, `gps_filter`, `nmea`, `lds_gps`, `dbus_wire`, `hudlog`, `log_time`, `crash_log`, `autostreet`...).
-- `jcidbus/` — binding `libjcidbus`; `navigation_hud_svc/client/nh_source.*` — client nguồn dùng chung.
-- Logic thuần có test: `navigation_hud_svc/hud_logic.*`, `drive_assist_svc/*_logic.*`, `btle_svc/{vm,vmhud}_logic.*`, `cphud/hud/cp_logic.*` — logic mới đặt ở đây kèm test.
-- `scripts/build_index.py` — script dữ liệu duy nhất: `python3 -I scripts/build_index.py <geojson> --source waze|hkt --speed-out X.idx --lanes-out Y.idx [--bbox ...]` (+ `--selftest`, `--check`). Ra `VNSL` ver 1 + `VNLN` ver 3 (định dạng xem `docs/algo.md`/`core/lane_index.h`). Cổng nối 300 m lúc build.
+- `src/core/` — C99 dùng chung (`splim_index`, `lane_index`, `gps_filter`, `nmea`, `lds_gps`, `dbus_wire`, `hudlog`, `log_time`, `crash_log`, `autostreet`...).
+- `src/jcidbus/` — binding `libjcidbus`; `src/navigation_hud_svc/client/nh_source.*` — client nguồn dùng chung.
+- Logic thuần có test: `src/navigation_hud_svc/hud_logic.*`, `src/drive_assist_svc/*_logic.*`, `src/btle_svc/{vm,vmhud}_logic.*`, `src/cphud/hud/cp_logic.*` — logic mới đặt ở đây kèm test.
+- `scripts/build_index.py` — script dữ liệu duy nhất: `python3 -I scripts/build_index.py <geojson> --source waze|hkt --speed-out X.idx --lanes-out Y.idx [--bbox ...]` (+ `--selftest`, `--check`). Ra `VNSL` ver 1 + `VNLN` ver 3 (định dạng xem `docs/algo.md`/`src/core/lane_index.h`). Cổng nối 300 m lúc build.
 - `scripts/settings-row.sh` — nguồn gốc duy nhất bản vá `vehsettingsApp.js` (row Speed data / Lane guide / Auto Street / Speed Limit Alert, mở khoá Navigation J36). Khoá firmware + md5 gốc, lệch → không sửa. Lệnh `install|uninstall|check|current <file>`.
 - `tools/` — `splimd_host` (test engine trên máy dev), `lanetest` (chỉ dev), `vmhud_mac/` (giả lập Vietmap trên macOS, xem `tools/vmhud_mac/H50_RE_NOTES.md`; lệnh ngoài workspace cần bypass sandbox).
 
 ## Build
-- Docker `--platform linux/amd64`, image **`hud_osm-m3-builder`** (gcc 4.9.1/glibc 2.11) cho `.so` và service glibc; musl tĩnh cho usercfg/health_svc/installer_ui.
+- Docker `--platform linux/amd64`, image **`hud_osm-m3-builder`** (gcc 4.9.1/glibc 2.11) cho `.so` và service glibc; musl tĩnh cho src/usercfg/health_svc/installer_ui.
 - `make so | navhud | drive_assist | btle_svc | usercfg | health_svc | btle_shim | host | payload | checksums | clean`.
 - `make payload` = build mọi binary + chép vào `installer/packages/nav/app/` (+ `installer/ui/`) + `make checksums`. Index `.idx` đặt thủ công.
 
@@ -77,17 +77,17 @@ Mọi service (trừ .so/shim) chạy sớm qua `/jci/sm/sm.conf` + `sm_WCP.conf
 - **Hiệu năng trên xe**: mỗi spawn process ~0,3 s → gộp lệnh (một `md5sum` + một `awk` cho cả danh sách), không `wc -c < file` (dùng `fsize`), file lớn qua `cp_big`, idx đã cài khớp `.sig` thì không hash lại.
 
 ## Log (`/data_persist/hudlogs/`)
-- Mọi log xe ở đây, tên `<prefix>_YYYYMMDD.log` (>1 MB → `_2`; đồng hồ sai → `_nodate`), dòng có tiền tố giờ `+07` + `up=`. Writer chung `core/hudlog.*` (buffer, flush ≤2 s, trần 10 MB/prefix, 60 MB tổng). `core/log_time.h` fallback RTC khi đồng hồ hệ thống kẹt 1970.
+- Mọi log xe ở đây, tên `<prefix>_YYYYMMDD.log` (>1 MB → `_2`; đồng hồ sai → `_nodate`), dòng có tiền tố giờ `+07` + `up=`. Writer chung `src/core/hudlog.*` (buffer, flush ≤2 s, trần 10 MB/prefix, 60 MB tổng). `src/core/log_time.h` fallback RTC khi đồng hồ hệ thống kẹt 1970.
 - **Chỉ xoá log khi người dùng xác nhận** (Save Logs hỏi sau khi chép + kiểm size; timeout = không xoá). Install không xoá; Uninstall giữ mặc định.
 
 ## Test
-- `make test` chạy toàn bộ test host (core/lane/match/logic/smoke các service/`tests/run_all.sh`/btle ASan). Smoke riêng: `make usercfg_smoke navhud_smoke da_smoke btle_smoke health_smoke`; `make apps_test`.
+- `make test` chạy toàn bộ test host (src/core/lane/match/logic/smoke các service/`tests/run_all.sh`/btle ASan). Smoke riêng: `make usercfg_smoke navhud_smoke da_smoke btle_smoke health_smoke`; `make apps_test`.
 - Hồi quy matcher: `make host && build/splimd_host <idx> --stdin < track.nmea`, so `val= mode=` trước/sau; `--check` validate idx.
 - `run.sh` test bằng sandbox `tests/test_installer.sh` (shim mount/reboot/readlink... vì macOS không có `readlink -f`; `awk: can't open /proc/mounts` trên mac là vô hại).
 - Shell script: luôn `sh -n` và `dash -n`.
 
 ## Ràng buộc làm việc
-- **BẮT BUỘC `make payload` sau MỌI thay đổi code chạy trên xe** (`cphud/ core/ jcidbus/ usercfg/ navigation_hud_svc/ drive_assist_svc/ btle_svc/ health_svc/ installer_ui/ tools/btle_shim/ apps/ scripts/settings-row.sh scripts/apps-menu.sh installer/lib/`), kiểm binary trong `installer/packages/nav/app/bin/` mới hơn nguồn và chứa thay đổi (`strings`), rồi commit CẢ payload cùng nguồn.
+- **BẮT BUỘC `make payload` sau MỌI thay đổi code chạy trên xe** (`src/cphud/ src/core/ src/jcidbus/ src/usercfg/ src/navigation_hud_svc/ src/drive_assist_svc/ src/btle_svc/ src/health_svc/ src/installer_ui/ src/btle_shim/ src/apps/ scripts/settings-row.sh scripts/apps-menu.sh installer/lib/`), kiểm binary trong `installer/packages/nav/app/bin/` mới hơn nguồn và chứa thay đổi (`strings`), rồi commit CẢ payload cùng nguồn.
 - Commit thẳng lên `main`; **không** thêm dòng attribution vào commit/PR.
 - File tải về/giải nén là không tin cậy: mỗi thứ 1 thư mục riêng, Python chạy `-I`, truyền path làm tham số.
 - Mật khẩu ZIP firmware không hardcode vào repo. Email người dùng là riêng tư.

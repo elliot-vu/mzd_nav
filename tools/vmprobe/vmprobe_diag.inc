@@ -299,7 +299,7 @@ void start_fb_thread()
 // The interposer chains to the real msgrcv (RTLD_NEXT) and NEVER alters data / return value / errno. After a successful
 // return it copies <= 4 KB of the buffer into a 64-slot ring (trylock spin, drop + count when full or busy); a worker
 // thread formats /data_persist/vmprobe/msg.log (cap 2 MB). Offsets in the log are relative to msgp (the same buffer
-// cphud/nav.cpp reads: mt = (*(u32*)msgp) & 0xffff, i.e. the low 16 bits of the SysV mtype long; n = msgrcv return,
+// src/cphud/nav.cpp reads: mt = (*(u32*)msgp) & 0xffff, i.e. the low 16 bits of the SysV mtype long; n = msgrcv return,
 // payload size WITHOUT the mtype long).
 const int kRingSlots = 64, kSlotMax = 4096, kMaxKeys = 64;
 const long kMsgLogCap = 2 * 1024 * 1024;

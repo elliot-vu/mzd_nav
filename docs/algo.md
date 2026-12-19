@@ -54,7 +54,7 @@ Công cụ kiểm trên máy dev: `build/splimd_host <speed.idx> --lanes-track <
 
 ## 6. Log chẩn đoán khớp làn (lane-match log)
 
-- File trên xe: `/data_persist/hudlogs/lane_match_YYYYMMDD.log` (core/hudlog, chia phần 1 MB).
+- File trên xe: `/data_persist/hudlogs/lane_match_YYYYMMDD.log` (src/core/hudlog, chia phần 1 MB).
 - Chỉ bật khi tồn tại file cờ: `touch /data_persist/splimd/lane_log` (engine kiểm lại mỗi 10 s). Không có cờ = không ghi. Bộ cài KHÔNG tự tạo cờ.
 - 1 dòng mỗi sự kiện (đổi segment speed khớp, đổi nút làn, hoặc có/mất làn phía trước):
 
@@ -76,18 +76,18 @@ Bảo vệ đường song song: lúc lookup thành công engine nhớ các way c
 
 ## GPS filter + lane_loss.log
 
-**Lọc GPS** (`core/gps_filter.c`, trước `splim_match`): dự đoán vị trí bằng dead-reckoning (tốc độ, heading đã lọc, dt), tách sai khác raw-dự đoán thành dọc `s` / ngang `c` (mét cục bộ, nhân cos(lat)).
+**Lọc GPS** (`src/core/gps_filter.c`, trước `splim_match`): dự đoán vị trí bằng dead-reckoning (tốc độ, heading đã lọc, dt), tách sai khác raw-dự đoán thành dọc `s` / ngang `c` (mét cục bộ, nhân cos(lat)).
 - Lùi: đang chạy (>=2,5 m/s) và `s < -max(6 m, 0,5·v·dt)` -> dùng vị trí dự đoán (`REJ_BACK`); tiến vượt >15 m cũng vậy (`REJ_FWD`). Nhất quán >=3 s -> `SNAP` về raw. Bình thường trộn alpha 0,5.
 - Ngang: `|c|>4 m` -> đầu ra chỉ dịch ngang <=1,5 m/s về phía raw (fix đầu tiên của đợt: không dịch) (`LAT_LIMIT`); cùng phía >=3 s -> `SNAP`. `|c|<=4 m` -> theo raw (alpha 0,5) nên đổi làn thật được bám mượt.
 - Heading: raw lệch >30° so với heading đã lọc mà vị trí không xác nhận (bearing đường đi) -> giữ heading cũ tối đa 3 s (`HDG_HOLD`); còn lại low-pass 0,5, xử lý vòng 359/0.
 - Reset (`RESET`, đi thẳng raw): fix đầu, gap >3 s, lệch >50 m kéo dài >=3 s. Tốc độ <1 m/s: pass-through raw.
 - `fl` trong log là hex của các cờ: 01 REJ_BACK, 02 LAT_LIMIT, 04 HDG_HOLD, 08 SNAP, 10 RESET, 20 REJ_FWD.
 
-**lane_loss.log** (luôn bật; `core/lane_loss.c`): mỗi fix mới (khi lanes bật) vào vòng đệm 20 ô. Sự kiện mất làn: `EVENT t=<epoch> ms=<ms> reason=<chain|offchain|none> node=<n> way=<gid>` rồi 20 dòng vòng đệm, sau đó mỗi fix ghi tiếp tới 15 s (`END`) hoặc khi lấy lại làn (`REACQ t= ms= node=`). Sự kiện mới khi đang ghi bị bỏ qua. Dòng fix:
+**lane_loss.log** (luôn bật; `src/core/lane_loss.c`): mỗi fix mới (khi lanes bật) vào vòng đệm 20 ô. Sự kiện mất làn: `EVENT t=<epoch> ms=<ms> reason=<chain|offchain|none> node=<n> way=<gid>` rồi 20 dòng vòng đệm, sau đó mỗi fix ghi tiếp tới 15 s (`END`) hoặc khi lấy lại làn (`REACQ t= ms= node=`). Sự kiện mới khi đang ghi bị bỏ qua. Dòng fix:
 `F ms=<monotonic ms> raw=<lat>,<lon> spd=<m/s> crs=<deg|-1> flt=<lat>,<lon> fcrs=<deg> fl=<hex> trust=<0|1> mway=<gid> res=<ok|hold|none> node=<n> dist=<m>`
 Replay: `python3 -I tools/lane_loss_to_nmea.py <log> --event N` in `$GPRMC` (giá trị raw, giờ RMC = ms) cho `splimd_host <speed.idx> --lanes-track <lanes.idx> --stdin` (thêm `--nofilter` để so sánh).
 
 
 ## Ngưỡng gần nút (LANE_EXACT_M / LANE_PASS_M)
 
-Trong `core/lane_index.h`: khoảng cách tới nút làn <10 m (`LANE_EXACT_M`) hiện số mét thật trên HUD (unit 1, dec = m*10), ≥10 m làm tròn 10 m. Nút còn <5 m (`LANE_PASS_M`) coi là đã tới/qua: `lane_lookup*`/`lane_lookup_chain` bỏ nút (không bắt lại → không nhấp nháy, nút kế tiếp được chọn), `lane_hold` trả 0, `lane_idle_frame` trả 0 nên HUD gửi 0 làn và xoá khung như khi mất hint. Lý do mất làn ghi `passed` (`lane_node_passed`) trong lane_loss, phân biệt với `chain`/`none`.
+Trong `src/core/lane_index.h`: khoảng cách tới nút làn <10 m (`LANE_EXACT_M`) hiện số mét thật trên HUD (unit 1, dec = m*10), ≥10 m làm tròn 10 m. Nút còn <5 m (`LANE_PASS_M`) coi là đã tới/qua: `lane_lookup*`/`lane_lookup_chain` bỏ nút (không bắt lại → không nhấp nháy, nút kế tiếp được chọn), `lane_hold` trả 0, `lane_idle_frame` trả 0 nên HUD gửi 0 làn và xoá khung như khi mất hint. Lý do mất làn ghi `passed` (`lane_node_passed`) trong lane_loss, phân biệt với `chain`/`none`.

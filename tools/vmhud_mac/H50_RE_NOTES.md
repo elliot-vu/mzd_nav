@@ -73,7 +73,7 @@ Phân tích Blutter cho thấy `lockDeviceKey` / `lock_hud` nhưng thực tế k
 - `cb_bridge.m` → `libvm_cb_bridge.dylib` và `vmhud.swift` đã hỗ trợ đầy đủ cả 3 service: `FFE0` (`FFE1`/`FFE2`), `FFF0` (`FFF1`/`FFF2`) và `FFFF` (`9ABC` write / `1234` notify).
 - `run_vietmap_mac.sh` hỗ trợ `--name <HUD_NAME>` (`VMHUD_NAME`), `fake_loc_mac.sh` đổi tọa độ GPS trực tiếp trên `Runner` đang chạy.
 - `swift tools/vmhud_mac/vmhud.swift --selftest`: **21/21 PASS**.
-- **Pending build bên xe CMU**: các thay đổi `CMD 0x00` nav trong `tools/btle_shim/` + `cphud/` vẫn cần chạy `make payload` khi Docker Desktop đang chạy.
+- **Pending build bên xe CMU**: các thay đổi `CMD 0x00` nav trong `src/btle_shim/` + `src/cphud/` vẫn cần chạy `make payload` khi Docker Desktop đang chạy.
 
 ## 2. Kết quả RE trong `VIETMAP LIVE.app`
 Đường dẫn binary: `/Users/elliotvu/Library/Containers/io.playcover.PlayCover/Applications/vn.vietmap.live.app/Frameworks/`
@@ -122,7 +122,7 @@ Phân tích Blutter cho thấy `lockDeviceKey` / `lock_hud` nhưng thực tế k
    - `SwiftVietmapHudSdkPlugin.sendBytesData` (`0x24dc4` trong `vietmap_hud_sdk`),
    - `App` `+ 0x4bd950`, `App` `+ 0x166811c`, `App` `+ 0x4c4850`
    để lấy key/IV AES, định dạng handshake `0x9ABC`/`0x1234`, và payload `laneInfo` (test tại `21.035172, 105.793928` có 3–4 làn).
-3. Cài handshake + decoder `H50` vào `vmhud.swift` test live trên Mac trước, rồi đưa sang `tools/btle_shim/` + `cphud/` trên CMU.
+3. Cài handshake + decoder `H50` vào `vmhud.swift` test live trên Mac trước, rồi đưa sang `src/btle_shim/` + `src/cphud/` trên CMU.
 
 ## RE Android APK bằng blutter (2026-12-13)
 
@@ -321,7 +321,7 @@ Phân tích tĩnh hai ELF ARM trong bộ cài, địa chỉ bên dưới là đ�
 
 - `vietmap-ble-radio/vietmap-h50` chuyển payload CMD `06` đã giải mã vào parser `0x14198` từ `0x13d80–0x13d94`. Parser yêu cầu đúng `6 + payload[5]` byte và đọc mã hướng, khoảng cách BE24, byte đơn vị và chuỗi chỉ dẫn. Đường ghi `h50-route.state` ở `0x13ae0–0x13b48` giữ khoảng cách ở `+0x0c`, mã hướng ở `+0x10`, đơn vị ở `+0x11` và chuỗi ở `+0x14`. Hai byte `+0x12..+0x13` được ghi zero. Bản ghi dài 276 byte và không có trường góc.
 - `cp-hud-mod/libpatch-blmjcicarplay.so` đọc bản ghi ở `0x5084`. Nhánh BLE tại `0x452c–0x4560` dùng mã hướng trừ 1 làm chỉ số cho ba bảng tại `0x6db0` (góc), `0x6d0c` (event) và `0x6c68` (side). Mọi mã vòng xuyến dùng event 13, side 2. Hàm tại `0x5720–0x578c` chọn glyph theo `(180 - góc) mod 360` rồi làm tròn theo bước 30°.
-- Nhánh CarPlay đọc góc ở offset `+0x346` của bản tin guidance đã giải mã `0x8059` dài ít nhất 840 byte. Lệnh `ldrsh` tại `0x3a00` đọc số nguyên LE 16 bit có dấu, rồi chuẩn hóa theo modulo 360. Trường này tương ứng với `junctionElementExitAngle` trong `cphud/nav.cpp`. Chưa xác minh Vietmap điền góc này khi chạy CarPlay.
+- Nhánh CarPlay đọc góc ở offset `+0x346` của bản tin guidance đã giải mã `0x8059` dài ít nhất 840 byte. Lệnh `ldrsh` tại `0x3a00` đọc số nguyên LE 16 bit có dấu, rồi chuẩn hóa theo modulo 360. Trường này tương ứng với `junctionElementExitAngle` trong `src/cphud/nav.cpp`. Chưa xác minh Vietmap điền góc này khi chạy CarPlay.
 
 | Mã H50 | Góc gán cứng trong bộ Mazda | Glyph của bộ Mazda |
 |---|---:|---:|

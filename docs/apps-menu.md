@@ -62,7 +62,7 @@ Anchors (each must appear exactly once): the `registerAppLoaded` line, `_initApp
 
 ## 4. Risks that need a real car
 
-- The `apps/syshealth/syshealth.js` relative URL (same convention as the stock `apps/<app>/js` files), XHR from the GUI page to loopback,
+- The `src/apps/syshealth/syshealth.js` relative URL (same convention as the stock `src/apps/<app>/js` files), XHR from the GUI page to loopback,
   and whether a `position:fixed` overlay is above the native layer.
 - Knob/key codes (taken from mzd-tweaks) and the Back key behaviour while the overlay is open; touch must work via click.
 - The Applications list may be rebuilt after `StatusMenu` messages; the wrapper re-adds the row, but behaviour is only verified by reading the code.

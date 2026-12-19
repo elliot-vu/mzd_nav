@@ -3,14 +3,14 @@
 Opera cu cua xe khong tron alpha dung (cham tran, mat nua hinh) -> canh anti-alias duoc tron san len DUNG mau nen no nam tren,
 moi nen dung that co 1 bien the (JS chon theo nen hien tai). Kich thuoc nguyen, khong scale.
 Chay: python3 -I scripts/gen_icon_png.py        (can Pillow)
-Ghi: apps/syshealth/img/sign_{ic,ar,ln,sg}_*.png (MOI anh 1 file rieng, khong sprite; ten bat dau 'sign_' de di theo glob payload),
-     va VA LAI khoi /*SPR-BEGIN*/../*SPR-END*/ trong apps/syshealth/syshealth.js (bang IMGS: file nao ton tai),
-     va khoi /*ICONS-BEGIN*/../*ICONS-END*/ trong installer_ui/www/ui.css (data URI)."""
+Ghi: src/apps/syshealth/img/sign_{ic,ar,ln,sg}_*.png (MOI anh 1 file rieng, khong sprite; ten bat dau 'sign_' de di theo glob payload),
+     va VA LAI khoi /*SPR-BEGIN*/../*SPR-END*/ trong src/apps/syshealth/syshealth.js (bang IMGS: file nao ton tai),
+     va khoi /*ICONS-BEGIN*/../*ICONS-END*/ trong src/installer_ui/www/ui.css (data URI)."""
 import base64, io, math, os, re, sys
 from PIL import Image, ImageDraw
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-IMG = os.path.join(ROOT, "apps", "syshealth", "img")
+IMG = os.path.join(ROOT, "src", "apps", "syshealth", "img")
 SS = 6
 
 def rgba(h, a=255):
@@ -276,14 +276,14 @@ def main():
     tot = write_set(items, IMG)
     def jt(d): return "{" + ",".join("'%s':'%s'" % (k, d[k]) for k in sorted(d)) + "}"
     js = "    var IMGS = {" + ",".join("%s:%s" % (k, jt(T[k])) for k in ("icons", "arrows", "lanes", "signs")) + "};"
-    patch(os.path.join(ROOT, "apps", "syshealth", "syshealth.js"), "/*SPR-BEGIN*/", "/*SPR-END*/", js)
+    patch(os.path.join(ROOT, "src", "apps", "syshealth", "syshealth.js"), "/*SPR-BEGIN*/", "/*SPR-END*/", js)
     css = []
     for kind, sz in (("install", 64), ("uninstall", 64), ("logs", 64), ("warn", 56), ("ok", 60), ("err", 56)):
         css.append(".iu-g-%s{display:inline-block;width:%dpx;height:%dpx;vertical-align:middle;background:url(data:image/png;base64,%s) no-repeat 0 0}" % (kind, sz, sz, b64(iu_icon(kind, sz))))
     css.append(".iu-spin{background:url(data:image/png;base64,%s) no-repeat 0 0}" % b64(spin(22, "#181a1c", False)))
     css.append(".iu-spin.big{background:url(data:image/png;base64,%s) no-repeat 0 0}" % b64(spin(56, "#0e1013", False)))
     css.append(".iu-spin.big.alt{background:url(data:image/png;base64,%s) no-repeat 0 0}" % b64(spin(56, "#0e1013", True)))
-    patch(os.path.join(ROOT, "installer_ui", "www", "ui.css"), "/*ICONS-BEGIN*/", "/*ICONS-END*/", "\n".join(css))
+    patch(os.path.join(ROOT, "src", "installer_ui", "www", "ui.css"), "/*ICONS-BEGIN*/", "/*ICONS-END*/", "\n".join(css))
     print("ok", len(items), "files", tot, "bytes")
 
 main()

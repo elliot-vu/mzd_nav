@@ -1,4 +1,4 @@
-// Host unit test for cphud/hud/cp_logic.{h,cpp}. Run: make cp_logic_test
+// Host unit test for src/cphud/hud/cp_logic.{h,cpp}. Run: make cp_logic_test
 #include "hud/cp_logic.h"
 
 #include <stdio.h>

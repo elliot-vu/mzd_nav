@@ -1,6 +1,6 @@
-/* splimd_host.c — công cụ TEST trên máy host cho engine giới hạn tốc độ (core/).
+/* splimd_host.c — công cụ TEST trên máy host cho engine giới hạn tốc độ (src/core/).
  *
- * Thay thế splimd cũ khi cần thử thuật toán ngoài xe. Dùng đúng core/ mà .so dùng
+ * Thay thế splimd cũ khi cần thử thuật toán ngoài xe. Dùng đúng src/core/ mà .so dùng
  * (index + map-match + nmea + LDS), nhưng KHÔNG ghi file /data_persist/splim.
  *
  *   splimd_host <idx> --stdin        đọc NMEA RMC từ stdin
@@ -72,7 +72,7 @@ static void print_lane(const char *tag, const LaneHint *h, int guid, int man, in
 }
 
 
-/* Mô phỏng máy trạng thái Auto Street/Lane (core/autostreet.*), đồng hồ giả bước 100 ms, "xe" = registry/getter.
+/* Mô phỏng máy trạng thái Auto Street/Lane (src/core/autostreet.*), đồng hồ giả bước 100 ms, "xe" = registry/getter.
  * Mô hình xe: ghi (cả 2 mode) làm getter = giá trị ghi sau 300 ms (HUD echo -> registry). Getter đọc mỗi 1 s (mới <= 1,1 s).
  * Kịch bản chính: 0-60 s hint (10 s có / 10 s không), 60-75 s hint chớp 1 s/2 s (thử throttle).
  * Thêm: (a) xe đang sẵn 3 -> không ghi; (b) echo cũ: getter tự lật về 3 sau khi đã về 4 -> phải gửi lại 4;

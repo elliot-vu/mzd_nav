@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Host unit test for the pure logic extracted from drive_assist_svc (splim_engine_logic,
-// hudnav_logic) + the core/autostreet glue contract. No device, no sockets, no threads.
+// hudnav_logic) + the src/core/autostreet glue contract. No device, no sockets, no threads.
 //
 // Build + run (from repo root):
-//   mkdir -p build/lt && for f in autostreet splim_config; do cc -std=c99 -Wall -Wextra -Icore -c core/$f.c -o build/lt/$f.o; done && \
-//   c++ -std=c++11 -Wall -Wextra -Icore tools/splim_logic_test.cpp \
-//       drive_assist_svc/splim_engine_logic.cpp drive_assist_svc/hudnav_logic.cpp \
+//   mkdir -p build/lt && for f in autostreet splim_config; do cc -std=c99 -Wall -Wextra -Isrc/core -c src/core/$f.c -o build/lt/$f.o; done && \
+//   c++ -std=c++11 -Wall -Wextra -Isrc/core tools/splim_logic_test.cpp \
+//       src/drive_assist_svc/splim_engine_logic.cpp src/drive_assist_svc/hudnav_logic.cpp \
 //       build/lt/autostreet.o build/lt/splim_config.o -o build/splim_logic_test && build/splim_logic_test
 
 #include "splim_engine_logic.h"
@@ -211,7 +211,7 @@ static void test_hudnav()
         CHECK("recovery: reset forgets switched", st.switched == 0 && as_step(&st, 130000, 0, 0, 0, &op) == 0);
     }
 
-    // glue contract with core/autostreet: lanes_ready ~1 s after writing 3, immediately if getter already 3
+    // glue contract with src/core/autostreet: lanes_ready ~1 s after writing 3, immediately if getter already 3
     {
         AutoStreet st; as_init(&st);
         int op = 0;

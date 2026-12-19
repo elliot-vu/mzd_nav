@@ -1,4 +1,4 @@
-/* hudlog_test: naming, parsing, rollover, parts, reopen-after-delete, caps, buffering of core/hudlog. */
+/* hudlog_test: naming, parsing, rollover, parts, reopen-after-delete, caps, buffering of src/core/hudlog. */
 #define _GNU_SOURCE
 #include "hudlog.h"
 #include <dirent.h>

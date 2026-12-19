@@ -12,7 +12,7 @@ headunit-derived files listed under "Derived code" below. This includes:
 - the `jciCARPLAY` process gate and devmgr PLT interposition (`main.cpp`, `devmgr_shim.cpp`),
 - the OEM `libjcidbus` / VBS_NAVI HUD transport (`oem/`, `patch.h`, `log.h`) — its signatures
   were hand-derived by reverse-engineering the OEM libraries with Ghidra,
-- the speed-limit engine (`drive_assist_svc/`, `core/`): the map-matching daemon (formerly `splimd`)
+- the speed-limit engine (`src/drive_assist_svc/`, `src/core/`): the map-matching daemon (formerly `splimd`)
   and its localhost control listener (formerly `splimctl`) are merged into this `.so` as threads,
   so there is a single process and no `/data_persist/splim` hand-off (the file is kept only as a legacy fallback),
 - the cross-compile `Makefile`, the install scripts (`install/`), and the documentation (`docs/`).

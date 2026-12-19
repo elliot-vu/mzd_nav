@@ -1,4 +1,4 @@
-/* splim_match_test.c — host unit test cho core/splim_index.c (VNSL ver 1):
+/* splim_match_test.c — host unit test cho src/core/splim_index.c (VNSL ver 1):
  * splim_index_open (validate), splim_match, splim_way_forward, splim_way_chain.
  * Index TONG HOP dung trong bo nho -> file tam ($TMPDIR). Khong phu thuoc idx that.
  * Build+chay: make match_test */

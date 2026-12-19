@@ -1,10 +1,10 @@
-/* core_test.c — unit test host cho core/ (nmea, lds_gps, dbus_wire, splim_config, splim_util,
+/* core_test.c — unit test host cho src/core/ (nmea, lds_gps, dbus_wire, splim_config, splim_util,
  * vbs_bcm, lane_log, autostreet).
  *
  * Build + chạy:
- *   cc -std=gnu99 -Wall -Wextra -Icore -o build/core_test tools/core_test.c core/nmea.c \
- *      core/lds_gps.c core/dbus_wire.c core/splim_config.c core/splim_util.c core/vbs_bcm.c \
- *      core/lane_log.c core/autostreet.c -lm && build/core_test
+ *   cc -std=gnu99 -Wall -Wextra -Isrc/core -o build/core_test tools/core_test.c src/core/nmea.c \
+ *      src/core/lds_gps.c src/core/dbus_wire.c src/core/splim_config.c src/core/splim_util.c src/core/vbs_bcm.c \
+ *      src/core/lane_log.c src/core/autostreet.c -lm && build/core_test
  * Trả 0 nếu mọi check pass, 1 nếu có FAIL. */
 #define _GNU_SOURCE
 #define LOG_TIME_HOST_TEST 1   /* log_time.h: env hooks for the RTC fallback test */

@@ -61,7 +61,7 @@ static void sleep_ms(long ms){
 static void wr_u32(uint8_t *p, uint32_t v){ memcpy(p, &v, 4); }
 static void wr_u16(uint8_t *p, uint16_t v){ memcpy(p, &v, 2); }
 
-/* log của core/dbus_wire -> stdout (installer ghi vào logs/lanetest.log) */
+/* log của src/core/dbus_wire -> stdout (installer ghi vào logs/lanetest.log) */
 static void bus_log(void *ud, const char *lvl, const char *msg){
     (void)ud; (void)lvl; printf("lanetest: %s\n", msg);
 }

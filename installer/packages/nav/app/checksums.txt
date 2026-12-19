@@ -1,4 +1,4 @@
-aaee739384aea4085129a3628244247d 58075 bin/libpatch-blmjcicarplay.so
+ac630368e6ffca849b7b2aeaf6027c22 58075 bin/libpatch-blmjcicarplay.so
 a5f631ae5ca210b2f5079e55d89e3eeb 74119 bin/libbtle_shim.so
 7f3d015fa9f12fae76c491e435e19377 120292 bin/usercfg
 b990759377fb76b94ec28f43f77e60c6 80111 bin/navigation_hud_svc
@@ -8,7 +8,7 @@ b8f310cbb1581f373545f7ceef872438 124388 bin/health_svc
 38a11977fc6ff3ec182ce213fd9f6f8d 4507 bin/libsyshealth_favorite.so
 3b6574c12116634f285fc6167a2fcce2 26845 scripts/settings-row.sh
 a4dd9d80ae9430d9e8e36850efcf21d2 9487 scripts/apps-menu.sh
-3161904cf8440c5a3f85ad0abcdf7ff8 635392 syshealth/syshealth.tar
+4dd6bb9ce12a85473e5b5a3d0f3978f8 635392 syshealth/syshealth.tar
 a882fb8d3b072e5c0a60c05222613a00 22528302 data/vn_speed_waze.idx
 72cef5123945e845693b50a7625cbb91 103712 data/vn_lanes_waze.idx
 c7d8294c482bbbfdaa4331a2c7fd7568 113641618 data/vn_speed_hkt.idx

@@ -1,4 +1,4 @@
-/* lane_lookup_test.c — host unit test cho core/lane_index.c:
+/* lane_lookup_test.c — host unit test cho src/core/lane_index.c:
  * lane_index_parse (ver2/ver3), lane_lookup_way, lane_lookup_chain, lane_lookahead_m,
  * lane_hold, LaneHoldGuard. Index tong hop dung trong bo nho. Build+chay: make lane_test */
 #define _GNU_SOURCE

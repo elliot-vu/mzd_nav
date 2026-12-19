@@ -72,7 +72,7 @@ mkpkg() { # installer/packages/* -> $USB/packages (same path seds), checksums re
     [ ! -d "$NAPP" ] || { rm -rf "$SB/app.keep"; mv "$NAPP" "$SB/app.keep"; }
     rm -rf "$USB/packages"; mkdir -p "$USB/packages"
     for pd in "$PKGSRC"/*/; do
-        n=$(basename "$pd"); [ "$n" != optimizer ] || [ "${WITH_OPT:-0}" = 1 ] || continue; mkdir -p "$USB/packages/$n"
+        n=$(basename "$pd"); [ "$n" != optimizer ] || [ "${WITH_OPT:-0}" = 1 ] || continue; [ "$n" != radio ] || [ "${WITH_RADIO:-0}" = 1 ] || continue; mkdir -p "$USB/packages/$n"
         for m in "$pd"*; do
             [ -f "$m" ] || continue
             [ "$(basename "$m")" = checksums.txt ] && continue

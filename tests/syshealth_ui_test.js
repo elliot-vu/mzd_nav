@@ -3,8 +3,8 @@
  * Real /services-shaped JSON; checks cards have content, poll updates only changed nodes, detail scroll (drag via touch AND mouse,
  * keys/rotary), focus does not alter card geometry classes, ES5-only source. usage: node tests/syshealth_ui_test.js */
 var fs = require('fs'), vm = require('vm'), path = require('path');
-var SRC = fs.readFileSync(path.join(__dirname, '..', 'apps/syshealth/syshealth.js'), 'utf8');
-var CSS = fs.readFileSync(path.join(__dirname, '..', 'apps/syshealth/syshealth.css'), 'utf8');
+var SRC = fs.readFileSync(path.join(__dirname, '..', 'src/apps/syshealth/syshealth.js'), 'utf8');
+var CSS = fs.readFileSync(path.join(__dirname, '..', 'src/apps/syshealth/syshealth.css'), 'utf8');
 var fails = 0;
 function ck(c, m) { if (!c) { fails++; console.log('FAIL: ' + m); } }
 ck(!/\b(let|const)\b|=>/.test(SRC), 'ES5 only (no let/const/arrow)');
@@ -208,7 +208,7 @@ if (rl.mousedown) {
     ck(lane && /None/.test(lane.innerHTML) && !laneIcons(lane.innerHTML), 'BLE detail clears lane guidance on empty payload');
     (function () {
         var re = /url\(apps\/syshealth\/img\/([A-Za-z0-9_]+\.png)\)/g, m, n = 0, G = ctx.SysHealth._t.laneGlyph, mk, i, OK = ' 00 01 02 04 08 10 20 40 80 03 05 06 07 09 11 21 22 23 ', cur = {}, want = { 5: '05', 3: '03', 0: '00', 1: '01', 0x23: '23', 0x41: '03', 0x81: '05', 0x0A: '02', 0x18: '06', 0x11: '11', 0x09: '09', 0x25: '05', 0x24: '04', 0x28: '22', 0x0B: '03', 0xFF: '07', 0xC0: '06', 0x60: '22' };
-        while ((m = re.exec(all))) { n++; ck(fs.existsSync(path.join(__dirname, '..', 'apps/syshealth/img', m[1])), 'rendered image exists on disk: ' + m[1]); }
+        while ((m = re.exec(all))) { n++; ck(fs.existsSync(path.join(__dirname, '..', 'src/apps/syshealth/img', m[1])), 'rendered image exists on disk: ' + m[1]); }
         ck(n > 5, 'rendered cards reference image files (' + n + ')');
         for (i = 0; i < 256; i++) { mk = G(i); ck(OK.indexOf(' ' + mk + ' ') >= 0 && ctx.SysHealth._t.laneGlyph(i) === mk, 'laneGlyph(' + i + ') curated: ' + mk); }
         Object.keys(want).forEach(function (k) { ck(G(Number(k)) === want[k], 'laneGlyph(0x' + Number(k).toString(16) + ') = ' + want[k] + ' got ' + G(Number(k))); });
@@ -222,7 +222,7 @@ if (rl.mousedown) {
         ck(/width:32px;height:32px;background:url\(apps\/syshealth\/img\/sign_sg_r_p_32\.png\)/.test(h), 'row sign uses 32px variant on row bg: ' + h.slice(0, 120));
         ck(/sign_sg_n_p_32\.png/.test(sg(0, 32)), 'row sign none uses 32px variant');
         ck(/width:56px;height:56px;background:url\(apps\/syshealth\/img\/sign_sg_r_c_56\.png\)/.test(sg(50)), 'card sign still 56px');
-        ['sign_sg_r_p_32', 'sign_sg_r_f_32', 'sign_sg_n_p_32', 'sign_sg_n_f_32'].forEach(function (f) { ck(fs.existsSync(path.join(__dirname, '..', 'apps/syshealth/img', f + '.png')), 'row sign file exists: ' + f); });
+        ['sign_sg_r_p_32', 'sign_sg_r_f_32', 'sign_sg_n_p_32', 'sign_sg_n_f_32'].forEach(function (f) { ck(fs.existsSync(path.join(__dirname, '..', 'src/apps/syshealth/img', f + '.png')), 'row sign file exists: ' + f); });
     }());
     ck(!/<text[^>]*><\/text>/.test('') && !/\.sh-card\{[^}]*overflow/.test(CSS), 'css: .sh-card has no overflow');
 }());
@@ -248,9 +248,9 @@ if (rl.mousedown) {
     h = mk(null); ck(h.tm.length === 1 && h.open(), 'no framework: only poll timer, stays open');
 })();
 
-/* PNG: tat ca anh trong apps/syshealth/img phai DAC (khong kenh alpha, khong tRNS) va khop bang SPR trong JS */
+/* PNG: tat ca anh trong src/apps/syshealth/img phai DAC (khong kenh alpha, khong tRNS) va khop bang SPR trong JS */
 (function () {
-    var dir = path.join(__dirname, '..', 'apps/syshealth/img'), files = fs.readdirSync(dir).filter(function (f) { return /\.png$/.test(f); }), sizes = {};
+    var dir = path.join(__dirname, '..', 'src/apps/syshealth/img'), files = fs.readdirSync(dir).filter(function (f) { return /\.png$/.test(f); }), sizes = {};
     function chunks(b) { var o = [], i = 8; while (i + 8 <= b.length) { var n = b.readUInt32BE(i); o.push(b.toString('latin1', i + 4, i + 8)); i += 12 + n; } return o; }
     ck(files.length >= 4, 'sprite PNGs present (' + files.length + ')');
     files.forEach(function (f) {
@@ -279,10 +279,10 @@ if (rl.mousedown) {
     ck(!/sign_spr_|SPR\.|\bSPR\b\s*=/.test(SRC.replace(/\/\*SPR-(BEGIN|END)\*\//g, '')), 'no sprite-sheet references left');
     ck(nf === files.length, 'file count matches table (' + nf + ')');
     /* installer_ui: data-URI PNG cung khong alpha */
-    var ui = fs.readFileSync(path.join(__dirname, '..', 'installer_ui/www/ui.css'), 'utf8'), re = /base64,([A-Za-z0-9+\/=]+)\)/g, m, n = 0;
+    var ui = fs.readFileSync(path.join(__dirname, '..', 'src/installer_ui/www/ui.css'), 'utf8'), re = /base64,([A-Za-z0-9+\/=]+)\)/g, m, n = 0;
     while ((m = re.exec(ui))) { var bb = Buffer.from(m[1], 'base64'); n++; ck(bb[25] !== 4 && bb[25] !== 6 && chunks(bb).indexOf('tRNS') < 0, 'installer_ui icon #' + n + ' opaque'); }
     ck(n >= 9, 'installer_ui icons embedded (' + n + ')');
-    ck(!/<svg|border-radius/.test(ui + fs.readFileSync(path.join(__dirname, '..', 'installer_ui/www/index.html'), 'utf8') + fs.readFileSync(path.join(__dirname, '..', 'installer_ui/www/ui.js'), 'utf8')), 'installer_ui: no svg, no border-radius');
+    ck(!/<svg|border-radius/.test(ui + fs.readFileSync(path.join(__dirname, '..', 'src/installer_ui/www/index.html'), 'utf8') + fs.readFileSync(path.join(__dirname, '..', 'src/installer_ui/www/ui.js'), 'utf8')), 'installer_ui: no svg, no border-radius');
 }());
 
 /* ao hoa dong chi tiet + khong cap nhat khi an */
