@@ -134,6 +134,22 @@ ck "CORS header" "$(curl -si http://127.0.0.1:$HP/services | tr -d '\r' | grep -
 ck "404" "$(code http://127.0.0.1:$HP/nothing)" 404
 ck "services wrong method 405" "$(code -X POST http://127.0.0.1:$HP/services)" 405
 
+favorite() { curl -s -X POST "http://127.0.0.1:$HP/favorite"; }
+press() {
+    python3 -I - "$TMPD/hud_osm_syshealth_favorite" "$1" <<'PY'
+import struct, sys, time
+with open(sys.argv[1], 'wb') as f:
+    f.write(struct.pack('=q', time.clock_gettime_ns(time.CLOCK_MONOTONIC) // 1000000 - int(sys.argv[2])))
+PY
+}
+ck "Favorite requires POST" "$(code "http://127.0.0.1:$HP/favorite")" 405
+ck "No pending Favorite" "$(favorite)" '{"pressed":false}'
+press 0
+ck "Fresh Favorite" "$(favorite)" '{"pressed":true}'
+ck "Favorite is consumed once" "$(favorite)" '{"pressed":false}'
+press 6000
+ck "Expired Favorite discarded" "$(favorite)" '{"pressed":false}'
+
 # ---- /restart
 ck "restart carplay refused" "$(code -X POST -d svc=carplay http://127.0.0.1:$HP/restart)" 400
 ck "restart health_svc refused" "$(code -X POST -d svc=health_svc http://127.0.0.1:$HP/restart)" 400

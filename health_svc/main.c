@@ -3,10 +3,12 @@
  * Runs early from sm.conf (marker <!--health_svc-->). Loopback HTTP 127.0.0.1:47670 (CORS *):
  *   GET  /services                 status of every mod service (process facts from /proc + each service's own mode fields)
  *   GET  /logs?svc=<id>&lines=<N>  tail of a whitelisted log (N <= 500)
+ *   POST /favorite                 consume a recent physical Favorite short press
  *   POST /restart  svc=<id>        usercfg | navigation_hud_svc | drive_assist_svc | btle_svc only; async (202), one at a time
  * Pure logic lives in health_logic.{c,h} (host-tested). C99/POSIX + pthread, static musl ARMv7 on the car. */
 #define _GNU_SOURCE
 #include "health_logic.h"
+#include "favorite_signal.h"
 #include "single_inst.h"
 #include "splim_util.h"
 #include "log_time.h"
@@ -20,6 +22,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +30,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef MSG_NOSIGNAL
@@ -378,6 +382,31 @@ static void reply(int c, int status, const char *body)
     if (n) send_all(c, out, n);
 }
 
+static void h_favorite(int c)
+{
+    char path[512], claimed[512];
+    snprintf(path, sizeof path, "%s/" FAVORITE_SIGNAL_FILE, g_tmp);
+    snprintf(claimed, sizeof claimed, "%s/" FAVORITE_SIGNAL_FILE ".claimed", g_tmp);
+    int recent = 0;
+    if (rename(path, claimed) == 0) {
+        int fd = open(claimed, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+        unlink(claimed);
+        if (fd >= 0) {
+            struct stat st;
+            struct timespec now;
+            int64_t then;
+            if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size == sizeof then &&
+                read(fd, &then, sizeof then) == sizeof then &&
+                clock_gettime(CLOCK_MONOTONIC, &now) == 0) {
+                int64_t ms = (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+                recent = then <= ms && then >= ms - FAVORITE_SIGNAL_MAX_AGE_MS;
+            }
+            close(fd);
+        }
+    }
+    reply(c, 200, recent ? "{\"pressed\":true}" : "{\"pressed\":false}");
+}
+
 static void h_services(int c)
 {
     static char body[sizeof g_cache + 512];
@@ -514,6 +543,11 @@ static void handle(int c)
     if (n == 0) return;
     if (st != HL_HTTP_OK) { reply(c, 400, "{\"error\":\"bad request\"}"); return; }
     if (!strcmp(rq.method, "OPTIONS")) { reply(c, 204, ""); return; }
+    if (!strcmp(rq.path, "/favorite")) {
+        if (strcmp(rq.method, "POST")) reply(c, 405, "{}");
+        else h_favorite(c);
+        return;
+    }
     if (strcmp(rq.path, "/ack")) g_last_req_ms = splim_now_ms();
     if (!strcmp(rq.path, "/services")) { if (strcmp(rq.method, "GET")) reply(c, 405, "{}"); else h_services(c); }
     else if (!strcmp(rq.path, "/logs")) { if (strcmp(rq.method, "GET")) reply(c, 405, "{}"); else h_logs(c, &rq); }

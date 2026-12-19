@@ -18,7 +18,8 @@ LOCK_MD5="383d7e688256e09b825ced9e3eb69ee9"   # systemApp.js goc 74.00.324A
 # Cac md5 duoc chap nhan (file TRUOC khi chen khoi cua ta): goc | goc+Remove Safety Warnings 2.0.0 | mzd-tweaks 1.0.1 no-more-disclaimer
 KNOWN_MD5="$LOCK_MD5 f683cb5aceac11b9318c6ed17967e2ec 79f011431b0fdfd746c9fa214be45671"
 VER_INI="${SYSHEALTH_VER_INI:-/jci/version.ini}"
-BEGIN='/*syshealth-begin v1*/'
+BEGIN='/*syshealth-begin'
+CURRENT='/*syshealth-begin v2*/'
 END='/*syshealth-end*/'
 ANCHOR='framework.registerAppLoaded("system", null, true);'
 
@@ -56,7 +57,7 @@ nblocks() { grep -cF 'syshealth-begin' "$F"; }
 
 write_block() {
 cat <<'JS'
-/*syshealth-begin v1*/
+/*syshealth-begin v2*/
 (function () { try {
     var P = systemApp.prototype, oi = P._initApplicationsDataList, ou = P._updateApplicationStructure, oc = P._menuItemSelectCallback;
     if (typeof oi !== 'function' || typeof ou !== 'function' || typeof oc !== 'function') { return; }
@@ -71,12 +72,58 @@ cat <<'JS'
             n.Applications.push('syshealth');
         }
     }
-    function openApp() {
-        if (window.SysHealth && window.SysHealth.open) { window.SysHealth.open(); return; }
+    var pendingOpen;
+    function openApp(allowed) {
+        pendingOpen = allowed || function () { return true; };
+        if (window.SysHealth && window.SysHealth.open) {
+            if (pendingOpen()) { window.SysHealth.open(); }
+            return;
+        }
+        if (document.getElementById('syshealth-script')) { return; }
         var s = document.createElement('script'); s.type = 'text/javascript'; s.src = 'apps/syshealth/syshealth.js';
-        s.onload = function () { if (window.SysHealth) { window.SysHealth.open(); } };
+        s.id = 'syshealth-script';
+        s.onload = function () { if (window.SysHealth && pendingOpen()) { window.SysHealth.open(); } };
+        s.onerror = function () { if (s.parentNode) { s.parentNode.removeChild(s); } };
         (document.head || document.documentElement).appendChild(s);
     }
+    function favoriteContext() {
+        if (framework.getCurrentApp() !== 'favorites' ||
+            framework._frameworkState !== framework._FWK_STATE_IDLE) { return false; }
+        var id = framework.getCurrCtxtId();
+        return id === 'FavoritesRadioTab' || id === 'FavoritesCommTab' || id === 'FavoritesNaviTab';
+    }
+    var checkingFavorite = false;
+    function checkFavorite() {
+        if (checkingFavorite || !favoriteContext()) { return; }
+        var template = framework._currTmpltInstance, request = new XMLHttpRequest();
+        function stillInFavorites() {
+            return favoriteContext() && framework._currTmpltInstance === template;
+        }
+        var timeout = window.setTimeout(function () {
+            request.onreadystatechange = null;
+            checkingFavorite = false;
+            request.abort();
+        }, 3500);
+        checkingFavorite = true;
+        request.onreadystatechange = function () {
+            if (request.readyState !== 4) { return; }
+            window.clearTimeout(timeout);
+            checkingFavorite = false;
+            try {
+                if (request.status === 200 && JSON.parse(request.responseText).pressed && stillInFavorites()) {
+                    openApp(stillInFavorites);
+                }
+            } catch (e) {}
+        };
+        try {
+            request.open('POST', 'http://127.0.0.1:47670/favorite', true);
+            request.send('');
+        } catch (e) {
+            window.clearTimeout(timeout);
+            checkingFavorite = false;
+        }
+    }
+    window.setInterval(checkFavorite, 320);
     P._updateApplicationStructure = function () { var r = ou.apply(this, arguments); try { add(this); } catch (e) {} return r; };
     P._initApplicationsDataList = function () { var r = oi.apply(this, arguments); try { add(this); } catch (e) {} return r; };
     P._menuItemSelectCallback = function (lc, ad) {
@@ -97,32 +144,42 @@ do_check() {
 }
 
 do_install() {
+    _source="$F"
     if has_block; then
         [ "$(nblocks)" = 1 ] && grep -qF "$END" "$F" || { echo "LOI: khoi System Health bat thuong -> KHONG sua gi."; return 1; }
-        echo "Da cai roi (idempotent), bo qua."; return 0
+        if grep -qF "$CURRENT" "$F"; then echo "Da cai roi (idempotent), bo qua."; return 0; fi
+        grep -qF '/*syshealth-begin v1*/' "$F" || return 1
+        _source="$F.syshealth.base"
+        strip_block > "$_source" || { rm -f "$_source"; return 1; }
     fi
-    locked_ok "$F" || { echo "LOI: khong sua gi (file/firmware khong phai ban goc $LOCK_VER)."; return 1; }
-    anchors_ok "$F" || { echo "LOI: thieu anchor, KHONG sua gi."; return 1; }
-    cp "$F" "$BAK" || { echo "LOI: khong backup duoc"; return 1; }   # luon lam moi: file hien tai da qua khoa = ban "truoc khi chen"
+    if ! locked_ok "$_source" || ! anchors_ok "$_source" || ! cp "$_source" "$BAK"; then
+        [ "$_source" = "$F" ] || rm -f "$_source"
+        return 1
+    fi
     TMP="$F.syshealth.tmp"; BLK="$F.syshealth.blk"
     write_block > "$BLK"
+    cp -p "$F" "$TMP" || { rm -f "$BLK"; [ "$_source" = "$F" ] || rm -f "$_source"; return 1; }
     awk -v blk="$BLK" -v anc="$ANCHOR" '
         index($0, anc) && !d { while ((getline l < blk) > 0) print l; close(blk); d=1 }
-        { print }' "$F" > "$TMP" || { rm -f "$TMP" "$BLK"; echo "LOI: awk"; return 1; }
+        { print }' "$_source" > "$TMP" || rm -f "$TMP"
+    [ "$_source" = "$F" ] || rm -f "$_source"
     rm -f "$BLK"
-    grep -qF "$BEGIN" "$TMP" && grep -qF "$END" "$TMP" || { rm -f "$TMP"; echo "LOI: khoi chen khong day du"; return 1; }
-    cat "$TMP" > "$F" || { rm -f "$TMP"; echo "LOI: ghi that bai"; return 1; }
-    rm -f "$TMP"
+    grep -qF "$CURRENT" "$TMP" && grep -qF "$END" "$TMP" || { rm -f "$TMP"; echo "LOI: khoi chen khong day du"; return 1; }
+    mv -f "$TMP" "$F" || { rm -f "$TMP"; echo "LOI: ghi that bai"; return 1; }
     echo "Da them System Health vao menu Applications."
+}
+
+strip_block() {
+    awk -v b="$BEGIN" -v e="$END" '
+        index($0, b) { skip=1 }
+        !skip { print }
+        skip && index($0, e) { skip=0 }' "$F"
 }
 
 do_uninstall() {
     has_block || { echo "Khong co khoi System Health, khong lam gi."; return 0; }
     TMP="$F.syshealth.tmp"
-    awk -v b="$BEGIN" -v e="$END" '
-        index($0, b) { skip=1 }
-        !skip { print }
-        skip && index($0, e) { skip=0 }' "$F" > "$TMP"
+    strip_block > "$TMP"
     if known_md5 "$(md5_of "$TMP")"; then
         cat "$TMP" > "$F"; rm -f "$TMP"; rm -f "$BAK"; echo "Da go (khoi phuc dung ban truoc khi chen)."; return 0
     fi
@@ -137,6 +194,6 @@ case "$ACTION" in
     install) do_install ;;
     uninstall) do_uninstall ;;
     check) do_check ;;
-    current) has_block && [ "$(nblocks)" = 1 ] && grep -qF "$END" "$F" ;;
+    current) grep -qF "$CURRENT" "$F" && [ "$(nblocks)" = 1 ] && grep -qF "$END" "$F" ;;
     *) echo "dung: $0 install|uninstall|check|current <file>"; exit 2 ;;
 esac

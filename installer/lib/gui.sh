@@ -85,15 +85,61 @@ apps_menu_install() { # System Health entry in Applications menu (fail-soft: ski
     fi
     OUT=$(sh "$APPSMENU" install "$SYSAPP" 2>&1)
     log "apps-menu: $OUT"
-    sh "$APPSMENU" current "$SYSAPP" >/dev/null 2>&1 || rm -rf "$GUIDIR"
+    if sh "$APPSMENU" current "$SYSAPP" >/dev/null 2>&1; then
+        favorite_install
+    elif ! grep -qF '/*syshealth-begin' "$SYSAPP"; then
+        rm -rf "$GUIDIR"
+    fi
 }
 apps_menu_uninstall() {
+    favorite_edit_confs uninstall || fail "Cannot remove Favorite shortcut from jciMMUI"
     AM="$APPSMENU"; [ -f "$AM" ] || AM="$APP/scripts/apps-menu.sh"
     if [ -f "$AM" ] && [ -f "$SYSAPP" ]; then
         sh "$AM" uninstall "$SYSAPP" >/dev/null 2>&1 || log "WARN: apps-menu uninstall reported an error"
     fi
     rm -rf "$GUIDIR" 2>/dev/null || :
     log "apps-menu: removed System Health menu entry (if previously added)"
+}
+
+favorite_edit_confs() (
+    hook="$HSDIR/libsyshealth_favorite.so"
+    for conf in $CONFS; do
+        [ -f "$conf" ] || continue
+        if [ "$1" = uninstall ] && ! grep -qF "$hook" "$conf"; then continue; fi
+        [ ! -L "$conf" ] || return 1
+        stage=$(mktemp "${conf}.favorite.XXXXXX") || return 1
+        if ! cp -p "$conf" "$stage" ||
+            ! MODE="$1" patch_sm "$conf" "" jciMMUI "$hook" > "$stage" ||
+            { [ "$1" = install ] && ! grep -qF "$hook" "$stage"; } ||
+            { [ "$1" = uninstall ] && grep -qF "$hook" "$stage"; }; then
+            rm -f "$stage"
+            return 1
+        fi
+        if cmp -s "$conf" "$stage"; then
+            rm -f "$stage"
+        elif ! mv -f "$stage" "$conf"; then
+            rm -f "$stage"
+            return 1
+        fi
+    done
+)
+
+favorite_install() {
+    if [ "$(md5f /jci/mmui/uia/libjciuiacommon.so)" != e802f0b4bde78770fdcb6d65c372f0b7 ] ||
+        [ "$(md5f /jci/lib/libjciuiamgr.so)" != e92589fa4ed91a2f5dffe27eb17b6056 ] ||
+        [ ! -f "$APP/bin/libsyshealth_favorite.so" ] ||
+        [ -z "$(lookup_sum bin/libsyshealth_favorite.so)" ]; then
+        log "Favorite shortcut skipped: unsupported MMUI or missing shortcut library"
+        return 0
+    fi
+    install_file bin/libsyshealth_favorite.so "$HSDIR/libsyshealth_favorite.so" ""
+    chmod 0644 "$HSDIR/libsyshealth_favorite.so" || fail "Cannot set Favorite library permissions"
+    if favorite_edit_confs install; then
+        log "Favorite shortcut installed for jciMMUI"
+    else
+        favorite_edit_confs uninstall || fail "Cannot restore jciMMUI config after Favorite setup"
+        log "Favorite shortcut skipped: cannot update jciMMUI config"
+    fi
 }
 settings_row_uninstall() {
     SR="$SETROW"; [ -f "$SR" ] || SR="$APP/scripts/settings-row.sh"

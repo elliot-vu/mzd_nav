@@ -47,7 +47,7 @@ Node.prototype = {
 };
 
 function makeEnv(order) {
-    var env = { timers: [], log: [], xhr: [], mmui: [], stock: 0, loaded: [] };
+    var env = { timers: [], log: [], xhr: [], mmui: [], stock: 0, loaded: [], requests: [] };
     var ctx = vm.createContext({});
     var doc = { activeElement: null };
     doc.createElement = function (t) { return new Node(t, doc); };
@@ -84,7 +84,12 @@ function makeEnv(order) {
     ctx.clearTimeout = ctx.clearInterval;
     env.flush = function () { env.timers.slice().forEach(function (t) { if (t.once && t.on) { t.on = false; t.f(); } }); };
     ctx.XMLHttpRequest = function () { this.readyState = 0; };
-    ctx.XMLHttpRequest.prototype = { open: function (m, u) { env.xhr.push(m + ' ' + u); }, setRequestHeader: function () {}, send: function () {} };
+    ctx.XMLHttpRequest.prototype = {
+        open: function (m, u) { env.xhr.push(m + ' ' + u); this.url = u; },
+        setRequestHeader: function () {},
+        send: function () { env.requests.push(this); },
+        abort: function () {}
+    };
     ctx.JSON = JSON; ctx.Date = Date; ctx.Math = Math; ctx.String = String; ctx.Number = Number; ctx.Object = Object; ctx.Array = Array;
     ctx.log = { addSrcFile: function () {}, debug: function () {}, info: function () {}, warn: function () {}, error: function () {} };
     var fw = {
@@ -205,6 +210,40 @@ function keyListeners(env) { return env.ctx.__wl.keydown.length + env.ctx.__wl.k
     env.key('keyup', 27);
     C(env.xhr.every(function (u) { return /^(GET|POST) http:\/\/127\.0\.0\.1:47670\//.test(u); }), 'XHR only to health_svc loopback');
     C(count(app, 'syshealth') === 1, 'row still once');
+});
+
+/* The key is native. Model MMUI's CarPlay -> Favorites transition and the backend's one-shot signal. */
+['ours-first', 'theirs-first'].forEach(function (order) {
+    var env = makeEnv(order), fw = env.fw, app = 'carplay', id = 'CarPlayUI';
+    fw.getCurrentApp = function () { return app; };
+    fw.getCurrCtxtId = function () { return id; };
+    fw._FWK_STATE_IDLE = 'idle'; fw._frameworkState = 'idle'; fw._currTmpltInstance = {};
+    var timer = env.timers.find(function (t) { return t.ms === 320; });
+    function tick() { timer.f(); }
+    function respond(pressed) {
+        var req = env.requests.filter(function (x) { return /\/favorite$/.test(x.url); }).pop();
+        ck(!!req, order + ': Favorite request reached backend');
+        req.status = 200; req.readyState = 4; req.responseText = JSON.stringify({ pressed: pressed });
+        req.onreadystatechange();
+    }
+    tick();
+    ck(env.requests.length === 0, order + ': no request during CarPlay');
+    app = 'favorites'; id = 'FavoritesRadioTab'; fw._frameworkState = 'transition';
+    tick();
+    ck(env.requests.length === 0, order + ': waits for Mazda Favorites template');
+    fw._frameworkState = 'idle';
+    tick(); respond(false);
+    ck(!env.doc.getElementById('syshealth'), order + ': stock Favorites navigation does not open overlay');
+    tick(); respond(true);
+    ck(!!env.doc.getElementById('syshealth'), order + ': Favorite opens overlay after CarPlay transition');
+    env.key('keyup', 8);
+    tick(); respond(true);
+    ck(!!env.doc.getElementById('syshealth') && env.loaded.length === 1, order + ': Favorite reopens in the same native template');
+    env.key('keyup', 8);
+    tick();
+    app = 'backupparking'; id = 'Camera'; fw._currTmpltInstance = {};
+    respond(true);
+    ck(!env.doc.getElementById('syshealth'), order + ': camera transition discards the pending open');
 });
 
 /* their runtime must not be altered by us: their wrappers still the outermost/inner chain intact */

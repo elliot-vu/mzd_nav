@@ -339,6 +339,14 @@ $(BUILD)/splim_logic_test: tools/splim_logic_test.cpp $(wildcard $(DA_DIR)/*.h) 
 
 # ---------------------------------------------------------------- health_svc (backend of the System Health app; musl static ARMv7, source health_svc/)
 HEALTH_SRCS := core/hudlog.c health_svc/main.c health_svc/health_logic.c usercfg/usercfg_net.c usercfg/usercfg_logic.c core/splim_config.c core/splim_util.c
+.PHONY: favorite_mmui _favorite_mmui
+favorite_mmui:
+	$(DRUN) $(TC_IMAGE) make -f Makefile _favorite_mmui
+
+_favorite_mmui: $(BUILD)/libsyshealth_favorite.so
+$(BUILD)/libsyshealth_favorite.so: health_svc/favorite_mmui.c health_svc/favorite_signal.h
+	@mkdir -p $(@D)
+	$(CC_ARM) $(CFLAGS_SO) -shared -Wl,--no-undefined,-s -o $@ $< -ldl -lrt
 health_svc: $(BUILD)/health_svc
 
 $(BUILD)/health_svc: $(HEALTH_SRCS) $(wildcard health_svc/*.h usercfg/*.h core/*.h)
@@ -398,13 +406,13 @@ test: apps_test installer_ui_test hudlog_test core_test lane_test match_test hud
 # ---------------------------------------------------------------- payload cho bộ cài USB
 # Chép sản phẩm build vào installer/app/ rồi tạo lại checksums.txt (md5 size tên) cho các
 # file CÓ MẶT. Index (vn_speed_waze.idx) do scripts/build_index.py sinh (cả tốc độ + làn), đặt thủ công vào installer/app/.
-CKSUM_FILES := bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc bin/installer_ui ui/ui_index.html ui/ui.css ui/ui.js scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.tar data/vn_speed_waze.idx data/vn_lanes_waze.idx data/vn_speed_hkt.idx data/vn_lanes_hkt.idx
+CKSUM_FILES := bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc bin/libsyshealth_favorite.so bin/installer_ui ui/ui_index.html ui/ui.css ui/ui.js scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.tar data/vn_speed_waze.idx data/vn_lanes_waze.idx data/vn_speed_hkt.idx data/vn_lanes_hkt.idx
 # Module installer/lib/*.sh nằm trên USB cạnh run.sh (KHÔNG trong app/); checksum riêng installer/lib/checksums.txt.
 LIB_FILES := $(notdir $(wildcard installer/lib/*.sh))
 # CMU Service Optimizer (installer/optimizer/): cạnh run.sh trên USB, checksum riêng installer/optimizer/checksums.txt.
 OPTIMIZER_FILES := recipe smedit.awk optimizer.sh
 
-payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc installer_ui
+payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc favorite_mmui installer_ui
 	@mkdir -p $(APP)/bin $(APP)/scripts $(APP)/ui $(APP)/data $(APP)/syshealth
 	cp $(SODIR)/libpatch-blmjcicarplay.so $(APP)/bin/libpatch-blmjcicarplay.so
 	cp $(BTLE_OBJ)/libbtle_shim.so $(APP)/bin/libbtle_shim.so
@@ -413,6 +421,7 @@ payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc installer_
 	cp $(BUILD)/drive_assist_svc $(APP)/bin/drive_assist_svc
 	cp $(BUILD)/btle_svc $(APP)/bin/btle_svc
 	cp $(BUILD)/health_svc $(APP)/bin/health_svc
+	cp $(BUILD)/libsyshealth_favorite.so $(APP)/bin/libsyshealth_favorite.so
 	cp $(BUILD)/installer_ui $(APP)/bin/installer_ui
 	chmod 755 $(APP)/bin/*
 	cp installer_ui/www/index.html $(APP)/ui/ui_index.html

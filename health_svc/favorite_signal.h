@@ -1,0 +1,8 @@
+#ifndef FAVORITE_SIGNAL_H
+#define FAVORITE_SIGNAL_H
+
+#define FAVORITE_SIGNAL_FILE "hud_osm_syshealth_favorite"
+#define FAVORITE_SIGNAL_PATH "/tmp/" FAVORITE_SIGNAL_FILE
+#define FAVORITE_SIGNAL_MAX_AGE_MS 5000
+
+#endif

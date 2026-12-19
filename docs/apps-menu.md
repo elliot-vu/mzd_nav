@@ -24,13 +24,15 @@ We do NOT use or write mzd-tweaks files, and we reuse none of its code (no NOTIC
 `framework.registerAppLoaded("system", null, true);`:
 
 ```
-/*syshealth-begin v1*/ ... /*syshealth-end*/
+/*syshealth-begin v2*/ ... /*syshealth-end*/
 ```
 
 The block wraps `_initApplicationsDataList`, `_updateApplicationStructure` (adds the `syshealth` row, `text1:'System Health'`, and
 its name in `_applicationsCtxtWiseAppNames.Applications`) and `_menuItemSelectCallback` (our row opens the GUI, everything else
 is passed through). The GUI (`/jci/gui/apps/syshealth/syshealth.{js,css,html}`, ES5) is lazy-loaded on the first tap via a `<script>` tag
 and talks to `health_svc` (`http://127.0.0.1:47670`, CORS `*`). Every wrapper is in try/catch; any exception leaves the stock menu untouched.
+
+The Favorite shortcut uses a preload in `jciMMUI` on the matching 74.00.324A binaries. Its key handler calls Mazda's original handler and publishes a short-lived signal only for a short Favorite press. The GUI consumes that signal through `POST /favorite` once a native Favorites template is displayed. Mazda's native flow controls the screen handoff from CarPlay. See [the firmware research](favorite-syshealth-research.md).
 
 Anchors (each must appear exactly once): the `registerAppLoaded` line, `_initApplicationsDataList = function`,
 `_updateApplicationStructure = function`, `_menuItemSelectCallback = function`.
@@ -53,7 +55,7 @@ Anchors (each must appear exactly once): the `registerAppLoaded` line, `_initApp
   and removes them on close; their handlers act only while their own view is active. `make apps_test` runs `tests/apps_coexist_test.js`
   (node vm sandbox: their runtime.js loaded as data, fake DOM/timers/XHR, real stock `systemApp.js` when present, both orders).
 - **Backup once:** `systemApp.js.syshealth.org` (own name, never the generic `.org`).
-- **Idempotent:** an existing block (exactly one begin marker plus the end marker) means "already installed".
+- **Idempotent:** an existing v2 block is kept. The patcher upgrades a v1 block after verifying the underlying stock file or supported variant.
 - **Exact uninstall:** the block is removed by markers and the result must have a known md5 (the file as it was before the block); if not, the file is restored from the backup
   (only if the backup has a known md5); otherwise nothing is changed and an error is returned. The installer removes `/jci/gui/apps/syshealth`.
 - Test: `make apps_test` (`tests/test_apps_menu.sh`, runs on the stock file when `SYSAPP_ORG` or the mzd-tweaks 1.0.1 copy is present).

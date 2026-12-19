@@ -637,6 +637,7 @@
         if (fwv('getCurrentApp') !== ctxApp || fwv('getCurrCtxtId') !== ctxId || fwv('getCurrCtxtSeqNo') !== ctxSeq) { close(); }
     }
     function open() {
+        ctxApp = fwv('getCurrentApp'); ctxId = fwv('getCurrCtxtId'); ctxSeq = fwv('getCurrCtxtSeqNo');
         if (root) { return; }
         if (!document.getElementById('syshealth-css')) {
             var l = document.createElement('link'); l.id = 'syshealth-css'; l.rel = 'stylesheet'; l.type = 'text/css'; l.href = 'apps/syshealth/syshealth.css';
@@ -655,7 +656,7 @@
         suspended = false; if (document.addEventListener) { document.addEventListener('visibilitychange', onVis, false); document.addEventListener('webkitvisibilitychange', onVis, false); }
         view = 'list'; focus = 0; off = 0; failed = 0; headSig = ''; bodyKind = ''; L = null; D = null; dr = null; render(); poll();
         pollT = window.setInterval(poll, POLL_MS);
-        if (window.framework) { ctxApp = fwv('getCurrentApp'); ctxId = fwv('getCurrCtxtId'); ctxSeq = fwv('getCurrCtxtSeqNo'); ctxT = window.setInterval(ctxCheck, 280); }
+        if (window.framework) { ctxT = window.setInterval(ctxCheck, 280); }
     }
     function close() {
         if (!root) { return; }
