@@ -53,12 +53,28 @@ def patch_sections(obj):
     return patches
 
 
+def write_header(output, image, patches):
+    def as_bytes(data):
+        return "".join(f"\\x{byte:02x}" for byte in data)
+
+    lines = ["/* Generated from the supported stock ELF and radio.s by build.py. */",
+             "static const struct patch_region patch_regions[] = {"]
+    for offset, data in sorted(patches.items()):
+        original = image[offset:offset + len(data)]
+        lines.extend((f"    {{0x{offset:x}, {len(data)},",
+                      f'     "{as_bytes(original)}",',
+                      f'     "{as_bytes(data)}"}},'))
+    lines.append("};")
+    output.write_text("\n".join(lines) + "\n", encoding="ascii")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stock", type=Path)
     parser.add_argument("--clang", default="clang")
     parser.add_argument("--payload", type=Path)
     parser.add_argument("--patched", type=Path)
+    parser.add_argument("--header", type=Path)
     args = parser.parse_args()
 
     image = bytearray(args.stock.read_bytes())
@@ -71,6 +87,9 @@ def main():
         obj = Path(folder) / "radio.o"
         subprocess.run([args.clang, "--target=armv7-linux-gnueabi", "-c", source, "-o", obj], check=True)
         patches = patch_sections(obj.read_bytes())
+
+    if args.header:
+        write_header(args.header, image, patches)
 
     records = []
     for offset, data in sorted(patches.items()):

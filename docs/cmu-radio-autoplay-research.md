@@ -1,6 +1,6 @@
 # Tắt radio tự phát khi khởi động CMU 74.00.324A
 
-**Mục tiêu của bản thử.** Chặn CMU tự chọn radio, kể cả khi radio đang phát trước lúc tắt ACC hoặc reboot. Người dùng vẫn có thể chọn đài. Phương án can thiệp vào lúc khôi phục Last Mode và các đường tự chọn nguồn dự phòng đã xác định trong MMUI. Dịch vụ `jciRadio` tiếp tục phục vụ các thành phần phụ thuộc.
+**Mục tiêu của bản thử.** Chặn CMU tự chọn radio, kể cả khi radio đang phát trước lúc tắt ACC hoặc reboot. Người dùng vẫn có thể chọn đài. Package nạp một thư viện riêng vào `jciMMUI` bằng `LD_PRELOAD` để áp dụng chính sách lúc khôi phục Last Mode và lúc chọn nguồn dự phòng. Dịch vụ `jciRadio` tiếp tục phục vụ các thành phần phụ thuộc.
 
 Bản ELF sửa sẵn cạnh firmware chỉ thay nhánh lưu Last Mode khi WCP có thể kết nối và một nhánh fallback sau reconnect. Đối chiếu tĩnh cho thấy bản đó vẫn giữ đường khôi phục trực tiếp một nguồn FM đã sẵn sàng lúc boot. Vì vậy, nó chưa đáp ứng đầy đủ yêu cầu tắt radio tự phát khi nguồn cuối là FM.
 
@@ -55,23 +55,23 @@ payload  a822c3e8d18b08db826e0dd5ffc82a0eb1c03936101b32048d082b4287652a13
 
 Chặn tự phát là thay đổi ít ảnh hưởng hơn trên firmware này. Chưa tìm thấy công tắc stock tắt toàn bộ radio trong phần cấu hình đã kiểm tra.
 
-## Phạm vi bản patch thử
+## Cơ chế của package Radio Autoplay
+
+Bộ cài xác minh SHA-256 của ELF stock, sau đó thêm `/data_persist/radio-autoplay/libno_radio_autoplay.so` vào `LD_PRELOAD` của `jciMMUI` trong cả `sm.conf` và `sm_WCP.conf`. Các thư viện preload hiện có tiếp tục nằm trong danh sách. Khi `jciMMUI` gọi `dlopen` để nạp `libjciuiasystem.so`, hook gọi loader stock, kiểm tra bố cục ELF đã nạp và so khớp byte tại các vùng mã cần sửa. Hook áp dụng đoạn mã ARM trong bộ nhớ của `jciMMUI` trước khi caller gọi `UIA_SYSTEM_Open`. ELF trên đĩa giữ nguyên bản stock.
 
 1. Event Last Mode đầu phiên đi qua điểm gọi `0x16828`. Patch truyền `NONE` nếu tên nguồn active là `amradio`, `fmradio`, `dab`, `satradio` hoặc `xmaudio`. Hai trường `previous` và `lastBroadcast` vẫn được truyền vào hàm stock, sau đó event tiếp tục áp dụng trạng thái volume và context.
 2. Khi tìm nguồn thay thế, patch loại radio ở hai phép kiểm tra trong `activatePrevious` (`0x3b3dc`, `0x3b3f8`) và ba phép kiểm tra trong `UIA_SYSTEM_AudioStack_getFirstAvailableSource` (`0x3a398`, `0x3a3bc`, `0x3a3d8`). Event tự chọn last broadcast đi qua bộ lọc tại `0x3dd18`. Nguồn hiện hành trong phiên và đường chọn đài chủ động vẫn dùng logic stock.
-3. Các đoạn mã mới dùng lại vùng log chẩn đoán trong ELF, nên một số dòng chi tiết của handler Last Mode và đường reconnect sẽ vắng mặt. Bộ cài kiểm tra SHA-256 của thư viện trước khi sửa và của bản tạo ra trước khi thay file. [Mã patch ARM](../tools/radio_patch/radio.s)
-
-SHA-256 của ELF sau patch là `74dc12ec750ab103d133898d8bb7dcfd334bff43f40410f91b8d20fe87d2131b`. Package mang các đoạn byte thay đổi và tạo ELF từ bản stock trên xe. Có thể dựng lại các đoạn byte bằng `python3 -I tools/radio_patch/build.py /đường/dẫn/ELF-stock --payload installer/packages/radio/payload` với Clang hỗ trợ ARMv7, sau đó chạy `make checksums`.
+3. Các đoạn mã mới dùng lại vùng log chẩn đoán trong ELF, nên một số dòng chi tiết của handler Last Mode và đường reconnect sẽ vắng mặt. [Mã patch ARM](../tools/radio_patch/radio.s)
 
 ## Cài và gỡ trên CMU
 
-Giải nén [cmu-radio-autoplay-package.zip](../build/cmu-radio-autoplay-package.zip) vào thư mục gốc của bộ cài đa package hiện có. Sau khi giải nén, package nằm ở `packages/radio/`.
+Giải nén [cmu-radio-autoplay-ram-package.zip](../build/cmu-radio-autoplay-ram-package.zip) vào thư mục gốc của bộ cài đa package hiện có. Sau khi giải nén, package nằm ở `packages/radio/`.
 
-1. Mở bộ cài đa package trên xe đang đỗ. Ở trang đầu, chọn **Radio Autoplay** (ID `radio`), rồi chọn **Install**. Package dành cho CMU-150 ADR **74.00.324A** có ELF MMUI stock đúng SHA-256 ở trên. Nếu bộ cài báo sai checksum, lưu log để đối chiếu bản đang có trên xe.
-2. Khởi động lại CMU ở màn hình hoàn tất để nạp thư viện đã sửa. Trước khi kiểm tra lần khởi động kế tiếp, chọn FM thủ công và xác nhận đài đang phát. Thực hiện ca reboot và ca tắt ACC trong bảng dưới.
-3. Muốn hoàn nguyên, mở lại **Radio Autoplay**, chọn **Uninstall**, rồi khởi động lại. Package phục hồi ELF gốc từ `/jci/mmui/uia/libjciuiasystem.so.radio-original`. Sau khi CMU khởi động lại, có thể lặp ca FM để so với hành vi stock.
+1. Mở bộ cài đa package trên xe đang đỗ. Ở trang đầu, chọn **Radio Autoplay** (ID `radio`), rồi chọn **Install**. Package dành cho CMU-150 ADR **74.00.324A** có ELF MMUI stock khớp SHA-256 ở trên. Nếu bước xác minh thất bại, lưu log để đối chiếu bản đang có trên xe.
+2. Khởi động lại CMU ở màn hình hoàn tất để `jciMMUI` nạp preload. Trước lần khởi động kiểm tra, chọn FM thủ công và xác nhận đài đang phát. Thực hiện ca reboot và ca tắt ACC trong bảng dưới.
+3. Muốn hoàn nguyên, mở lại **Radio Autoplay**, chọn **Uninstall**, rồi khởi động lại. Package gỡ thư viện preload radio và đường dẫn của nó khỏi hai cấu hình `jciMMUI`. Lặp ca FM để so với hành vi trước khi cài.
 
-Log cài, cập nhật và gỡ nằm cạnh bộ cài trong thư mục `logs/`, theo tên `radio-install.log`, `radio-update.log` và `radio-uninstall.log`. Khi ghi kết quả thử, kèm nguồn đang phát ngay trước reboot, loại reboot hoặc chu kỳ ACC, trạng thái Bluetooth/CarPlay và thời điểm nghe âm thanh đầu tiên. Log bộ cài xác nhận thao tác với ELF. Log MMUI xác định đường nguồn audio đã đi qua.
+Log cài, cập nhật và gỡ nằm cạnh bộ cài trong thư mục `logs/`, theo tên `radio-install.log`, `radio-update.log` và `radio-uninstall.log`. Nếu môi trường thu được stderr của `jciMMUI`, dòng `radio-autoplay: applied to loaded MMUI System` xác nhận hook đã sửa bản đang nạp. Khi ghi kết quả thử, kèm nguồn đang phát ngay trước reboot, loại reboot hoặc chu kỳ ACC, trạng thái Bluetooth/CarPlay và thời điểm nghe âm thanh đầu tiên.
 
 ## Ma trận kiểm chứng trên CMU
 
@@ -84,11 +84,13 @@ Log cài, cập nhật và gỡ nằm cạnh bộ cài trong thư mục `logs/`,
 | Chọn FM thủ công, chuyển sang nguồn khác rồi quay lại FM trong cùng phiên | Radio phát lại bình thường. Cờ No Audio và trạng thái nguồn trên giao diện cập nhật đúng. |
 | Kiểm tra tiếng giao diện, chỉ đường và cuộc gọi khi CMU đang yên lặng ở Mazda Home | Các đường audio khác vẫn hoạt động theo cấu hình xe. |
 | Đang nghe FM đã chọn thủ công, phát chỉ đường hoặc nhận cuộc gọi rồi kết thúc | Xác nhận khôi phục nguồn hiện hành sau gián đoạn tạm thời, trong khi CMU vẫn bỏ qua radio nếu phải tìm nguồn thay thế. |
-| Hoàn nguyên và lặp ca FM stock | Kiểm tra lại SHA-256 của ELF gốc và đối chiếu hành vi khởi động ban đầu. |
+| Gỡ package, reboot và lặp ca FM stock | Xác nhận preload radio đã gỡ và đối chiếu hành vi khởi động ban đầu. SHA-256 của ELF stock giữ đúng qua cả cài và gỡ. |
 
 Các dấu mốc nên thu là `last mode audio stack received from VIP`, `UIA_SYSTEM_AudioSourceManager_setLastModeStack`, `Replace audio app to CARPLAY, active audio source is NONE`, `activate_audio`, và `reconnectTimerExpired`. Nếu tiếng FM xuất hiện trước khi MMUI nhận Last Mode, ưu tiên truy tiếp đường audio từ VIP/TAU vì điểm can thiệp trong MMUI có thể đến muộn.
 
-## Tái lập phân tích tĩnh
+## Build lại package và tái lập phân tích tĩnh
+
+`make payload` build lại hook Radio Autoplay cùng các gói khác và cập nhật checksum cho bộ cài. Nếu chỉ cần build radio, chạy `make radio_hook` rồi `make checksums`.
 
 Chạy từ thư mục rootfs đã giải nén. Các lệnh mở file để đọc.
 
@@ -100,4 +102,6 @@ r2 -Nq -c 'pd 10 @ 0x1681c; pd 10 @ 0x3c2a4; pd 10 @ 0x3c3bc; pd 8 @ 0x3c43c; q'
 r2 -Nq -c 'pd 12 @ 0x35270; pd 26 @ 0x3b478; pd 11 @ 0x3bde0; ps @ 0x687ac; q' "$elf"
 ```
 
-Các nhánh ARM của patch đã qua kiểm thử với Unicorn ở hai địa chỉ nạp. Chu trình cài, cập nhật và gỡ đã chạy trong môi trường giả lập với BusyBox và OpenSSL ARM stock. Sau khi gỡ, SHA-256 khớp ELF gốc. Cần chạy ma trận trên CMU thật để xác nhận liệu VIP/TAU có phát trước MMUI, chính sách `NONE` tương tác thế nào với CarPlay, và xe thực tế có đi qua fallback FM khi thiết bị ngoài vắng mặt.
+Các nhánh ARM của chính sách chọn nguồn đã qua kiểm thử với Unicorn ở hai địa chỉ nạp. Trong Docker chroot chỉ đọc dùng glibc ARM stock, chương trình thử gọi `dlopen` với ELF thật, nhận thông báo hook đã áp dụng và xác nhận byte tại điểm gọi đã đổi trước khi gọi `UIA_SYSTEM_Open`.
+
+Test `dash tests/test_radio_package.sh` xác nhận cài và gỡ lặp lại, kiểm tra ELF stock, từ chối payload lỗi, và giữ preload Favorite hoặc preload ngoài package. Hai cấu hình SM lấy từ firmware stock khớp từng byte sau chu trình thêm rồi gỡ preload. Cần chạy ma trận trên CMU thật để xác nhận liệu VIP/TAU có phát trước MMUI, chính sách `NONE` tương tác thế nào với CarPlay, và xe thực tế có đi qua fallback FM khi thiết bị ngoài vắng mặt.

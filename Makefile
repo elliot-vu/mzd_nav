@@ -419,7 +419,11 @@ NAVLIB_FILES := $(notdir $(wildcard $(NAV)/lib/*.sh))
 # CMU Service Optimizer (installer/packages/nav/optimizer/): checksum riêng nav/optimizer/checksums.txt.
 OPTIMIZER_FILES := recipe smedit.awk optimizer.sh
 
-payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc favorite_mmui installer_ui
+.PHONY: radio_hook
+radio_hook:
+	DOCKER="$(DOCKER)" TC_IMAGE="$(TC_IMAGE)" sh tools/radio_patch/build_hook.sh
+
+payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc favorite_mmui installer_ui radio_hook
 	@mkdir -p $(APP)/bin $(APP)/scripts $(APP)/data $(APP)/syshealth $(UIP)
 	cp $(SODIR)/libpatch-blmjcicarplay.so $(APP)/bin/libpatch-blmjcicarplay.so
 	cp $(BTLE_OBJ)/libbtle_shim.so $(APP)/bin/libbtle_shim.so
@@ -448,6 +452,7 @@ checksums:
 	@md5() { if command -v md5sum >/dev/null 2>&1; then md5sum "$$1" | cut -d' ' -f1; else md5 -q "$$1"; fi; }; \
 	 sums() { d=$$1; shift; K=$$d/checksums.txt; : > $$K; for f in "$$@"; do [ -f "$$d/$$f" ] || continue; echo "$$(md5 "$$d/$$f") $$(wc -c < "$$d/$$f" | tr -d ' ') $$f" >> $$K; done; }; \
 	 sums $(APP) $(CKSUM_FILES); \
+	 sums installer/packages/radio/app lib/libno_radio_autoplay.so; \
 	 sums $(UIP) $(UI_FILES); \
 	 sums installer/lib $(LIB_FILES); \
 	 sums $(NAV)/lib $(NAVLIB_FILES); \

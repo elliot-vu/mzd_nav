@@ -1,3 +1,2 @@
-03534973b992ec7a4545a2fa00d0d34f 6148 .DS_Store
-ad6ff84b60bc362ade2c854a028e6aa6 386 package.conf
-00d164ff8d16cd3820ea76731d40d2c3 4465 package.sh
+fbe1af1d3f0566c210bc3094cd441c14 391 package.conf
+695eede1b78765954b2cdbfd234bc0b1 6287 package.sh

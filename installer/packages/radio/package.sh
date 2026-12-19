@@ -1,10 +1,13 @@
 #!/bin/sh
-# Loaded by the package framework. Only the Radio Autoplay package changes this library.
+# Loaded by the package framework. The stock UIA library is only read for verification.
 radio_paths() {
     RADIO_LIBRARY=/jci/mmui/uia/libjciuiasystem.so
-    RADIO_BACKUP="$RADIO_LIBRARY.radio-original"
     RADIO_STOCK_SHA=32431c6b74c8ba531fcc10c50748075416e0f7dc1a3f903f182d816a0f3f5fc2
-    RADIO_PATCHED_SHA=74dc12ec750ab103d133898d8bb7dcfd334bff43f40410f91b8d20fe87d2131b
+    RADIO_DIR=/data_persist/radio-autoplay
+    RADIO_PAYLOAD=lib/libno_radio_autoplay.so
+    RADIO_HOOK="$RADIO_DIR/libno_radio_autoplay.so"
+    RADIO_CONF_DIR=/jci/sm
+    RADIO_OPT_ACTIVE=/data_persist/cmu-service-trim/active
 }
 
 radio_sha() {
@@ -13,31 +16,68 @@ radio_sha() {
         result=$(sha256sum "$1") || return 1
         printf '%s\n' "${result%% *}"
     else
-        # The stock CMU has OpenSSL but no sha256sum applet.
+        # Stock CMU 74 provides OpenSSL but no sha256sum applet.
         result=$(/usr/bin/openssl dgst -sha256 "$1") || return 1
         printf '%s\n' "${result##* }"
     fi
 }
 
-radio_build_candidate() {
-    local offset fragment extra
-    TMP=$(mktemp /tmp/radio-autoplay.XXXXXX) || fail "Cannot stage radio patch"
-    cp -p "$RADIO_LIBRARY" "$TMP" || fail "Cannot copy stock MMUI library"
-    while IFS=' ' read -r offset fragment extra; do
-        case "$offset" in ''|*[!0-9]*) fail "Invalid radio patch offset" ;; esac
-        case "$fragment" in
-            ./payload/*.bin) ;;
-            *) fail "Invalid radio patch path" ;;
-        esac
-        case "${fragment#./payload/}" in
-            *[!a-zA-Z0-9._-]*) fail "Invalid radio patch filename" ;;
-        esac
-        [ -z "$extra" ] && [ -s "$PKG_DIR/$fragment" ] ||
-            fail "Missing or invalid radio patch fragment"
-        dd if="$PKG_DIR/$fragment" of="$TMP" bs=1 seek="$offset" conv=notrunc 2>/dev/null ||
-            fail "Cannot apply radio patch fragment"
-    done < "$PKG_DIR/payload/patch.txt"
-    [ "$(radio_sha "$TMP")" = "$RADIO_PATCHED_SHA" ] || fail "Radio patch verification failed"
+radio_edit_conf() {
+    awk -v hook="$RADIO_HOOK" -v mode="$MODE" '
+        function edit_preload(line,    head, value, tail, rest, offset, start, width, found, pos, keep_empty) {
+            if (!match(line, /env_value[[:space:]]*=[[:space:]]*"[^"]*"/)) {
+                bad=1; return line
+            }
+            head=substr(line, 1, RSTART-1)
+            value=substr(line, RSTART, RLENGTH)
+            tail=substr(line, RSTART+RLENGTH)
+            pos=index(value, "\"")
+            head=head substr(value, 1, pos)
+            value=substr(value, pos+1, length(value)-pos-1)
+            rest=value
+            while (match(rest, /[^[:space:]:]+/)) {
+                if (substr(rest, RSTART, RLENGTH)==hook) {
+                    if (found++) bad=1
+                    start=offset+RSTART
+                    width=RLENGTH
+                }
+                offset+=RSTART+RLENGTH-1
+                rest=substr(value, offset+1)
+            }
+            if (mode!="uninstall") {
+                if (found) return line
+                return head hook " " value "\"" tail
+            }
+            if (!found) return line
+            keep_empty=(value==hook " ")
+            if (start+width<=length(value)) width++
+            else if (start>1) { start--; width++ }
+            value=substr(value, 1, start-1) substr(value, start+width)
+            if (value=="" && !keep_empty && tail !~ /<!--/) return ""
+            return head value "\"" tail
+        }
+        /^[[:space:]]*<service[[:space:]]/ {
+            if (active) bad=1
+            if ($0 ~ /[[:space:]]name[[:space:]]*=[[:space:]]*"jciMMUI"/) {
+                if (++services != 1 || $0 !~ />[[:space:]]*$/ || $0 ~ /\/[[:space:]]*>/) bad=1
+                active=1
+            }
+        }
+        active && /env_name[[:space:]]*=[[:space:]]*"LD_PRELOAD"/ {
+            if (++preloads != 1 || $0 !~ /^[[:space:]]*<environ_var[[:space:]]/ ||
+                $0 !~ /\/>[[:space:]]*(<!--.*-->)?[[:space:]]*$/) bad=1
+            line=edit_preload($0)
+            if (line!="") print line
+            next
+        }
+        active && /^[[:space:]]*<\/service[[:space:]]*>/ {
+            if (!preloads && mode!="uninstall")
+                print "            <environ_var env_name=\"LD_PRELOAD\" env_value=\"" hook "\"/>"
+            active=0
+        }
+        { print }
+        END { if (bad || active || services!=1) exit 1 }
+    ' "$1"
 }
 
 radio_prepare_write() {
@@ -47,69 +87,73 @@ radio_prepare_write() {
     mount -o remount,rw / || fail "Cannot remount root read-write"
     ROOT_CHANGED=1
     UI_STATE=running
-    progress 50 "Writing MMUI System library"
+    progress 25 "Preparing Radio Autoplay"
 }
 
 pkg_radio_preflight() {
+    local conf source optimizer_state
     radio_paths
-    [ -f "$RADIO_LIBRARY" ] && [ ! -L "$RADIO_LIBRARY" ] || fail "Invalid MMUI System library"
-    RADIO_LIVE_SHA=$(radio_sha "$RADIO_LIBRARY") || fail "Cannot verify installed MMUI System library"
-    case "$RADIO_LIVE_SHA" in
-        "$RADIO_STOCK_SHA"|"$RADIO_PATCHED_SHA") ;;
-        *) fail "Unsupported MMUI System library (requires stock CMU 74.00.324A ADR)" ;;
-    esac
-
-    if [ -e "$RADIO_BACKUP" ] || [ -L "$RADIO_BACKUP" ]; then
-        [ -f "$RADIO_BACKUP" ] && [ ! -L "$RADIO_BACKUP" ] &&
-            [ "$(radio_sha "$RADIO_BACKUP")" = "$RADIO_STOCK_SHA" ] ||
-            fail "Cannot verify radio rollback library"
-    elif [ "$RADIO_LIVE_SHA" = "$RADIO_PATCHED_SHA" ]; then
-        fail "Missing radio rollback library"
+    if [ "$MODE" != uninstall ]; then
+        [ -f "$RADIO_LIBRARY" ] && [ ! -L "$RADIO_LIBRARY" ] &&
+            [ "$(radio_sha "$RADIO_LIBRARY")" = "$RADIO_STOCK_SHA" ] ||
+            fail "Radio Autoplay requires the stock CMU 74.00.324A ADR MMUI System library"
+        pkg_check_dir "$APP" "$RADIO_PAYLOAD" || fail "Radio Autoplay payload verification failed: $PKG_ERR"
     fi
-
-    if [ "$MODE" != uninstall ] && [ "$RADIO_LIVE_SHA" = "$RADIO_STOCK_SHA" ]; then
-        [ -s "$PKG_DIR/payload/patch.txt" ] || fail "Missing radio patch manifest"
-        radio_build_candidate
+    [ ! -L "$RADIO_DIR" ] && [ ! -L "$RADIO_HOOK" ] &&
+        { [ ! -e "$RADIO_HOOK" ] || [ -f "$RADIO_HOOK" ]; } ||
+        fail "Unexpected Radio Autoplay destination"
+    if command -v smconf_preflight >/dev/null 2>&1; then
+        smconf_preflight
+        optimizer_state=$(smconf_state)
+    elif [ -e "$RADIO_OPT_ACTIVE" ]; then
+        fail "Service Optimizer is active. Use an installer with shared SM configuration support."
     fi
+    [ -d "$RADIO_CONF_DIR" ] && [ ! -L "$RADIO_CONF_DIR" ] || fail "Invalid Service Manager directory"
+    for conf in "$RADIO_CONF_DIR/sm.conf" "$RADIO_CONF_DIR/sm_WCP.conf"; do
+        source=$conf
+        if [ "${optimizer_state:-}" = on ]; then
+            source="$OPT_ACTIVE/original.${conf##*/}"
+        fi
+        [ -f "$conf" ] && [ ! -L "$conf" ] && radio_edit_conf "$source" >/dev/null ||
+            fail "Cannot parse jciMMUI in $conf"
+    done
     radio_prepare_write
 }
 
+radio_write_confs() {
+    local conf
+    if command -v smconf_begin >/dev/null 2>&1; then smconf_begin; fi
+    for conf in "$RADIO_CONF_DIR/sm.conf" "$RADIO_CONF_DIR/sm_WCP.conf"; do
+        TMP=$(mktemp "${conf}.radio.XXXXXX") || fail "Cannot stage $conf"
+        cp -p "$conf" "$TMP" && radio_edit_conf "$conf" > "$TMP" ||
+            fail "Cannot stage jciMMUI in $conf"
+        if cmp -s "$conf" "$TMP"; then
+            rm -f "$TMP"
+        else
+            mv -f "$TMP" "$conf" || fail "Cannot replace $conf"
+        fi
+        TMP=
+    done
+    if command -v smconf_commit >/dev/null 2>&1; then smconf_commit; fi
+}
+
 pkg_radio_install() {
-    local candidate stage
-    if [ "$RADIO_LIVE_SHA" = "$RADIO_PATCHED_SHA" ]; then
-        log "Radio patch already installed"
-        progress 100 "Radio patch already installed"
-        return 0
-    fi
-
-    candidate=$TMP
-    stage=$(mktemp "${RADIO_LIBRARY%/*}/.radio-autoplay.XXXXXX") ||
-        fail "Cannot stage MMUI System library"
-    if ! cp -p "$candidate" "$stage" ||
-        [ "$(radio_sha "$stage")" != "$RADIO_PATCHED_SHA" ]; then
-        rm -f "$stage"
-        fail "Cannot verify staged MMUI System library"
-    fi
-    rm -f "$candidate"
-    TMP=$stage
-
-    if [ ! -e "$RADIO_BACKUP" ]; then
-        # Same filesystem. The original inode stays intact while the library is replaced.
-        ln "$RADIO_LIBRARY" "$RADIO_BACKUP" || fail "Cannot save radio rollback library"
-    fi
+    # Publish the hook before introducing any references to it.
+    mkdir -p "$RADIO_DIR" || fail "Cannot create Radio Autoplay directory"
+    install_file "$RADIO_PAYLOAD" "$RADIO_HOOK" ""
+    chmod 0644 "$RADIO_HOOK" || fail "Cannot set Radio Autoplay library permissions"
     sync
-    mv -f "$TMP" "$RADIO_LIBRARY" || fail "Cannot replace the MMUI System library"
-    TMP=
-    log "Installed Radio Autoplay patch"
-    progress 100 "Radio Autoplay patch installed"
+    radio_write_confs
+    log "Installed Radio Autoplay preload for jciMMUI"
+    progress 100 "Radio Autoplay installed"
 }
 
 pkg_radio_uninstall() {
-    if [ "$RADIO_LIVE_SHA" = "$RADIO_PATCHED_SHA" ]; then
-        mv -f "$RADIO_BACKUP" "$RADIO_LIBRARY" || fail "Cannot restore the original MMUI System library"
-    elif [ -e "$RADIO_BACKUP" ]; then
-        rm -f "$RADIO_BACKUP" || fail "Cannot remove unused radio backup"
-    fi
-    log "Original MMUI System library verified"
-    progress 100 "Original Mazda radio behavior restored"
+    # Remove both references before deleting the library.
+    radio_write_confs
+    sync
+    rm -f "$RADIO_HOOK" || fail "Cannot remove Radio Autoplay library"
+    rmdir "$RADIO_DIR" 2>/dev/null || :
+    log "Removed Radio Autoplay preload from jciMMUI"
+    progress 100 "Radio Autoplay uninstalled"
 }
