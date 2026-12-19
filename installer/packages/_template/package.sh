@@ -6,9 +6,12 @@
 # Optional own code: put modules in <package>/lib/*.sh (+ lib/checksums.txt) and define pkg_<id>_load, which calls
 # pkg_check_dir "$PKG_DIR/lib" <files...> || return 1 and then sources them (see packages/nav/package.sh). The payload
 # dir is $APP = $PKG_DIR/app (set before pkg_<id>_load; install_file/sums_verify read it with $APP/checksums.txt).
-# NOTE: any package that edits /jci/sm/sm.conf or sm_WCP.conf MUST wrap ALL its edits in smconf_preflight (before any
-# change) / smconf_begin (before the first edit) / smconf_commit (after the last edit) from lib/smconf.sh, so the optional
-# Service Optimizer layer is lifted and rebuilt around them (commit is a no-op when the optimizer is off).
+# NOTE (sm.conf): a package that edits /jci/sm/sm.conf or sm_WCP.conf by rewriting lines (marker lines/services) wraps ALL its
+# edits in smconf_preflight (before any change) / smconf_begin (before the first edit) / smconf_commit (after the last edit)
+# from lib/smconf.sh: any registered "layer" (a feature keeping a whole-file snapshot of the confs, e.g. the Service Optimizer)
+# is suspended and resumed around them; with no layer registered these are no-ops. A package that keeps such a snapshot
+# itself must register a layer instead: layer.sh (+ its files, "# LAYER_FILES: ..." on line 2) defining layer_<id>_state /
+# _suspend / _resume / _undo, installed with smconf_register <id> "$PKG_DIR" (see lib/smconf.sh and packages/optimizer).
 # NOTE: rename `_template` to your id in the function names below (the folder name and `id=` must match).
 pkg__template_install() { log "example install"; progress 100 "Done"; }
 pkg__template_uninstall() { log "example uninstall"; progress 100 "Done"; }

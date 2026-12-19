@@ -2,9 +2,10 @@
 # run_uninstall.
 # Sourced by installer/run.sh (definitions only; no side effects at load time). Do not run directly.
 run_uninstall() {
-    smconf_preflight       # unrecognised optimizer state -> refuse before anything changes
+    nav_layer_legacy       # old standalone/integrated optimizer state without a registered layer -> register or refuse
+    smconf_preflight       # unrecognised layer state / damaged layer -> refuse before anything changes
     ui_stage 0 "Removing services"
-    smconf_begin           # optimizer layer ON -> original confs back BEFORE our first sm*.conf edit (rebuilt on the clean conf after)
+    smconf_begin           # layers (e.g. optimizer) ON -> original confs back BEFORE our first sm*.conf edit (rebuilt on the clean conf after)
     legacy_cleanup
     ui_fix
     for c in $CONFS; do
@@ -94,7 +95,7 @@ run_uninstall() {
         log "Removed legacy $BTLE_LEGACY"
     fi
     ui_fix
-    smconf_commit          # after the last sm*.conf edit: optimizer layer was ON -> rebuilt on the clean (nav-free) confs
+    smconf_commit          # after the last sm*.conf edit: layers were ON -> rebuilt on the clean (nav-free) confs
     ui_stage 3 "Cleaning up"
     rm -rf "$BDIR" || fail "Cannot remove $BDIR"
     rm -f "$CPHUD_HOOK" "$CPHUD_BAK" || fail "Cannot remove HUD library"
@@ -108,7 +109,7 @@ run_uninstall() {
         log "WARN: Mazda alert restore incomplete; saved $ALERT_BACKUP"
         DONE_NOTE="$DONE_NOTE\nMazda alert settings could not be restored. Check Settings."
     fi
-    DONE_NOTE="$DONE_NOTE$OPT_NOTE"
+    DONE_NOTE="$DONE_NOTE$SMCONF_NOTE"
     # Persistent logs are the user's data: keep by default, delete only on explicit confirmation.
     if [ -d "$HLDIR" ]; then
         if ask_yes_no "$MOD_NAME" "Also delete the saved logs from the car? Choose No to keep them." 60; then
