@@ -36,6 +36,7 @@ install_file() { # progress wrapper: weight = file size in KB
     _ifkb=$(( ${_ifs:-0} / 1024 ))
     [ -z "$UI_STATUS" ] || UI_MSG="Copying ${1##*/} ($(( _ifkb / 1024 + 1 )) MB)"
     install_file_do "$@"
+    UI_MSG=""          # never leave "Copying ..." behind (also for skipped files)
     ui_add "$_ifkb"
 }
 

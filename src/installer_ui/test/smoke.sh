@@ -95,6 +95,9 @@ case "$H" in *__TOKEN__*) bad "token placeholder left" ;; *) ok ;; esac
 has "token injected" "$H" "$TOKEN"
 eq "css" "$(code "$B/ui.css?t=$TOKEN")" 200
 eq "js" "$(code "$B/ui.js?t=$TOKEN")" 200
+curl -s "$B/index.html?t=$TOKEN" | grep -q 'id="p-time"' && ok || bad "index: thieu #p-time rieng"
+curl -s "$B/ui.js?t=$TOKEN" | grep -q "setTxt('p-time'" && ok || bad "ui.js: thieu setTxt p-time"
+curl -s "$B/ui.js?t=$TOKEN" | grep "setTxt('p-msg'" | grep -q elapsed && bad "ui.js: p-msg con chua elapsed" || ok
 eq "traversal" "$(code --path-as-is "$B/../main.c?t=$TOKEN")" 404
 eq "other file" "$(code "$B/main.c?t=$TOKEN")" 404
 

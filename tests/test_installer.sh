@@ -844,6 +844,20 @@ has "sums_verify ok" "sv1=0" "$UT/out"; has "sums_verify bad" "sv2=1" "$UT/out";
 has "preflight ok" "pf1=0" "$UT/out"; has "preflight idx skip" "idx-skip=ok" "$UT/out"
 has "preflight idx da cai khong bi hash" "pf2=0" "$UT/out"; has "preflight idx can copy bi hash -> fail" "pf3=1" "$UT/out"
 
+# 8b. UI_MSG ("Copying ...") khong dinh sang step sau; file bo qua khong hien "Copying"
+UM="$SB/um"; rm -rf "$UM"; mkdir -p "$UM/dst"
+( LIBD="$(cd "$(dirname "$0")/../installer/lib" && pwd)"; . "$LIBD/common.sh"; . "$LIBD/preflight.sh"
+  APP="$NAPP"; SUMS="$NAPP/checksums.txt"; UI_STATUS="$UM/status"; UI_TOTAL=1000; UI_DONE=0; UI_FIX=1; HAVE_MD5=1; NICE=""
+  log() { :; }
+  ui_stage 1 "First"
+  install_file bin/usercfg "$UM/dst/usercfg" "$UM/dst/.sig"; echo "after1=[$UI_MSG]"
+  install_file bin/usercfg "$UM/dst/usercfg" "$UM/dst/.sig"; echo "after2=[$UI_MSG]"
+  [ "$(sed -n 's/^msg=//p' "$UI_STATUS")" != "" ] && echo "stale-status"
+  UI_MSG="Copying leftover (3 MB)"; ui_stage 2 "Second"
+  echo "stage=[$(sed -n 's/^msg=//p' "$UI_STATUS")]" ) > "$UM/out" 2>&1
+has "8b: UI_MSG xoa sau install_file" "after1=[]" "$UM/out"; has "8b: UI_MSG xoa khi skip" "after2=[]" "$UM/out"
+has "8b: ui_stage xoa msg trong status" "stage=[]" "$UM/out"; hasnt "8b: khong con msg cu trong status" "stale-status" "$UM/out"
+
 # =================== 9. Service Optimizer (package rieng "optimizer" + framework lib/smconf.sh) ===================
 OPTD="$DP/cmu-service-trim"; LAY="$DP/installer-layers/optimizer"
 mkoptconf() { # 14 dich vu recipe + stage_ir + dich vu phu thuoc (1 cai tro blm_ira_aha -> chuyen sang stage_ir) + bds + jciCARPLAY

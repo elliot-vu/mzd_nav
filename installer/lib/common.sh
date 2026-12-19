@@ -81,6 +81,7 @@ step_end() { # close the open step: log its duration, add it to the |-list at it
 ui_stage() {
     step_end
     UI_STEPI=$1; STEP_N=$1; STEP_NAME=$2; upt; STEP_T0=$UPT
+    UI_MSG=""          # a message belongs to the step that set it
     progress "$UI_PCT" "$2"; log "--- step $1 \"$2\" START (${UI_PCT}%)"
 }
 ui_add() { # work done (KB of payload copied, or fixed units); never reports 100 before the end

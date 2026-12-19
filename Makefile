@@ -390,6 +390,7 @@ $(BUILD)/installer_ui_host: src/installer_ui/main.c
 
 installer_ui_test: $(BUILD)/installer_ui_host
 	sh src/installer_ui/test/smoke.sh $(BUILD)/installer_ui_host
+	node tests/installer_ui_layout_test.js
 
 # ---------------------------------------------------------------- System Health GUI + apps-menu patcher tests
 apps_test:

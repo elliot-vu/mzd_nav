@@ -135,9 +135,18 @@
     var C = {}, listKey = '', rows = [], rowCache = [];
     function setTxt(id, v) { if (C[id] !== v) { C[id] = v; $(id).innerHTML = v; } }
     function setCls(id, v) { if (C['c' + id] !== v) { C['c' + id] = v; $(id).className = v; } }
+    // Step list: <=6 steps comfortable rows, 7..9 compact rows, more -> 9 fixed slots scrolling around the current step.
+    var MAXROWS = 9;
+    function winOff(n, cur) {
+        var o = cur - 4;
+        if (o > n - MAXROWS) { o = n - MAXROWS; }
+        if (o < 0) { o = 0; }
+        return o;
+    }
     function buildList(steps) {
-        var i, h = '';
-        for (i = 0; i < steps.length; i++) { h += '<div class="iu-li"><span class="m"></span><span class="t"></span></div>'; }
+        var i, h = '', n = steps.length > MAXROWS ? MAXROWS : steps.length;
+        setCls('p-list', 'iu-lst' + (steps.length > 6 ? ' cmp' : ''));
+        for (i = 0; i < n; i++) { h += '<div class="iu-li"><span class="m"></span><span class="t"></span></div>'; }
         $('p-list').innerHTML = h;
         var d = $('p-list').getElementsByTagName('div'); rows = []; rowCache = [];
         for (i = 0; i < d.length; i++) {
@@ -149,13 +158,16 @@
         var i, steps = s.steps || [], cls, mark, txt, dur, rc, r, key = steps.join('|'), now = new Date().getTime();
         target = s.pct;
         setTxt('p-step', esc(s.step || 'Working…'));
-        setTxt('p-msg', esc((s.msg || '') + (runAt ? (s.msg ? '  ' : '') + (s.started ? 'Started ' + s.started + ' \u00b7 ' : '') + elapsed() + ' elapsed' : '')));
+        setTxt('p-msg', esc(s.msg || ''));
+        setTxt('p-time', esc(runAt ? (s.started ? 'Started ' + s.started + ' \u00b7 ' : '') + elapsed() + ' elapsed' : ''));
         setTxt('p-title', esc(TITLES[s.action] || 'Progress'));
         if (key !== listKey) { listKey = key; buildList(steps); }
         var tt = s.stept || [];
         // seconds the shell has spent in the current step = stepup (at status time) + time since we received it
         var cur = (s.stepup >= 0) ? s.stepup + Math.floor((now - (s.rxAt || now)) / 1000) : -1;
-        for (i = 0; i < steps.length; i++) {
+        var off = winOff(steps.length, s.stepi);
+        for (var k = 0; k < rows.length; k++) {
+            i = off + k;
             if (s.state === 'error' && i === s.stepi) { cls = 'err'; mark = '\u2715'; }
             else if (i < s.stepi || s.state === 'done') { cls = 'done'; mark = '\u2713'; }
             else if (i === s.stepi) { cls = 'cur'; mark = '<span class="iu-spin"></span>'; }
@@ -164,7 +176,7 @@
             if (cls === 'done' && tt[i] !== undefined) { dur = ' \u00b7 ' + tt[i] + 's'; }
             else if (cls === 'cur' && s.state === 'running' && cur >= 0) { dur = ' \u00b7 ' + cur + 's'; }
             txt = esc(steps[i] + dur);
-            rc = rowCache[i]; r = rows[i];
+            rc = rowCache[k]; r = rows[k];
             if (rc.cls !== cls) { rc.cls = cls; r.li.className = 'iu-li ' + cls; }
             if (rc.mark !== mark) { rc.mark = mark; r.m.innerHTML = mark; }
             if (rc.txt !== txt) { rc.txt = txt; r.t.innerHTML = txt; }
@@ -307,7 +319,7 @@
     setInterval(function () {
         try {
             if (screen === 'wait') { alt = 1 - alt; setCls('wait-spin', 'iu-spin big' + (alt ? ' alt' : '')); }
-            else if (pending && screen === 'prog' && runAt) { setTxt('p-msg', esc(elapsed() + ' elapsed')); }
+            else if (pending && screen === 'prog' && runAt) { setTxt('p-time', esc(elapsed() + ' elapsed')); }
             else if (screen === 'prog' && runAt && st && st.state === 'running') { renderProg(st); }
         } catch (e) { /* ignore */ }
     }, 1000);

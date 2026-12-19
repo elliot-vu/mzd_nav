@@ -64,6 +64,7 @@ gui_tar_install() { # GUI files from ONE archive (syshealth/syshealth.tar): veri
     done
     rm -rf "$_gst" 2>/dev/null
     printf '%s:%s\n' "$_gm" "$_gz" > "$_gsig" 2>/dev/null || :
+    [ -z "$UI_STATUS" ] || UI_MSG=""
     ui_add $(( _gz / 1024 ))
     upt; log "GUI archive installed ($(printf '%s\n' "$_gl" | wc -l) members) in $((UPT - _gt0)) s"
     return 0
@@ -80,6 +81,7 @@ apps_menu_install() { # System Health entry in Applications menu (fail-soft: ski
     mkdir -p "$GUIDIR" || { log "Cannot create $GUIDIR -> skip System Health menu"; return 0; }
     # no loose-file fallback: missing/bad archive -> skip the menu (services still work)
     if ! gui_tar_install; then
+        [ -z "$UI_STATUS" ] || UI_MSG=""
         log "System Health GUI archive unusable -> skip System Health menu"
         return 0
     fi
