@@ -171,7 +171,7 @@
             lanes = vietmapLanes(m);
             o.vis = rr(100, arrow(num(m.turn_event), num(m.turn_side), m.turn_angle, 88, '#e6edf3')) + rr(lanes.length ? 62 : 66, icon('bt', 43, up ? '#58a6ff' : '#6e7681', 2.2) + '<span style="display:inline-block;width:10px"></span>' + sign(m.limit));
             if (lanes.length) { o.vis += rr(28, laneCells(lanes, 0, 24, lanes.length > 6 ? 16 : 24)); }
-            d = num(m.ndist); if (m.ndist === undefined || d >= 4294967295) { o.num = '--'; } else if (d >= 1000) { o.num = String(Math.round(d / 100) / 10); o.unit = 'km'; } else { o.num = String(d); o.unit = 'm'; }
+            d = num(m.ndist); if (m.ndist === undefined || isNaN(d) || d < 0 || d >= 4294967295) { o.num = ''; o.hideNum = 1; } else if (d >= 1000) { o.num = String(Math.round(d / 100) / 10); o.unit = 'km'; } else { o.num = String(d); o.unit = 'm'; }
             o.status = up ? 'Link up' : 'Link down'; o.sub = m.street ? m.street : (has(m.nav_age_s) ? 'Packet ' + m.nav_age_s + ' s ago' : '');
         } else if (n === 'carplay') {
             o.icon = 'phone'; up = num(m.so_session) || num(m.so_up);
@@ -213,7 +213,7 @@
         var o, col = s.color || 'grey', tile;
         BGC = foc ? 'f' : 'c'; o = safeModel(s, true); BGC = 't'; tile = icon(o.icon, 20, COL[col] || '#9aa0a6'); BGC = 'c';
         return '<span class="sh-sd ' + col + '"></span><div class="sh-ch"><span class="sh-tile">' + tile + '</span><span class="sh-ct">' + esc(short(s.label || s.name || DASH)) + '</span></div>'
-            + '<div class="sh-vis">' + o.vis + '</div><div class="sh-num"><b>' + esc(o.num === '' || o.num === undefined || o.num === '--' ? DASH : o.num) + '</b>' + (o.unit ? '<i>' + esc(o.unit) + '</i>' : '') + '</div>'
+            + '<div class="sh-vis">' + o.vis + '</div><div class="sh-num">' + (o.hideNum ? '' : '<b>' + esc(o.num === '' || o.num === undefined || o.num === '--' ? DASH : o.num) + '</b>' + (o.unit ? '<i>' + esc(o.unit) + '</i>' : '')) + '</div>'
             + '<div class="sh-stat">' + esc(o.status || DASH) + '</div><div class="sh-sub">' + esc(o.sub) + '</div>';
     }
     function cardCls(s, i) { return 'sh-card ' + (s ? (s.color || 'grey') : 'hide') + (s && i === focus ? ' focus' : ''); }
@@ -312,7 +312,7 @@
             ev = num(m.turn_event); sd = num(m.turn_side); row('nav', 'Next turn', arrow(ev, sd, m.turn_angle, 34, '#e6edf3') + '<span style="display:inline-block;width:8px"></span>' + esc(ev ? turnName(ev, sd) : 'None'), ['turn_event', 'turn_side', 'turn_angle', 'icon']);
             lanes = vietmapLanes(m);
             if (def('lane_dirs')) { row('lane', 'Lane guidance', lanes.length ? laneRow(lanes, 0) : esc('None'), ['lane_dirs']); }
-            if (def('ndist')) { row('gps', 'Distance', esc(num(m.ndist) >= 4294967295 ? '-' : fmtM(m.ndist)), ['ndist']); }
+            if (def('ndist')) { row('gps', 'Distance', esc(!(num(m.ndist) >= 0) || num(m.ndist) >= 4294967295 ? '-' : fmtM(m.ndist)), ['ndist']); }
             row('road', 'Street', esc(m.street || '-'), ['street']);
             if (def('vietmap_active')) { row('sw', 'Sending to HUD', chip(yn(m.vietmap_active), num(m.vietmap_active) ? 'green' : ''), ['vietmap_active']); }
         } else if (n === 'carplay') {

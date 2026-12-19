@@ -149,6 +149,17 @@ if (rl.mousedown) {
     ck(!/<svg|<text[\s>]/.test(all), 'no svg/<text> in cards');
     SVCS[3].mode = { link: 1, limit: 60, icon: 254, ndist: 300 }; timers[0]();
     ck(/>60</.test(c[3].innerHTML) || />60</.test(c[3].innerHTML.replace(/<[^>]*>/g, '><')), 'BLE card shows speed limit from mode.limit');
+    (function () {
+        function numOf() { var m = /<div class="sh-num">(.*?)<\/div>/.exec(c[3].innerHTML); return m ? m[1] : null; }
+        SVCS[3].mode = { link: 1, limit: 60, icon: 254, ndist: -1 }; timers[0]();
+        ck(numOf() === '', 'BLE ndist -1: number hidden (' + numOf() + ')');
+        SVCS[3].mode = { link: 1, limit: 60, icon: 254, ndist: 4294967295 }; timers[0]();
+        ck(numOf() === '', 'BLE ndist 4294967295: number hidden');
+        SVCS[3].mode = { link: 1, limit: 60, icon: 254, ndist: 300 }; timers[0]();
+        ck(/<b>300<\/b><i>m<\/i>/.test(numOf() || ''), 'BLE ndist 300 -> 300 m');
+        SVCS[3].mode = { link: 1, limit: 60, icon: 254, ndist: 1500 }; timers[0]();
+        ck(/<b>1\.5<\/b><i>km<\/i>/.test(numOf() || ''), 'BLE ndist 1500 -> 1.5 km');
+    })();
     SVCS[3].mode = { link: 1, limit: 60, icon: 32, turn_event: 4, turn_side: 2, turn_angle: 0, ndist: 300 }; timers[0]();
     ck(c[3].innerHTML.indexOf('sign_ar_tR_88_c') >= 0, 'BLE card arrow follows mapped turn_event/side (turn right), not raw icon');
     SVCS[3].mode = { link: 1, limit: 60, icon: 31, turn_event: 4, turn_side: 1, turn_angle: 0, ndist: 300 }; timers[0]();
