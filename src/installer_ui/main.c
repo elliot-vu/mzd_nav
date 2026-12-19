@@ -15,6 +15,7 @@
  * Exits on a=exit, after --idle seconds without a request (default 900), or when its parent dies. */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -28,7 +29,9 @@
 #include <sys/time.h>
 #include <sys/types.h>
 #include <time.h>
+#include <stdarg.h>
 #include <unistd.h>
+#include "evdev.h"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -40,10 +43,94 @@
 #define STATUS_MAX 16384
 
 static const char *g_www, *g_status, *g_req, *g_log, *g_portfile;
+static const char *g_probe, *g_inputdir = "/dev/input";
+static iu_q_t g_q;
+static int g_efd[16], g_nefd;
+static long g_probe_left = 256 * 1024;   /* input-probe.log size cap */
 static char g_token[33];
 static volatile sig_atomic_t g_stop;
 
 static void on_sig(int s) { (void)s; g_stop = 1; }
+
+/* ---------------------------------------------------------------- input probe log + evdev (read-only, never grabbed) */
+static void probe(const char *fmt, ...)
+{
+    char b[300];
+    va_list ap;
+    int n, f;
+    if (!g_probe || g_probe_left <= 0) return;
+    va_start(ap, fmt);
+    n = vsnprintf(b, sizeof b - 1, fmt, ap);
+    va_end(ap);
+    if (n <= 0) return;
+    if ((size_t)n > sizeof b - 2) n = (int)sizeof b - 2;
+    b[n++] = '\n';
+    if (n > g_probe_left) return;
+    f = open(g_probe, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (f < 0) return;
+    if (write(f, b, (size_t)n) == n) g_probe_left -= n;
+    close(f);
+}
+static void probe_file(const char *path)
+{
+    char b[4096];
+    int f = open(path, O_RDONLY);
+    ssize_t r;
+    if (f < 0) { probe("%s: cannot open (%s)", path, strerror(errno)); return; }
+    probe("--- %s", path);
+    r = read(f, b, sizeof b - 1);
+    close(f);
+    if (r > 0) {
+        b[r] = 0;
+        if (g_probe && (long)r < g_probe_left) {
+            int o = open(g_probe, O_WRONLY | O_CREAT | O_APPEND, 0644);
+            if (o >= 0) { if (write(o, b, (size_t)r) == r) g_probe_left -= r; close(o); }
+        }
+    }
+}
+static void input_open(void)
+{
+    DIR *d = opendir(g_inputdir);
+    struct dirent *de;
+    char p[300];
+    if (!d) { probe("input dir %s: cannot open (%s)", g_inputdir, strerror(errno)); return; }
+    probe("--- ls %s", g_inputdir);
+    while ((de = readdir(d)) != NULL) {
+        int f;
+        if (de->d_name[0] == '.') continue;
+        probe("%s", de->d_name);
+        if (strncmp(de->d_name, "event", 5) || g_nefd >= 16) continue;
+        snprintf(p, sizeof p, "%s/%s", g_inputdir, de->d_name);
+        f = open(p, O_RDONLY | O_NONBLOCK);   /* no EVIOCGRAB: the system keeps receiving every event */
+        if (f < 0) { probe("open %s: %s", p, strerror(errno)); continue; }
+        g_efd[g_nefd++] = f;
+    }
+    closedir(d);
+}
+/* read all pending events of fd index i; returns 0 normally, -1 when the device vanished */
+static int input_read(int i)
+{
+    iu_ev_t ev;
+    char raw[IU_EV_SIZE * 16];
+    ssize_t r = read(g_efd[i], raw, sizeof raw);
+    int k;
+    if (r < 0) return (errno == EAGAIN || errno == EINTR) ? 0 : -1;
+    if (r == 0) return -1;
+    for (k = 0; k + IU_EV_SIZE <= (int)r; k += IU_EV_SIZE) {
+        const char *act[4];
+        int n, j;
+        memset(&ev, 0, sizeof ev);
+        memcpy(&ev.sec, raw + k, sizeof(long));
+        memcpy(&ev.usec, raw + k + sizeof(long), sizeof(long));
+        memcpy(&ev.type, raw + k + 2 * sizeof(long), 2);
+        memcpy(&ev.code, raw + k + 2 * sizeof(long) + 2, 2);
+        memcpy(&ev.value, raw + k + 2 * sizeof(long) + 4, 4);
+        if (ev.type != 0) probe("ev dev=%d type=%u code=%u value=%d", i, ev.type, ev.code, ev.value);
+        n = iu_ev_translate(&ev, act);
+        for (j = 0; j < n; j++) iu_q_push(&g_q, act[j]);
+    }
+    return 0;
+}
 
 /* ---------------------------------------------------------------- json out */
 typedef struct { char *p; size_t n, cap; } sb_t;
@@ -262,6 +349,14 @@ static void build_status(sb_t *o)
     kvget(raw, "countdown", v, sizeof v);
     snprintf(tmp, sizeof tmp, "%ld", num(v, 0, 999));
     sb_s(o, ",\"countdown\":"); sb_s(o, tmp);
+    kvget(raw, "reboot_pending", v, sizeof v);
+    sb_s(o, ",\"reboot_pending\":"); sb_s(o, v[0] == '1' ? "1" : "0");
+    kvget(raw, "ask_h", v, sizeof v);
+    sb_s(o, ",\"ask_h\":"); sb_js(o, v);
+    kvget(raw, "ask_yes", v, sizeof v);
+    sb_s(o, ",\"ask_yes\":"); sb_js(o, v);
+    kvget(raw, "ask_no", v, sizeof v);
+    sb_s(o, ",\"ask_no\":"); sb_js(o, v);
     kvget(raw, "started", v, sizeof v);
     sb_s(o, ",\"started\":"); sb_js(o, v);
     kvget(raw, "total", v, sizeof v);
@@ -385,6 +480,7 @@ static int handle(int fd)
     size_t got = 0, body_len = 0, have_body;
     int is_post;
     char path[256];
+    int is_probe = 0;
     long clen = -1;
     const char *p;
 
@@ -425,6 +521,14 @@ static int handle(int fd)
             sb_t b = { out, 0, sizeof out };
             build_status(&b);
             reply(fd, 200, "application/json", out, b.n);
+        } else if (!strcmp(path, "/input")) {
+            char out[512];
+            unsigned long since = 0;
+            const char *q = query ? strstr(query, "since=") : NULL;
+            int n;
+            if (q) since = strtoul(q + 6, NULL, 10);
+            n = iu_q_json(&g_q, since, out, sizeof out);
+            reply(fd, 200, "application/json", out, n > 0 ? (size_t)n : 0);
         } else if (!strcmp(path, "/") || !strcmp(path, "/index.html")) serve_static(fd, "index.html", "text/html; charset=utf-8");
         else if (!strcmp(path, "/ui.css")) serve_static(fd, "ui.css", "text/css; charset=utf-8");
         else if (!strcmp(path, "/ui.js")) serve_static(fd, "ui.js", "application/javascript; charset=utf-8");
@@ -432,7 +536,8 @@ static int handle(int fd)
         return 0;
     }
 
-    if (strcmp(path, "/action")) { reply_err(fd, 404); return 0; }
+    if (strcmp(path, "/action") && strcmp(path, "/probe")) { reply_err(fd, 404); return 0; }
+    is_probe = !strcmp(path, "/probe");
     for (p = hdrs; p && *p; ) {
         if (!strncasecmp(p, "content-length:", 15)) {
             char *end;
@@ -458,6 +563,13 @@ static int handle(int fd)
     {
         const char *a = hdr_end + 4;
         char rp[1100];
+        if (is_probe) {   /* page-side DOM key diagnostics: "k=<keyCode>" */
+            long kc = (!strncmp(a, "k=", 2) && a[2] >= '0' && a[2] <= '9') ? strtol(a + 2, NULL, 10) : -1;
+            if (kc < 0 || kc > 999) { reply_err(fd, 400); return 0; }
+            probe("dom keydown keyCode=%ld", kc);
+            reply(fd, 204, "text/plain", "", 0);
+            return 0;
+        }
         if (strncmp(a, "a=", 2) != 0) { reply_err(fd, 400); return 0; }
         a += 2;
         snprintf(rp, sizeof rp, "%s.ready", g_req);
@@ -468,7 +580,7 @@ static int handle(int fd)
             return 0;
         }
         if (strcmp(a, "install") && strcmp(a, "update") && strcmp(a, "uninstall") && strcmp(a, "logs") &&
-            strcmp(a, "reboot") && strcmp(a, "exit") && strcmp(a, "back") &&
+            strcmp(a, "reboot") && strcmp(a, "later") && strcmp(a, "exit") && strcmp(a, "back") &&
             strcmp(a, "yes") && strcmp(a, "no") &&
             !(!strncmp(a, "open-", 5) && id_ok(a + 5))) { reply_err(fd, 400); return 0; }
         if (access(g_req, F_OK) == 0) { reply_err(fd, 409); return 0; }
@@ -510,6 +622,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--port-file")) g_portfile = argv[i + 1];
         else if (!strcmp(argv[i], "--idle")) idle = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "--port")) port = atoi(argv[i + 1]);
+        else if (!strcmp(argv[i], "--probe")) g_probe = argv[i + 1];
+        else if (!strcmp(argv[i], "--input-dir")) g_inputdir = argv[i + 1];
         else { fprintf(stderr, "bad arg %s\n", argv[i]); return 2; }
     }
     if (!g_www || !g_status || !g_req || port < 0 || port > 65535 || idle < 1) {
@@ -532,13 +646,23 @@ int main(int argc, char **argv)
     snprintf(pf, sizeof pf, "%d %s\n", (int)ntohs(a.sin_port), g_token);
     if (g_portfile) { if (write_atomic(g_portfile, pf) != 0) return 1; }
     else fputs(pf, stdout), fflush(stdout);
+    if (g_probe) { probe("=== installer_ui input probe (pid %d) ===", (int)getpid()); probe_file("/proc/bus/input/devices"); }
+    input_open();
     last = time(NULL);
     while (!g_stop) {
+        int mx = ls, k, sr;
         fd_set rf;
         struct timeval tv = { 1, 0 };
         FD_ZERO(&rf);
         FD_SET(ls, &rf);
-        if (select(ls + 1, &rf, NULL, NULL, &tv) > 0 && FD_ISSET(ls, &rf)) {
+        for (k = 0; k < g_nefd; k++) { FD_SET(g_efd[k], &rf); if (g_efd[k] > mx) mx = g_efd[k]; }
+        sr = select(mx + 1, &rf, NULL, NULL, &tv);
+        if (sr > 0) {
+            for (k = 0; k < g_nefd; k++) {
+                if (FD_ISSET(g_efd[k], &rf) && input_read(k) < 0) { close(g_efd[k]); g_efd[k] = g_efd[--g_nefd]; k--; }
+            }
+        }
+        if (sr > 0 && FD_ISSET(ls, &rf)) {
             int c = accept(ls, NULL, NULL);
             if (c >= 0) {
                 struct timeval to = { 3, 0 };

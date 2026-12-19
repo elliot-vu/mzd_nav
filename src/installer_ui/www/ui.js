@@ -8,7 +8,7 @@
     var lastStepi = -1, lastStepAct = '', stepSince = 0;
     var feats = [], hf = 0, hoff = 0, pendTo = '', PAGE = 4, hrow = [];
     var ready = false, errHold = false, started = false, runAt = 0, PEND_MS = 20000;
-    var sel = '', held = '', outq = [], sending = false, sendAt = 0;
+    var rbp = 0, sel = '', held = '', outq = [], sending = false, sendAt = 0;
 
     function esc(t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function xhr(method, path, body, cb) {
@@ -82,11 +82,12 @@
             if (f) { hrow[k].el.setAttribute('data-i', String(i)); hrow[k].el.setAttribute('data-act', 'open'); }
         }
         d = feats.length > PAGE ? ' \u00b7 ' + (hoff + 1) + '-' + Math.min(hoff + PAGE, feats.length) + ' of ' + feats.length : '';
-        setTxt('h-hint', esc('Turn the knob or tap to choose, press to confirm' + d));
-        setCls('b-exit-h', 'iu-btn' + (hf >= feats.length ? ' focus' : ''));
+        setTxt('h-hint', esc(rbp ? 'Reboot required: installed changes apply after a reboot' + d : 'Turn the knob or tap to choose, press to confirm' + d));
+        setCls('b-exit-h', 'iu-btn' + (hf === feats.length ? ' focus' : ''));
+        setCls('b-reboot-h', 'iu-btn ok' + (rbp ? '' : ' hide') + (rbp && hf === feats.length + 1 ? ' focus' : ''));
     }
     function homeFocus(n) {
-        var cnt = feats.length + 1, d = n >= hf ? 1 : -1, g = 0;
+        var cnt = feats.length + 1 + rbp, d = n >= hf ? 1 : -1, g = 0;
         n = ((n % cnt) + cnt) % cnt;
         while (g < cnt && n < feats.length && feats[n].ok === false) { n = (n + d + cnt) % cnt; g++; }   // disabled rows are never focused
         hf = n; fi = hf;
@@ -134,11 +135,17 @@
             if (st && st.state === 'menu' && st.feature === sel) { send(a); } else { held = a; }
             return;
         }
+        if (a === 'later') {
+            // "Reboot later": the shell finishes its cleanup (a few seconds) and starts a fresh run at home; keep the Done page until then
+            pendTo = 'home'; pendingAt = new Date().getTime(); pending = 0; errHold = false; started = false; held = '';
+            send('later');
+            return;
+        }
         if (a === 'yes' || a === 'no') { send(a); return; }
         if (a === 'reboot' || a === 'exit') { send(a); }
     }
     function pick() {
-        if (screen === 'home') { if (hf < feats.length) { if (feats[hf].ok !== false) { act('open-' + feats[hf].id); } } else { act('exit'); } return; }
+        if (screen === 'home') { if (hf < feats.length) { if (feats[hf].ok !== false) { act('open-' + feats[hf].id); } } else if (hf === feats.length) { act('exit'); } else { act('reboot'); } return; }
         if (items[fi]) { act(items[fi].getAttribute('data-act')); }
     }
 
@@ -208,10 +215,11 @@
         $('d-h').innerHTML = esc(ok ? lbl + ' complete' : lbl + ' failed');
         $('d-p').innerHTML = esc(s.msg || (ok ? 'You can remove the USB drive.' : 'Check logs/ on the USB drive. Nothing was rebooted.'));
         if (s.started && s.total >= 0 && s.action) { $('d-p').innerHTML = esc((s.msg || '') + '  Started ' + s.started + ' \u00b7 took ' + Math.floor(s.total / 60) + ':' + ((s.total % 60) < 10 ? '0' : '') + (s.total % 60)); }
-        $('d-cd').innerHTML = rb && s.countdown > 0 ? 'Rebooting in ' + s.countdown + ' s' : '';
+        setTxt('d-cd', rb ? 'Changes take effect only after a reboot.' : '');
         b.className = 'iu-btn ok' + (rb ? '' : ' hide');
-        e.className = 'iu-btn' + (rb ? ' hide' : '');
-        e.innerHTML = 'Exit';
+        e.className = 'iu-btn';
+        e.innerHTML = rb ? 'Reboot later' : 'Exit';
+        e.setAttribute('data-act', rb ? 'later' : 'exit');
         setFocus(fi);
     }
 
@@ -236,6 +244,7 @@
         if (pendTimeout()) { return; }
         if (pendTo) {
             if ((s.state === 'home' || s.state === 'menu') && s.state !== pendTo && new Date().getTime() - pendingAt < PEND_MS) { return; }
+            if (pendTo === 'home' && s.state === 'done' && screen === 'done' && new Date().getTime() - pendingAt < PEND_MS) { return; }
             pendTo = '';
         }
         if (s.state === 'wait') { if (!pending && !errHold) { show('wait'); pill('', 'Starting'); } return; }
@@ -248,6 +257,8 @@
         if (s.state === 'running') { started = true; }
         pending = 0;
         feats = s.features || [];
+        rbp = s.reboot_pending ? 1 : 0;
+        if (hf > feats.length + rbp) { hf = 0; }
         setHeader(s);
         layoutCards();
         var pk = s.pkg || {};
@@ -258,14 +269,14 @@
         setTxt('cf-h', esc('Uninstall ' + (pkTitle(s) || 'package') + '?'));
         setTxt('cf-p', esc(pk.confirm || 'This removes everything this package installed.'));
         if (s.state === 'home') {
-            pill('', feats.length + (feats.length === 1 ? ' feature' : ' features'));
+            if (rbp) { pill('yellow', 'Reboot required'); } else { pill('', feats.length + (feats.length === 1 ? ' feature' : ' features')); }
             if (hf > feats.length) { hf = 0; }
             if (screen !== 'home') { show('home', screen === '' || screen === 'wait' ? 0 : hf); } else { renderHome(); }
         } else if (s.state === 'menu') {
             pill(s.installed ? 'green' : '', (s.installed ? 'Installed' : 'Not installed') + (s.version ? ' · ' + s.version : ''));
             if (screen !== 'confirm') { show('menu', screen === '' || screen === 'wait' ? 0 : fi); }
         } else if (s.state === 'ask') {
-            pill('yellow', 'Question'); setTxt('ask-p', esc(s.msg || '')); show('ask', 0);
+            pill('yellow', 'Question'); setTxt('ask-p', esc(s.msg || '')); setTxt('ask-h', esc(s.ask_h || 'Delete logs from the car?')); setTxt('b-yes', esc(s.ask_yes || 'Yes, delete')); setTxt('b-no', esc(s.ask_no || 'No, keep')); show('ask', 0);
         } else if (s.state === 'running') {
             pill('yellow', TITLES[s.action] || 'Working');
             show('prog'); renderProg(s);
@@ -302,14 +313,39 @@
 
     var KEYS = { 37: 'prev', 38: 'prev', 78: 'prev', 39: 'next', 40: 'next', 77: 'next', 13: 'select', 27: 'back', 8: 'back' };
     function eat(e) { e.preventDefault(); if (e.stopImmediatePropagation) { e.stopImmediatePropagation(); } else { e.stopPropagation(); } }
-    window.addEventListener('keydown', function (e) {
-        var a = KEYS[e.keyCode || e.which];
-        if (!a) { return; }
-        eat(e);
+    // One action (prev|next|select|back) from ANY source: DOM key or evdev event relayed by the helper.
+    function keyAct(a) {
+        if (screen === 'prog' || screen === 'wait') { return; }
         if (a === 'prev') { setFocus(fi - 1); } else if (a === 'next') { setFocus(fi + 1); } else if (a === 'select') { pick(); }
         else if (a === 'back' && screen === 'confirm') { act('cancel'); }
         else if (a === 'back' && screen === 'menu') { act('back'); }
+        else if (a === 'back' && screen === 'ask') { act('no'); }
+    }
+    var probed = 0;
+    window.addEventListener('keydown', function (e) {
+        var kc = e.keyCode || e.which, a = KEYS[kc];
+        if (probed < 60) { probed++; xhr('POST', '/probe', 'k=' + (kc | 0), null); }   // diagnostics: which DOM keys does this Opera see?
+        if (!a) { return; }
+        eat(e);
+        keyAct(a);
     }, true);
+    // evdev relay (helper reads /dev/input read-only). Applied once per seq; not polled on the progress screen.
+    var iseq = -1, ibusy = false;
+    function inputPoll() {
+        if (ibusy || screen === 'prog' || screen === 'wait') { return; }
+        ibusy = true;
+        xhr('GET', '/input?since=' + (iseq < 0 ? 0 : iseq), null, function (ok, text) {
+            var r = null, i, first = iseq < 0;
+            ibusy = false;
+            if (!ok) { return; }
+            try { r = JSON.parse(text); } catch (e) { return; }
+            if (!r || typeof r.seq !== 'number') { return; }
+            if (first || r.seq < iseq) { iseq = r.seq; return; }   // first contact / helper restart: resync, never replay old turns
+            iseq = r.seq;
+            for (i = 0; i < r.ev.length; i++) { try { keyAct(r.ev[i]); } catch (e2) { /* ignore */ } }
+        });
+    }
+    setInterval(inputPoll, 200);
     window.addEventListener('keyup', function (e) { if (KEYS[e.keyCode || e.which]) { eat(e); } }, true);
     function onTap(e) {
         var n = e.target, i;
@@ -320,7 +356,7 @@
                     if (feats[i] && feats[i].ok !== false) { homeFocus(i); act('open-' + feats[i].id); }
                     return;
                 }
-                if (screen === 'home') { homeFocus(feats.length); act(n.getAttribute('data-act')); return; }
+                if (screen === 'home') { homeFocus(feats.length + (n.getAttribute('data-act') === 'reboot' ? 1 : 0)); act(n.getAttribute('data-act')); return; }
                 items = focusables();
                 for (i = 0; i < items.length; i++) { if (items[i] === n) { setFocus(i); } }
                 act(n.getAttribute('data-act'));

@@ -18,6 +18,8 @@ UI_FEATS=""; UI_STEPS=""; UI_STEPI=0; UI_COUNT=0; UI_INSTALLED=0; UI_VERSION=""
 UI_DONE=0; UI_TOTAL=1; UI_FIX=1
 UI_STARTED=""; UI_TOTALSEC=""; START_UP=""; END_LOGGED=0
 MODE=""
+RB_FLAG=/tmp/hud-installer-reboot-pending   # set when a reboot-needing action finished OK; cleared only by a real reboot (/tmp is tmpfs)
+KEEP_UI=0; UI_ASKH=""; UI_ASKY=""; UI_ASKN=""
 
 NICE=""; command -v nice >/dev/null 2>&1 && nice -n 19 true 2>/dev/null && NICE="nice -n 19"
 fsize() { _fs=$(ls -ln "$1" 2>/dev/null | awk '{print $5; exit}'); echo "${_fs:-0}"; }  # busybox `wc -c <` reads the whole file; ls does not
@@ -46,8 +48,9 @@ ui_write() { # atomic status file (tmp + mv); no-op when neither UI nor progress
     [ -n "$UI_STATUS" ] || return 0
     _sup=""
     if [ -n "$STEP_N" ]; then upt; _sup=$((UPT - STEP_T0)); [ "$_sup" -ge 0 ] || _sup=0; fi
-    printf 'state=%s\naction=%s\npct=%s\nstep=%s\nmsg=%s\ninstalled=%s\nversion=%s\nstepi=%s\ncountdown=%s\nsteps=%s\nstarted=%s\ntotal=%s\nstept=%s\nstepup=%s\nfeature=%s\nfeats=%s\n%s' \
-        "$UI_STATE" "$UI_ACTION" "$UI_PCT" "$UI_STEP" "$UI_MSG" "$UI_INSTALLED" "$UI_VERSION" "$UI_STEPI" "$UI_COUNT" "$UI_STEPS" "$UI_STARTED" "$UI_TOTALSEC" "$UI_STEPT" "$_sup" "$FEATURE" "$UI_FEATS" "$FEAT_LINES$PK_LINES" \
+    [ -f "$RB_FLAG" ] && _rbp=1 || _rbp=0
+    printf 'reboot_pending=%s\nask_h=%s\nask_yes=%s\nask_no=%s\nstate=%s\naction=%s\npct=%s\nstep=%s\nmsg=%s\ninstalled=%s\nversion=%s\nstepi=%s\ncountdown=%s\nsteps=%s\nstarted=%s\ntotal=%s\nstept=%s\nstepup=%s\nfeature=%s\nfeats=%s\n%s' \
+        "$_rbp" "$UI_ASKH" "$UI_ASKY" "$UI_ASKN" "$UI_STATE" "$UI_ACTION" "$UI_PCT" "$UI_STEP" "$UI_MSG" "$UI_INSTALLED" "$UI_VERSION" "$UI_STEPI" "$UI_COUNT" "$UI_STEPS" "$UI_STARTED" "$UI_TOTALSEC" "$UI_STEPT" "$_sup" "$FEATURE" "$UI_FEATS" "$FEAT_LINES$PK_LINES" \
         > "$UI_STATUS.tmp" 2>/dev/null && mv -f "$UI_STATUS.tmp" "$UI_STATUS" 2>/dev/null || :
     [ -z "$HUD_PROGRESS_HIST" ] || echo "$UI_PCT" >> "$HUD_PROGRESS_HIST" 2>/dev/null || :
 }
@@ -121,7 +124,7 @@ cleanup() {
     sh -c 'echo $PPID' > "$_cf" 2>/dev/null && read -r _cq < "$_cf" 2>/dev/null; rm -f "$_cf" 2>/dev/null
     [ -z "$_cq" ] || [ "$_cq" = "$MAINPID" ] || return 0
     smconf_undo            # half-done layer resume (e.g. optimizer): put the confs back first
-    ui_stop            # ALWAYS give the GUI back (surface 9) and kill opera/helper
+    [ "$KEEP_UI" = 1 ] || ui_stop   # ALWAYS give the GUI back (surface 9) and kill opera/helper, except when handing over to the next action
     [ -z "$TMP" ] || rm -f "$TMP" 2>/dev/null
     if [ "$ROOT_CHANGED" = 1 ] && [ "$ROOT_WAS_RO" = 1 ]; then
         sync

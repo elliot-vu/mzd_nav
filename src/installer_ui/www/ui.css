@@ -64,6 +64,7 @@ html,body{margin:0;padding:0;width:800px;height:480px;overflow:hidden;background
 .iu-log{position:absolute;left:36px;right:36px;top:274px;height:88px;padding:8px 14px;background:#080a0b;border:2px solid #1c1e21;font-family:monospace;font-size:13px;line-height:18px;color:#7d838a;overflow:hidden;white-space:nowrap}
 .iu-warn{position:absolute;left:0;right:0;bottom:16px;text-align:center;font-size:14px;color:#f0b43c}
 .iu-foot .iu-btn#b-back{right:116px}
+.iu-foot .iu-btn#b-reboot-h{right:116px}
 .iu-row{position:absolute;left:36px;width:728px;height:62px;border:2px solid #212326;background:#1a1c1f;overflow:hidden}
 #h-0{top:70px}#h-1{top:138px}#h-2{top:206px}#h-3{top:274px}
 .iu-row.hide{display:none}

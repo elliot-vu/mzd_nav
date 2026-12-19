@@ -685,7 +685,30 @@ if [ -x "$UIH" ] && command -v curl >/dev/null && command -v python3 >/dev/null;
     has "6c: done 100%" '"pct":100' /dev/stdin <<EOF
 $J
 EOF
-    wait $APID; eq "6c: install rc" "$?" 0
+    # 6d. Done (reboot needed): no auto-reboot; "Reboot later" -> home in a FRESH run (same UI/pid), flag pending; action B runs clean; "Reboot now" -> 1 reboot
+    /bin/sleep 3; kill -0 $APID 2>/dev/null && ok || bad "6d: installer tu thoat/reboot khi chua chon"
+    [ ! -f "$SB/reboots" ] && ok || bad "6d: reboot tu dong sau install"
+    usthas "6d: done bao reboot_pending 1" "" '"reboot_pending":1'
+    [ -f "$HOOK" ] && ok || bad "6d: install khong cai .so"
+    for c in sm.conf sm_WCP.conf; do eq "6d: $c hook x1 sau install A" "$(cnt "$HOOK" "$JCI/sm/$c")" 1; done
+    eq "6d: later 204" "$(upost later)" 204
+    eq "6d: later -> home" "$(uwait '"state":"home"' 15)" 1
+    usthas "6d: home reboot_pending 1" "" '"reboot_pending":1'
+    [ ! -f "$SB/reboots" ] && ok || bad "6d: reboot khi chon later"
+    [ -d "$SB/tmp/mazda-hud-installer.lock" ] && [ "$(cat "$SB/tmp/mazda-hud-installer.lock/pid")" = "$APID" ] && ok || bad "6d: process home moi phai giu khoa (cung pid)"
+    eq "6d: opera chi chay 1 lan sau later" "$(wc -l < "$SB/opera.starts" 2>/dev/null | tr -d ' ')" 1
+    grep -q "resumed after previous action" "$SB"/tmp/hudui.*/tail.log 2>/dev/null && ok || bad "6d: khong thay log resume"
+    eq "6d: open-nav (B)" "$(upost open-nav)" 204
+    eq "6d: B menu" "$(uwait '"state":"menu"' 5)" 1
+    eq "6d: uninstall (B) 204" "$(upost uninstall)" 204
+    i=0; seen_done=0; while [ $i -lt 300 ]; do ust | grep -q '"state":"done"' && { seen_done=1; break; }; /bin/sleep 0.1; i=$((i+1)); done
+    eq "6d: B toi done" "$seen_done" 1
+    for c in sm.conf sm_WCP.conf; do eq "6d: $c hook x0 sau uninstall B" "$(cnt "$HOOK" "$JCI/sm/$c")" 0; done
+    [ ! -f "$SB/reboots" ] && ok || bad "6d: reboot truoc khi bam Reboot now"
+    eq "6d: reboot 204" "$(upost reboot)" 204
+    wait $APID; eq "6d: rc" "$?" 0
+    eq "6d: reboot dung 1 lan" "$(wc -l < "$SB/reboots" 2>/dev/null | tr -d ' ')" 1
+    [ ! -f "$SB/tmp/hud-installer-reboot-pending" ] && ok || bad "6d: co pending con sot sau reboot"
     mklib   # bo seds opera: cac runit sau day khong duoc khoi UI
     /bin/sleep 1
     eq "6c: guard: khong con dbus-monitor sau exit" "$(gmon)" 0
@@ -693,7 +716,6 @@ EOF
     rm -f "$JCI/tools/jci-dialog"; rmdir "$JCI/tools" 2>/dev/null   # runit below must not see a dialog shim
     eq "6c: guard: surface 9 la lenh cuoi" "$(tail -n 1 "$SB/dbus.calls" | grep -c 'string:9')" 1
     [ ! -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "6c: khoa con sot"
-    [ -f "$HOOK" ] && ok || bad "6c: install khong cai .so"
     # khoa cu cua run crash (pid chet) khong duoc chan
     mksys; mkpayload_ui=1
     mkdir "$SB/tmp/mazda-hud-installer.lock"; ( : ) & DEAD=$!; wait $DEAD; echo "$DEAD" > "$SB/tmp/mazda-hud-installer.lock/pid"

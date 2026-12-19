@@ -24,6 +24,10 @@ installed=1
 version=build abc
 stepi=2
 countdown=0
+reboot_pending=1
+ask_h=Reboot now?
+ask_yes=Reboot
+ask_no=Not now
 steps=One|Two|Three
 S
 printf 'line1\nline "2"\nline3\nline4\nline5\n' > "$D/log"
@@ -138,12 +142,51 @@ rm -f "$D/req"
 # garbage over a raw socket must not kill it
 printf 'GARBAGE\r\n\r\n' | (command -v nc >/dev/null && nc -w 1 127.0.0.1 "$PORT" >/dev/null 2>&1); 
 kill -0 $PID 2>/dev/null && ok || bad "died on garbage"
+# reboot_pending / ask labels in /status; "later" is an accepted request word
+printf "state=home\nreboot_pending=1\nask_h=Reboot now?\nask_yes=Reboot\nask_no=Not now\n" > "$D/status.new" && mv "$D/status.new" "$D/status"
+ST=$(curl -s -m 5 "$B/status?t=$TOKEN")
+has "reboot_pending" "$ST" '"reboot_pending":1'
+has "ask_h" "$ST" '"ask_h":"Reboot now?"'
+has "ask_yes" "$ST" '"ask_yes":"Reboot"'
+eq "later 204" "$(code -X POST -d a=later "$B/action?t=$TOKEN")" 204
+rm -f "$D/req"
 # exit
 eq "exit" "$(code -X POST -d a=exit "$B/action?t=$TOKEN")" 204
 i=0; while kill -0 $PID 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
 kill -0 $PID 2>/dev/null && bad "still running after exit" || ok
 wait $PID 2>/dev/null; PID=""
 
+# evdev input: fake device (a FIFO under --input-dir, written like the kernel would), probe log, /input queue
+if command -v python3 >/dev/null; then
+    mkdir -p "$D/in" && mkfifo "$D/in/event0" && mkfifo "$D/in/mouse0"
+    "$BIN" --www "$WWW" --status "$D/status" --req "$D/req3" --port-file "$D/port3" --idle 30 --input-dir "$D/in" --probe "$D/probe.log" &
+    PID=$!
+    i=0; while [ ! -s "$D/port3" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+    read PORT3 TOKEN3 < "$D/port3"
+    ( python3 -I -c '
+import struct, sys, time
+f = open(sys.argv[1], "wb", buffering=0)
+fmt = "@llHHi"
+for t, c, v in [(0,0,0),(2,8,1),(2,8,-1),(1,28,1),(1,28,0),(1,1,1)]:
+    f.write(struct.pack(fmt, 1, 2, t, c, v))
+time.sleep(1.5)
+' "$D/in/event0" ) &
+    WP=$!
+    sleep 1
+    J=$(curl -s -m 5 "http://127.0.0.1:$PORT3/input?since=0&t=$TOKEN3")
+    eq "input events" "$J" '{"seq":4,"ev":["next","prev","select","back"]}'
+    J=$(curl -s -m 5 "http://127.0.0.1:$PORT3/input?since=3&t=$TOKEN3")
+    eq "input since" "$J" '{"seq":4,"ev":["back"]}'
+    eq "input needs token" "$(code "http://127.0.0.1:$PORT3/input?since=0")" 403
+    eq "probe key" "$(code -X POST -d k=77 "http://127.0.0.1:$PORT3/probe?t=$TOKEN3")" 204
+    eq "probe bad" "$(code -X POST -d k=abc "http://127.0.0.1:$PORT3/probe?t=$TOKEN3")" 400
+    wait $WP 2>/dev/null
+    grep -q "ls $D/in\|--- ls $D/in" "$D/probe.log" && ok || bad "probe: no device list"
+    grep -q "^event0$" "$D/probe.log" && ok || bad "probe: event0 not listed"
+    grep -q "ev dev=0 type=2 code=8 value=1" "$D/probe.log" && ok || bad "probe: raw event not logged"
+    grep -q "dom keydown keyCode=77" "$D/probe.log" && ok || bad "probe: dom key not logged"
+    kill $PID 2>/dev/null; wait $PID 2>/dev/null; PID=""
+fi
 # idle timeout
 "$BIN" --www "$WWW" --status "$D/status" --req "$D/req2" --port-file "$D/port2" --idle 1 &
 PID=$!

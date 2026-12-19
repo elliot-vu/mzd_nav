@@ -229,6 +229,17 @@ pkg_preflight() { # optional pkg_<id>_preflight
 }
 
 # --- Home page (full-screen UI): wait for open-<id> -> package menu; back returns here; helper/opera death -> classic.
+ui_ask_wait() { # wait for yes (rc 0) / no or page death (rc 1); 120 s without an answer = no
+    _aw=$(date +%s)
+    while :; do
+        if ui_req_take; then
+            case "$REQ" in yes) return 0 ;; no|back) return 1 ;; exit) exit 0 ;; esac
+        fi
+        kill -0 "$UI_HELPER" 2>/dev/null || { ui_stop; return 1; }
+        [ $(( $(date +%s) - _aw )) -lt 120 ] || return 1
+        ui_sleep
+    done
+}
 ui_home() { # pkg_snapshot already ran in ui_start
     _hm=$(date +%s)
     while :; do
@@ -248,7 +259,24 @@ ui_home() { # pkg_snapshot already ran in ui_start
                             break
                         fi
                         pkg_snapshot; break ;;
-                    *) log "UI: request '$REQ' dropped (home: only open-<id>/exit are accepted)" ;;
+                    reboot)
+                        if [ -f "$RB_FLAG" ]; then
+                            UI_STATE=ask; UI_ASKH="Reboot now?"; UI_ASKY="Reboot"; UI_ASKN="Not now"
+                            UI_MSG="The car restarts and the installed changes take effect. Save anything you need first."; ui_write
+                            if ui_ask_wait; then
+                                log "UI: reboot now confirmed at home"
+                                cleanup; sync; rm -f "$RB_FLAG" 2>/dev/null
+                                reboot || fail "Reboot failed"
+                                exit 0
+                            fi
+                            UI_ASKH=""; UI_ASKY=""; UI_ASKN=""; UI_MSG=""
+                            [ "$UI_MODE" = 1 ] || return 0
+                        else
+                            log "UI: request 'reboot' dropped (no reboot pending)"
+                        fi
+                        break ;;
+                    later) log "UI: request 'later' ignored at home"; break ;;
+                    *) log "UI: request '$REQ' dropped (home: only open-<id>/reboot/exit are accepted)" ;;
                 esac
             fi
             if ! kill -0 "$UI_HELPER" 2>/dev/null || ! kill -0 "$UI_OPERA" 2>/dev/null; then

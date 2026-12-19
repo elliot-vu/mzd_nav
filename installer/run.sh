@@ -116,6 +116,7 @@ fi
 # Run log: package "nav" keeps logs/<mode>.log; any other package logs/<id>-<mode>.log.
 if [ "$PKG_ID" = nav ]; then RUNLOG="$MYDIR/logs/${MODE}.log"; else RUNLOG="$MYDIR/logs/${PKG_ID}-${MODE}.log"; fi
 ( : >> "$RUNLOG" ) 2>/dev/null || RUNLOG="/tmp/hud-installer-${PKG_ID}-${MODE}.log"
+exec 5>&1 6>&2
 exec >> "$RUNLOG" 2>&1
 upt; START_UP=$UPT; UI_STARTED=$(date '+%H:%M:%S' 2>/dev/null)
 ts7; log "=== $MODE START $TS7 up=${UPT}s ==="
@@ -148,7 +149,7 @@ UI_STATE=done; UI_STEPI=9
 UI_MSG=$(ui_clean "${DONE_NOTE} You can remove the USB drive.")
 progress 100 "$DONE_LBL complete"
 if ! pkg_needs_reboot "$MODE"; then
-    # Package declared no reboot for this action: Done page with an Exit button only (no countdown).
+    # Package declared no reboot for this action: Done page with an Exit button only.
     if [ "$UI_MODE" = 1 ]; then
         UI_COUNT=0; ui_write
         _rn=120
@@ -169,25 +170,45 @@ if ! pkg_needs_reboot "$MODE"; then
     sync
     exit 0
 fi
+# The action needs a reboot: remember it (survives re-running run.sh; /tmp is cleared by the reboot itself).
+: > "$RB_FLAG" 2>/dev/null || :
+LATER=0
 if [ "$UI_MODE" = 1 ]; then
-    # Page shows "Rebooting in N s" + Reboot now; the reboot itself is still required.
-    _rn=10
-    while [ "$_rn" -gt 0 ]; do
-        UI_COUNT=$_rn; ui_write
-        if ui_req_take && [ "$REQ" = reboot ]; then break; fi
-        kill -0 "$UI_HELPER" 2>/dev/null || break
+    # Done page: "Reboot now" (default) / "Reboot later". No countdown, nothing reboots by itself.
+    UI_COUNT=0; UI_MSG=$(ui_clean "${DONE_NOTE} Changes take effect only after a reboot."); ui_write
+    while :; do
+        if ui_req_take; then
+            [ "$REQ" != reboot ] || break
+            [ "$REQ" != later ] || { LATER=1; break; }
+            [ "$REQ" != exit ] || { LATER=1; break; }
+        fi
+        kill -0 "$UI_HELPER" 2>/dev/null || { LATER=2; break; }
         sleep 1
-        _rn=$((_rn - 1))
     done
-    UI_COUNT=0; ui_write
 else
     message "$DONE_LBL complete!$DONE_NOTE\nYou can remove the USB drive.\nRebooting in 5 seconds..."
     sleep 5
     killall -q jci-dialog 2>/dev/null || :
 fi
+if [ "$LATER" = 1 ] && [ "$REQ" = later ]; then
+    # Reboot later: finish ALL cleanup of this action (sync, remount ro, lock release, log END already written), then
+    # start a FRESH run.sh (same pid, same UI) at the home page, so the next action runs with clean state.
+    log "Reboot later chosen (reboot pending flag kept)"
+    KEEP_UI=1; cleanup; ROOT_CHANGED=0; LOCKED=0; sync
+    HUD_UI_RESUME=1; HUD_UI_DIR=$UI_DIR; HUD_UI_HELPER=$UI_HELPER; HUD_UI_OPERA=$UI_OPERA; HUD_UI_GUARD=$UI_GUARD
+    export HUD_UI_RESUME HUD_UI_DIR HUD_UI_HELPER HUD_UI_OPERA HUD_UI_GUARD
+    trap '' 0
+    exec sh "$SELF" </dev/null >&5 2>&6
+fi
+if [ "$LATER" != 0 ]; then
+    # Exit from the Done page, or the page died: leave without rebooting (flag stays; next run offers the reboot).
+    cleanup; ROOT_CHANGED=0; LOCKED=0; sync
+    exit 0
+fi
 cleanup
 ROOT_CHANGED=0
 LOCKED=0
 sync
+rm -f "$RB_FLAG" 2>/dev/null
 reboot || fail "Reboot failed"
 exit 0

@@ -39,7 +39,7 @@ ui_popup_text() { # current state from the UI status file -> kind|text (kind: me
         menu|home) echo "menu|Installer is waiting for your choice." ;;
         running) case "$_pp" in ''|*[!0-9]*) _pp=0 ;; esac
                  echo "run|$_pv: ${_pp}% $_pst" ;;
-        done) case "$_pa" in logs) echo "done|Logs saved." ;; *) echo "done|$_pv complete, rebooting..." ;; esac ;;
+        done) case "$_pa" in logs) echo "done|Logs saved." ;; *) echo "done|$_pv complete. Reboot to apply." ;; esac ;;
         *) return 1 ;;
     esac
 }
@@ -146,7 +146,7 @@ ui_req_take() { # consume the request file written by the helper; REQ = its word
     [ -n "$UI_REQ" ] && [ -f "$UI_REQ" ] || return 1
     REQ=$(cat "$UI_REQ" 2>/dev/null); rm -f "$UI_REQ"
     case "$REQ" in
-        install|update|uninstall|logs|reboot|exit|yes|no|back) return 0 ;;
+        install|update|uninstall|logs|reboot|later|exit|yes|no|back) return 0 ;;
         open-*) _ri=${REQ#open-}
                 case "$_ri" in ''|*[!a-z0-9]*) return 1 ;; esac
                 [ "${#_ri}" -le 12 ] && return 0 ;;
@@ -166,6 +166,17 @@ ui_wait_req() { # ui_wait_req <word> <max seconds>: wait for that page request (
 ui_start() {
     _uk=$UI_STATUS
     [ "${HUD_NO_UI:-0}" != 1 ] || return 1
+    # Hand-over from the previous action ("Reboot later"): the same page/helper/opera keep running, this fresh process
+    # (clean globals) just adopts them. Anything dead -> normal start below.
+    if [ "${HUD_UI_RESUME:-}" = 1 ] && [ -n "${HUD_UI_DIR:-}" ] && [ -d "$HUD_UI_DIR" ] && kill -0 "${HUD_UI_HELPER:-0}" 2>/dev/null && kill -0 "${HUD_UI_OPERA:-0}" 2>/dev/null; then
+        UI_DIR=$HUD_UI_DIR; UI_STATUS="$UI_DIR/status"; UI_REQ="$UI_DIR/req"; UI_LOG="$UI_DIR/tail.log"
+        UI_HELPER=$HUD_UI_HELPER; UI_OPERA=$HUD_UI_OPERA; UI_GUARD=${HUD_UI_GUARD:-}; UI_MODE=1
+        HUD_UI_RESUME=""; unset HUD_UI_RESUME HUD_UI_DIR HUD_UI_HELPER HUD_UI_OPERA HUD_UI_GUARD
+        rm -f "$UI_REQ" 2>/dev/null
+        UI_STATE=home; FEATURE=""; UI_FEATS=$(pkg_ids_joined); pkg_snapshot; ui_write
+        log "UI: resumed after previous action"
+        return 0
+    fi
     [ -x /jci/opera/opera ] && [ -d /jci/opera/opera_home ] && [ -x /usr/bin/dbus-send ] || return 1
     [ -S "/tmp/${WAYLAND_DISPLAY:-wayland-0}" ] || return 1
     for _uf in installer_ui ui_index.html ui.css ui.js; do
@@ -180,7 +191,7 @@ ui_start() {
     : > "$UI_LOG"
     UI_STATE=home; FEATURE=""; UI_FEATS=$(pkg_ids_joined); pkg_snapshot; ui_write
     "$UI_DIR/installer_ui" --www "$UI_DIR/www" --status "$UI_STATUS" --req "$UI_REQ" --log "$UI_LOG" \
-        --port-file "$UI_DIR/port" --idle 900 > "$UI_DIR/helper.log" 2>&1 &
+        --port-file "$UI_DIR/port" --probe "$MYDIR/logs/input-probe.log" --idle 900 > "$UI_DIR/helper.log" 2>&1 &
     UI_HELPER=$!
     _un=0
     while [ ! -s "$UI_DIR/port" ] && [ "$_un" -lt 15 ]; do ui_sleep; _un=$((_un + 1)); kill -0 "$UI_HELPER" 2>/dev/null || break; done
