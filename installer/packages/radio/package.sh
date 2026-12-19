@@ -2,7 +2,7 @@
 # Loaded by the package framework. The stock UIA library is only read for verification.
 radio_paths() {
     RADIO_LIBRARY=/jci/mmui/uia/libjciuiasystem.so
-    RADIO_STOCK_SHA=32431c6b74c8ba531fcc10c50748075416e0f7dc1a3f903f182d816a0f3f5fc2
+    RADIO_VBS_CLIENT=/jci/lib/libjcivbsamclient.so
     RADIO_DIR=/data_persist/radio-autoplay
     RADIO_PAYLOAD=lib/libno_radio_autoplay.so
     RADIO_HOOK="$RADIO_DIR/libno_radio_autoplay.so"
@@ -10,16 +10,22 @@ radio_paths() {
     RADIO_OPT_ACTIVE=/data_persist/cmu-service-trim/active
 }
 
-radio_sha() {
-    local result
-    if command -v sha256sum >/dev/null 2>&1; then
-        result=$(sha256sum "$1") || return 1
-        printf '%s\n' "${result%% *}"
-    else
-        # Stock CMU 74 provides OpenSSL but no sha256sum applet.
-        result=$(/usr/bin/openssl dgst -sha256 "$1") || return 1
-        printf '%s\n' "${result##* }"
-    fi
+radio_arm_library() {
+    # ELF magic, 32-bit little endian, current version, ET_DYN and EM_ARM.
+    od -A n -v -t u1 -N 20 "$1" 2>/dev/null | awk '
+        { for (i=1; i<=NF; i++) b[++n]=$i }
+        END { exit !(n==20 && b[1]==127 && b[2]==69 && b[3]==76 && b[4]==70 &&
+            b[5]==1 && b[6]==1 && b[7]==1 && b[17]==3 && b[18]==0 && b[19]==40 && b[20]==0) }
+    '
+}
+
+radio_vbs_capable() {
+    local library
+    for library in "$RADIO_LIBRARY" "$RADIO_VBS_CLIENT"; do
+        [ -r "$library" ] && radio_arm_library "$library" &&
+            LC_ALL=C grep -aFq VBS_AM_LastModeStatus_enable "$library" &&
+            LC_ALL=C grep -aFq VBS_AM_GetLastMode "$library" || return 1
+    done
 }
 
 radio_edit_conf() {
@@ -94,9 +100,7 @@ pkg_radio_preflight() {
     local conf source optimizer_state
     radio_paths
     if [ "$MODE" != uninstall ]; then
-        [ -f "$RADIO_LIBRARY" ] && [ ! -L "$RADIO_LIBRARY" ] &&
-            [ "$(radio_sha "$RADIO_LIBRARY")" = "$RADIO_STOCK_SHA" ] ||
-            fail "Radio Autoplay requires the stock CMU 74.00.324A ADR MMUI System library"
+        radio_vbs_capable || fail "Radio Autoplay requires ARM MMUI and the VBS Last Mode API"
         pkg_check_dir "$APP" "$RADIO_PAYLOAD" || fail "Radio Autoplay payload verification failed: $PKG_ERR"
     fi
     [ ! -L "$RADIO_DIR" ] && [ ! -L "$RADIO_HOOK" ] &&

@@ -10,6 +10,7 @@ trap 'rm -rf "$TESTDIR"' EXIT
 
 APP="$TESTDIR/app"
 RADIO_LIBRARY="$TESTDIR/libjciuiasystem.so"
+RADIO_VBS_CLIENT="$TESTDIR/libjcivbsamclient.so"
 RADIO_DIR="$TESTDIR/radio"
 RADIO_HOOK="$RADIO_DIR/libno_radio_autoplay.so"
 RADIO_PAYLOAD=lib/libno_radio_autoplay.so
@@ -19,10 +20,17 @@ FAVORITE=/data_persist/health_svc/libsyshealth_favorite.so
 RADIO_NORMAL="$RADIO_CONF_DIR/sm.conf"
 RADIO_WCP="$RADIO_CONF_DIR/sm_WCP.conf"
 mkdir -p "$APP/lib" "$RADIO_CONF_DIR"
-printf stock > "$RADIO_LIBRARY"
-printf preload > "$APP/$RADIO_PAYLOAD"
-RADIO_STOCK_SHA=$(radio_sha "$RADIO_LIBRARY")
-HOOK_SHA=$(radio_sha "$APP/$RADIO_PAYLOAD")
+arm_header() {
+    printf '\177ELF\001\001\001\000\000\000\000\000\000\000\000\000\003\000\050\000'
+}
+{
+    arm_header
+    printf '\000VBS_AM_GetLastMode\000VBS_AM_LastModeStatus_enable\000'
+} > "$TESTDIR/stock"
+cp "$TESTDIR/stock" "$RADIO_LIBRARY"
+cp "$TESTDIR/stock" "$RADIO_VBS_CLIENT"
+printf preload > "$TESTDIR/hook"
+cp "$TESTDIR/hook" "$APP/$RADIO_PAYLOAD"
 cat > "$RADIO_NORMAL" <<'CONF'
 <services>
     <service name="jciMMUI" path="/jci/mmui/svcjcimmui.so">
@@ -46,7 +54,7 @@ log() { :; }
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 pkg_check_dir() {
     PKG_ERR="wrong hash"
-    [ "$(radio_sha "$1/$2")" = "$HOOK_SHA" ]
+    cmp -s "$1/$2" "$TESTDIR/hook"
 }
 install_file() { cp "$APP/$1" "$2"; }
 
@@ -76,6 +84,11 @@ cmp "$RADIO_NORMAL" "$TESTDIR/normal.stock"
 [ ! -e "$RADIO_HOOK" ]
 printf preload > "$APP/$RADIO_PAYLOAD"
 
+# An ARM ELF without the VBS startup API is also unsupported.
+arm_header > "$RADIO_VBS_CLIENT"
+expect_failure install
+cp "$TESTDIR/stock" "$RADIO_VBS_CLIENT"
+
 # An older installer without a shared transaction must refuse an active optimizer.
 mkdir -p "$RADIO_OPT_ACTIVE"
 expect_failure install
@@ -95,13 +108,15 @@ cp "$TESTDIR/wcp.stock" "$RADIO_WCP"
 : > "$TESTDIR/optimizer.trace"
 run install
 [ "$(cat "$TESTDIR/optimizer.trace")" = "$(printf 'preflight\nbegin\ncommit\n')" ]
-[ "$(radio_sha "$RADIO_HOOK")" = "$HOOK_SHA" ]
+cmp "$RADIO_HOOK" "$TESTDIR/hook"
 [ "$(count_hook "$RADIO_NORMAL")" -eq 1 ]
 [ "$(count_hook "$RADIO_WCP")" -eq 1 ]
-[ "$(radio_sha "$RADIO_LIBRARY")" = "$RADIO_STOCK_SHA" ]
+cmp "$RADIO_LIBRARY" "$TESTDIR/stock"
 grep -qF "env_value=\"$RADIO_HOOK /extra.so:$FAVORITE\"" "$RADIO_WCP"
 grep -qF 'env_value="/other.so"' "$RADIO_NORMAL"
+printf 'old preload' > "$RADIO_HOOK"
 run update
+cmp "$RADIO_HOOK" "$TESTDIR/hook"
 [ "$(count_hook "$RADIO_NORMAL")" -eq 1 ]
 [ "$(count_hook "$RADIO_WCP")" -eq 1 ]
 
@@ -148,8 +163,6 @@ run uninstall
     set +u
     MYDIR="$ROOT/installer"
     . "$MYDIR/lib/packages.sh"
-    # Supply the supported firmware identity without reading the host's /jci.
-    pkg_fw_ok() { [ -z "$1" ] || [ "$1" = MAZ_CMU-150_74.00.324 ]; }
     pkg_scan
     pkg_valid radio
     pkg_open radio

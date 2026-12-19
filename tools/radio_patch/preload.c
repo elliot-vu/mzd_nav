@@ -1,145 +1,135 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
-#include <elf.h>
-#include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <string.h>
-#include <sys/mman.h>
 #include <unistd.h>
 
-#define STOCK_UIA "/jci/mmui/uia/libjciuiasystem.so"
-
-enum {
-    STOCK_OPEN = 0xcb18,
-    STOCK_TEXT_END = 0x6f79c,
-};
-
-struct patch_region {
-    unsigned int offset;
-    size_t length;
-    const char *stock;
-    const char *replacement;
-};
-
-#include "patch_data.h"
-
-#define REGION_COUNT (sizeof(patch_regions) / sizeof(patch_regions[0]))
+#define MMUI_SYSTEM "libjciuiasystem.so"
+#define VBS_CLIENT "/jci/lib/libjcivbsamclient.so"
 #define DIAG(text) ((void)write(STDERR_FILENO, "radio-autoplay: " text "\n", sizeof("radio-autoplay: " text "\n") - 1))
 
-static pthread_once_t resolver_once = PTHREAD_ONCE_INIT;
-static pthread_mutex_t patch_lock = PTHREAD_MUTEX_INITIALIZER;
-static void *(*stock_dlopen)(const char *, int);
+// ABI of the exported VBS client and the LastModeStatus signal subscriber.
+typedef void (*last_mode_cb)(void *, uint8_t, const char *, const char *, const char *,
+                            const char *, uint8_t, uint8_t, uint8_t, void *);
+typedef void (*get_mode_cb)(void *, uint8_t, void *);
+typedef int (*enable_fn)(void *, int, last_mode_cb, void *);
+typedef int (*get_mode_fn)(void *, get_mode_cb, void *);
 
-static void resolve_dlopen(void)
-{
-    stock_dlopen = (void *(*)(const char *, int))dlsym(RTLD_NEXT, "dlopen");
-}
+enum restore_state { BEFORE_REQUEST, WAITING_STATUS, RESTORE_SEEN };
 
-static int has_stock_text_layout(const unsigned char *image)
-{
-    const Elf32_Ehdr *eh = (const Elf32_Ehdr *)image;
-    if (memcmp(eh->e_ident, ELFMAG, SELFMAG) || eh->e_ident[EI_CLASS] != ELFCLASS32 ||
-        eh->e_ident[EI_DATA] != ELFDATA2LSB || eh->e_type != ET_DYN || eh->e_machine != EM_ARM ||
-        eh->e_phentsize != sizeof(Elf32_Phdr) || eh->e_phnum != 4 ||
-        eh->e_phoff != sizeof(Elf32_Ehdr))
-        return 0;
+static pthread_mutex_t state_lock = PTHREAD_MUTEX_INITIALIZER;
+static void *mmui_connection;
+static last_mode_cb mmui_callback;
+static int mmui_subscribed;
+static enum restore_state startup;
 
-    const Elf32_Phdr *ph = (const Elf32_Phdr *)(image + eh->e_phoff);
-    return ph->p_type == PT_LOAD && ph->p_flags == (PF_R | PF_X) &&
-           ph->p_offset == 0 && ph->p_vaddr == 0 &&
-           ph->p_filesz == STOCK_TEXT_END && ph->p_memsz == STOCK_TEXT_END;
-}
-
-static void copy_regions(unsigned char *image, int use_replacement)
-{
-    size_t i;
-    for (i = 0; i < REGION_COUNT; ++i) {
-        const struct patch_region *region = &patch_regions[i];
-        char *target = (char *)image + region->offset;
-        memcpy(target, use_replacement ? region->replacement : region->stock, region->length);
-        __builtin___clear_cache(target, target + region->length);
-    }
-}
-
-static void patch_loaded_uia(void *handle)
+static int is_mmui_callback(const void *callback)
 {
     Dl_info info;
-    void *open_entry = dlsym(handle, "UIA_SYSTEM_Open");
-    if (!open_entry || !dladdr(open_entry, &info) || !info.dli_fbase ||
-        !info.dli_fname || strcmp(info.dli_fname, STOCK_UIA) ||
-        (uintptr_t)open_entry - (uintptr_t)info.dli_fbase != STOCK_OPEN ||
-        !has_stock_text_layout(info.dli_fbase)) {
-        DIAG("stock UIA layout mismatch");
-        return;
-    }
+    if (!callback || !dladdr(callback, &info) || !info.dli_fname)
+        return 0;
+    const char *basename = strrchr(info.dli_fname, '/');
+    return strcmp(basename ? basename + 1 : info.dli_fname, MMUI_SYSTEM) == 0;
+}
 
-    unsigned char *image = info.dli_fbase;
-    int is_stock = 1;
-    int is_patched = 1;
-    size_t i;
-    for (i = 0; i < REGION_COUNT; ++i) {
-        const struct patch_region *region = &patch_regions[i];
-        const unsigned char *target = image + region->offset;
-        is_stock &= memcmp(target, region->stock, region->length) == 0;
-        is_patched &= memcmp(target, region->replacement, region->length) == 0;
+static void *resolve_vbs(const char *symbol)
+{
+    // MMUI can load UIAs with RTLD_LOCAL; RTLD_NEXT alone misses those dependencies.
+    void *handle = dlopen(VBS_CLIENT, RTLD_LAZY | RTLD_NOLOAD);
+    if (handle) {
+        void *function = dlsym(handle, symbol);
+        dlclose(handle);
+        if (function)
+            return function;
     }
-    if (is_patched)
-        return;
-    if (!is_stock) {
-        DIAG("stock UIA instruction mismatch");
-        return;
-    }
+    return dlsym(RTLD_NEXT, symbol);
+}
 
-    long page_size = sysconf(_SC_PAGESIZE);
-    if (page_size <= 0) {
-        DIAG("cannot determine page size");
-        return;
-    }
+static int is_radio(const char *source)
+{
+    // These are VBS source names, prior to translation to MMUI application IDs.
+    return strcmp(source, "AM") == 0 || strcmp(source, "FM") == 0 ||
+           strcmp(source, "DAB") == 0 || strcmp(source, "XM") == 0;
+}
 
-    const struct patch_region *first = &patch_regions[0];
-    const struct patch_region *last = &patch_regions[REGION_COUNT - 1];
-    uintptr_t start = (uintptr_t)image + first->offset;
-    uintptr_t end = (uintptr_t)image + last->offset + last->length;
-    start -= start % (uintptr_t)page_size;
-    end += ((uintptr_t)page_size - end % (uintptr_t)page_size) % (uintptr_t)page_size;
-    void *pages = (void *)start;
-    size_t length = end - start;
-    // Keep executable permission until the original protection is restored.
-    // The stock loader has not called UIA_SYSTEM_Open for this handle yet.
-    if (mprotect(pages, length, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
-        DIAG("cannot enable writes to UIA code");
-        return;
-    }
+static void last_mode_status(void *connection, uint8_t status, const char *active,
+                             const char *previous, const char *broadcast, const char *current,
+                             uint8_t first, uint8_t second, uint8_t third, void *user_data)
+{
+    pthread_mutex_lock(&state_lock);
+    last_mode_cb callback = mmui_callback;
+    int restore = startup == WAITING_STATUS && connection == mmui_connection &&
+                  active && previous && broadcast && current;
+    if (restore)
+        startup = RESTORE_SEEN;
+    pthread_mutex_unlock(&state_lock);
 
-    copy_regions(image, 1);
-    if (mprotect(pages, length, PROT_READ | PROT_EXEC) != 0) {
-        copy_regions(image, 0);
-        if (mprotect(pages, length, PROT_READ | PROT_EXEC) != 0)
-            DIAG("stock instructions restored but UIA mapping protection restore failed");
-        else
-            DIAG("UIA protection restore failed, stock instructions restored");
-        return;
+    if (restore && is_radio(active)) {
+        active = "NONE";
+        DIAG("suppressed radio in startup LastModeStatus");
     }
-    DIAG("applied to loaded MMUI System");
+    callback(connection, status, active, previous, broadcast, current,
+             first, second, third, user_data);
 }
 
 __attribute__((visibility("default")))
-void *dlopen(const char *filename, int flags)
+int VBS_AM_LastModeStatus_enable(void *connection, int enable, last_mode_cb callback, void *data)
 {
-    pthread_once(&resolver_once, resolve_dlopen);
-    if (!stock_dlopen) {
-        DIAG("cannot resolve stock dlopen");
-        return NULL;
+    enable_fn stock_enable = (enable_fn)resolve_vbs("VBS_AM_LastModeStatus_enable");
+    if (!stock_enable) {
+        DIAG("cannot resolve VBS_AM_LastModeStatus_enable");
+        return -1;
     }
 
-    void *handle = stock_dlopen(filename, flags);
-    if (handle && filename && strcmp(filename, STOCK_UIA) == 0) {
-        int saved_errno = errno;
-        pthread_mutex_lock(&patch_lock);
-        patch_loaded_uia(handle);
-        pthread_mutex_unlock(&patch_lock);
-        errno = saved_errno;
+    int wrap = 0;
+    if (connection && enable == 1 && is_mmui_callback((const void *)callback)) {
+        pthread_mutex_lock(&state_lock);
+        if (!mmui_callback || (mmui_callback == callback && mmui_connection == connection)) {
+            mmui_connection = connection;
+            mmui_callback = callback;
+            wrap = 1;
+        }
+        pthread_mutex_unlock(&state_lock);
     }
-    return handle;
+
+    int result = stock_enable(connection, enable, wrap ? last_mode_status : callback, data);
+    if (result == 0) {
+        pthread_mutex_lock(&state_lock);
+        if (connection && connection == mmui_connection) {
+            mmui_subscribed = wrap;
+            if (!wrap && startup == WAITING_STATUS)
+                startup = BEFORE_REQUEST;
+        }
+        pthread_mutex_unlock(&state_lock);
+    }
+    return result;
+}
+
+__attribute__((visibility("default")))
+int VBS_AM_GetLastMode(void *connection, get_mode_cb callback, void *data)
+{
+    get_mode_fn stock_get = (get_mode_fn)resolve_vbs("VBS_AM_GetLastMode");
+    if (!stock_get) {
+        DIAG("cannot resolve VBS_AM_GetLastMode");
+        return -1;
+    }
+
+    int arm = 0;
+    if (is_mmui_callback((const void *)callback)) {
+        pthread_mutex_lock(&state_lock);
+        arm = mmui_subscribed && connection == mmui_connection && startup == BEFORE_REQUEST;
+        if (arm)
+            startup = WAITING_STATUS;
+        pthread_mutex_unlock(&state_lock);
+    }
+
+    int result = stock_get(connection, callback, data);
+    if (arm && result != 0) {
+        pthread_mutex_lock(&state_lock);
+        if (startup == WAITING_STATUS)
+            startup = BEFORE_REQUEST;
+        pthread_mutex_unlock(&state_lock);
+    }
+    return result;
 }
