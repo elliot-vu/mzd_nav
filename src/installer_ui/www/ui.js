@@ -1,4 +1,6 @@
-/* Installer page logic. ES5, no libraries. Polls GET /status every second, posts POST /action. */
+/* Installer page logic. ES5, no libraries. Polls GET /status (200 ms while a request is in flight, 1 s when idle),
+   posts POST /action, long-polls GET /input for commander turns. A package's menu is drawn from the home data
+   (features[] carries actions/labels) the moment its row is chosen; the shell's confirmation only releases actions. */
 (function () {
     'use strict';
     var root = document.getElementById('iu');
@@ -8,14 +10,14 @@
     var lastStepi = -1, lastStepAct = '', stepSince = 0;
     var feats = [], hf = 0, hoff = 0, pendTo = '', PAGE = 4, hrow = [];
     var ready = false, errHold = false, started = false, runAt = 0, PEND_MS = 20000;
-    var rbp = 0, sel = '', held = '', outq = [], sending = false, sendAt = 0;
+    var rbp = 0, sel = '', held = '', outq = [], sending = false, sendAt = 0, md = null, pgen = 0, pbusy = false;
 
     function esc(t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-    function xhr(method, path, body, cb) {
+    function xhr(method, path, body, cb, tmo) {
         var x = new XMLHttpRequest(), done = false;
         function fin(ok, text, code) { if (done) { return; } done = true; if (cb) { cb(ok, text, code); } }
         try {
-            x.open(method, path + (path.indexOf('?') < 0 ? '?' : '&') + 't=' + T, true); x.timeout = 4000;
+            x.open(method, path + (path.indexOf('?') < 0 ? '?' : '&') + 't=' + T, true); x.timeout = tmo || 4000;
             if (body) { x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded'); }
             x.onreadystatechange = function () { if (x.readyState === 4) { fin(x.status >= 200 && x.status < 300, x.responseText, x.status); } };
             x.ontimeout = function () { fin(false, '', 0); }; x.onerror = function () { fin(false, '', 0); };
@@ -49,8 +51,8 @@
     // Menu cards = the open package's declared actions, in that order.
     var CARD = { install: 'c-install', uninstall: 'c-uninstall', logs: 'c-logs' }, cardKey = null, cardEls = [];
     function layoutCards() {
-        var a = (st && st.pkg && st.pkg.actions && st.pkg.actions.length) ? st.pkg.actions : ['install', 'uninstall', 'logs'], k, key = a.join(' '), id, el;
-        if (key === cardKey) { return; }
+        var a = (md && md.actions && md.actions.length) ? md.actions : ['install', 'uninstall', 'logs'], k, key = a.join(' '), id, el;
+        if (key === cardKey) { return false; }
         cardKey = key; cardEls = [];
         for (id in CARD) { if (CARD.hasOwnProperty(id)) { setCls(CARD[id], 'iu-card hide'); } }
         for (k = 0; k < a.length; k++) {
@@ -58,6 +60,30 @@
             el = $(CARD[a[k]]); el.style.left = (36 + 248 * cardEls.length) + 'px';
             setCls(CARD[a[k]], 'iu-card'); cardEls.push(el);
         }
+        return true;
+    }
+    // Menu data of a package: from its home row (instant, before the shell opened it) or from the shell's menu status.
+    function featBy(id) { var i; for (i = 0; i < feats.length; i++) { if (feats[i].id === id) { return feats[i]; } } return null; }
+    function menuOf(f, pk, inst, ver) {
+        f = f || {}; pk = pk || f;
+        return { title: f.title || '', desc: f.desc || '', installed: inst ? 1 : 0, version: ver || '', actions: pk.actions || [],
+            install_desc: pk.install_desc || '', uninstall_desc: pk.uninstall_desc || '', logs_desc: pk.logs_desc || '', confirm: pk.confirm || '' };
+    }
+    function drawMenu(m) {
+        md = m;
+        if (m.title) { setTxt('iu-name', esc(m.title)); setTxt('iu-sub', esc(m.desc)); }
+        if (layoutCards() && screen === 'menu') { setFocus(fi); }
+        setTxt('t-install', m.installed ? 'Update' : 'Install');
+        setTxt('d-install', esc(m.installed ? 'Update to the version on this USB drive' : (m.install_desc || 'Install this package')));
+        setTxt('d-uninstall', esc(m.uninstall_desc || 'Remove everything this package installed'));
+        setTxt('d-logs', esc(m.logs_desc || 'Copy diagnostics to the USB drive'));
+        setTxt('cf-h', esc('Uninstall ' + (m.title || 'package') + '?'));
+        setTxt('cf-p', esc(m.confirm || 'This removes everything this package installed.'));
+        pill(m.installed ? 'green' : '', (m.installed ? 'Installed' : 'Not installed') + (m.version ? ' \u00b7 ' + m.version : ''));
+    }
+    function drawHome() {
+        setTxt('iu-name', 'Mazda Installer'); setTxt('iu-sub', 'Features');
+        if (rbp) { pill('yellow', 'Reboot required'); } else { pill('', feats.length + (feats.length === 1 ? ' feature' : ' features')); }
     }
     function rebootFor(a) {
         var r = st && st.pkg && st.pkg.reboot, i;
@@ -79,7 +105,7 @@
                 hrow[k].el.innerHTML = f ? '<span class="rd"></span><span class="rt">' + esc(f.title) + '</span><span class="rc">' + esc(f.desc) + '</span><span class="rs">' + esc(f.status) + '</span>' : '';
             }
             if (hrow[k].cls !== cls) { hrow[k].cls = cls; hrow[k].el.className = cls; }
-            if (f) { hrow[k].el.setAttribute('data-i', String(i)); hrow[k].el.setAttribute('data-act', 'open'); }
+            if (f && hrow[k].i !== i) { hrow[k].i = i; hrow[k].el.setAttribute('data-i', String(i)); hrow[k].el.setAttribute('data-act', 'open'); }
         }
         d = feats.length > PAGE ? ' \u00b7 ' + (hoff + 1) + '-' + Math.min(hoff + PAGE, feats.length) + ' of ' + feats.length : '';
         setTxt('h-hint', esc(rbp ? 'Reboot required: installed changes apply after a reboot' + d : 'Turn the knob or tap to choose, press to confirm' + d));
@@ -95,33 +121,41 @@
         renderHome();
     }
     function setFocus(n) {
-        var i;
+        var i, c;
         if (screen === 'home') { homeFocus(n); return; }
         items = focusables();
         if (!items.length) { return; }
         fi = (n + items.length) % items.length;
-        for (i = 0; i < items.length; i++) { items[i].className = items[i].className.replace(/ ?focus/g, '') + (i === fi ? ' focus' : ''); }
+        for (i = 0; i < items.length; i++) {   // only the two items whose focus changed are written
+            c = items[i].className.replace(/ ?focus/g, '') + (i === fi ? ' focus' : '');
+            if (items[i].className !== c) { items[i].className = c; }
+        }
     }
     function show(name, focus) {
-        var k;
+        var k, was = screen;
         if (screen === name) { return; }
         screen = name;
-        for (k in SCR) { if (SCR.hasOwnProperty(k)) { $(SCR[k]).className = 'iu-scr' + (k === name ? ' on' : ''); } }
+        for (k in SCR) { if (SCR.hasOwnProperty(k)) { setCls(SCR[k], 'iu-scr' + (k === name ? ' on' : '')); } }
         setFocus(focus || 0);
+        if ((was === 'prog' || was === 'wait' || was === '') && name !== 'prog' && name !== 'wait') { setTimeout(inputLoop, 0); }   // the knob is not read on prog/wait
     }
     function pill(cls, txt) { setCls('iu-pill', 'iu-pill ' + cls); setTxt('iu-pilltxt', esc(txt)); }
 
     function act(a) {
         if (a.indexOf('open-') === 0) {
+            // instant: the whole menu (cards, labels, pill, header) comes from the row's data; the shell catches up behind it
             pendTo = 'menu'; pendingAt = new Date().getTime(); sel = a.substr(5); held = '';
+            var f = featBy(sel);
+            drawMenu(menuOf(f, null, f && f.on, f && f.version));
             show('menu', 0);
-            send(a);
+            send(a); kick();
             return;
         }
         if (a === 'back') {
             pendTo = 'home'; pendingAt = new Date().getTime();
+            drawHome();
             show('home', hf); held = '';
-            send('back');
+            send('back'); kick();
             return;
         }
         if (a === 'confirm') { show('confirm', 0); return; }
@@ -133,16 +167,17 @@
             renderProg({ state: 'running', action: a, pct: 0, step: 'Starting…', msg: '', steps: [], stepi: 0, log_tail: [] });
             // the shell only accepts menu actions once it is IN this package's menu: hold the action until the status says so
             if (st && st.state === 'menu' && st.feature === sel) { send(a); } else { held = a; }
+            kick();
             return;
         }
         if (a === 'later') {
             // "Reboot later": the shell finishes its cleanup (a few seconds) and starts a fresh run at home; keep the Done page until then
             pendTo = 'home'; pendingAt = new Date().getTime(); pending = 0; errHold = false; started = false; held = '';
-            send('later');
+            send('later'); kick();
             return;
         }
-        if (a === 'yes' || a === 'no') { send(a); return; }
-        if (a === 'reboot' || a === 'exit') { send(a); }
+        if (a === 'yes' || a === 'no') { send(a); kick(); return; }
+        if (a === 'reboot' || a === 'exit') { send(a); kick(); }
     }
     function pick() {
         if (screen === 'home') { if (hf < feats.length) { if (feats[hf].ok !== false) { act('open-' + feats[hf].id); } } else if (hf === feats.length) { act('exit'); } else { act('reboot'); } return; }
@@ -240,8 +275,15 @@
         if (f) { setTxt('iu-name', esc(f.title)); setTxt('iu-sub', esc(f.desc)); }
     }
     function apply(s) {
+        var f0, i0;
         st = s; s.rxAt = new Date().getTime();
         if (pendTimeout()) { return; }
+        if (pendTo === 'menu' && s.state === 'home') {
+            // the shell refused to open the package (it is back at home with the row disabled): do not wait PEND_MS
+            for (i0 = 0, f0 = s.features || []; i0 < f0.length; i0++) {
+                if (f0[i0].id === sel && f0[i0].ok === false) { pendTo = ''; held = ''; pending = 0; outq = []; }
+            }
+        }
         if (pendTo) {
             if ((s.state === 'home' || s.state === 'menu') && s.state !== pendTo && new Date().getTime() - pendingAt < PEND_MS) { return; }
             if (pendTo === 'home' && s.state === 'done' && screen === 'done' && new Date().getTime() - pendingAt < PEND_MS) { return; }
@@ -260,20 +302,13 @@
         rbp = s.reboot_pending ? 1 : 0;
         if (hf > feats.length + rbp) { hf = 0; }
         setHeader(s);
-        layoutCards();
-        var pk = s.pkg || {};
-        setTxt('t-install', s.installed ? 'Update' : 'Install');
-        setTxt('d-install', esc(s.installed ? 'Update to the version on this USB drive' : (pk.install_desc || 'Install this package')));
-        if (pk.uninstall_desc) { setTxt('d-uninstall', esc(pk.uninstall_desc)); }
-        if (pk.logs_desc) { setTxt('d-logs', esc(pk.logs_desc)); }
-        setTxt('cf-h', esc('Uninstall ' + (pkTitle(s) || 'package') + '?'));
-        setTxt('cf-p', esc(pk.confirm || 'This removes everything this package installed.'));
         if (s.state === 'home') {
-            if (rbp) { pill('yellow', 'Reboot required'); } else { pill('', feats.length + (feats.length === 1 ? ' feature' : ' features')); }
+            drawHome();
             if (hf > feats.length) { hf = 0; }
             if (screen !== 'home') { show('home', screen === '' || screen === 'wait' ? 0 : hf); } else { renderHome(); }
         } else if (s.state === 'menu') {
-            pill(s.installed ? 'green' : '', (s.installed ? 'Installed' : 'Not installed') + (s.version ? ' · ' + s.version : ''));
+            sel = s.feature || sel;
+            drawMenu(menuOf(featBy(s.feature) || { title: pkTitle(s) }, s.pkg || {}, s.installed, s.version));   // the shell's word is final
             if (screen !== 'confirm') { show('menu', screen === '' || screen === 'wait' ? 0 : fi); }
         } else if (s.state === 'ask') {
             pill('yellow', 'Question'); setTxt('ask-p', esc(s.msg || '')); setTxt('ask-h', esc(s.ask_h || 'Delete logs from the car?')); setTxt('b-yes', esc(s.ask_yes || 'Yes, delete')); setTxt('b-no', esc(s.ask_no || 'No, keep')); show('ask', 0);
@@ -287,9 +322,16 @@
             show('done', 0); renderDone(s);
         }
     }
+    // /status: 200 ms while something is in flight (a request queued/held, a screen change awaited), 1 s when idle.
+    function busy() { return pendTo || pending || held || outq.length; }
+    function pollAt(ms) { var g = ++pgen; setTimeout(function () { if (g === pgen) { poll(); } }, ms); }
+    function kick() { if (!pbusy) { pollAt(60); } }   // right after a click: do not wait out the idle second
     function poll() {
+        if (pbusy) { return; }
+        pbusy = true;
         xhr('GET', '/status', null, function (ok, text) {
             var s = null;
+            pbusy = false;
             if (ok) { try { s = JSON.parse(text); } catch (e) { s = null; } }
             try {
                 if (s) {
@@ -297,7 +339,7 @@
                     if (!ready) { ready = true; post('ready'); }
                 } else { pendTimeout(); }
             } catch (e) { try { $('p-msg').innerHTML = esc('UI error: ' + e); } catch (e2) { /* ignore */ } }
-            setTimeout(poll, 1000);
+            pollAt(busy() ? 200 : 1000);
         });
     }
     var lastNum = -1;
@@ -329,23 +371,26 @@
         eat(e);
         keyAct(a);
     }, true);
-    // evdev relay (helper reads /dev/input read-only). Applied once per seq; not polled on the progress screen.
+    // evdev relay (helper reads /dev/input read-only), LONG-POLL: the helper holds the request until a turn/press arrives
+    // (or 8 s pass), so an action reaches the page at once and nothing is polled 5x a second. One request at a time; applied
+    // once per seq; not asked on the progress/wait screens (show() restarts the loop when they are left).
     var iseq = -1, ibusy = false;
-    function inputPoll() {
+    function inputLoop() {
         if (ibusy || screen === 'prog' || screen === 'wait') { return; }
         ibusy = true;
-        xhr('GET', '/input?since=' + (iseq < 0 ? 0 : iseq), null, function (ok, text) {
+        xhr('GET', '/input?since=' + (iseq < 0 ? 0 : iseq) + (iseq < 0 ? '' : '&wait=8'), null, function (ok, text) {
             var r = null, i, first = iseq < 0;
             ibusy = false;
-            if (!ok) { return; }
-            try { r = JSON.parse(text); } catch (e) { return; }
-            if (!r || typeof r.seq !== 'number') { return; }
-            if (first || r.seq < iseq) { iseq = r.seq; return; }   // first contact / helper restart: resync, never replay old turns
-            iseq = r.seq;
-            for (i = 0; i < r.ev.length; i++) { try { keyAct(r.ev[i]); } catch (e2) { /* ignore */ } }
-        });
+            if (ok) { try { r = JSON.parse(text); } catch (e) { r = null; } }
+            if (!r || typeof r.seq !== 'number' || !r.ev) { setTimeout(inputLoop, 500); return; }   // error: back off
+            if (first || r.seq < iseq) { iseq = r.seq; }   // first contact / helper restart: resync, never replay old turns
+            else {
+                iseq = r.seq;
+                for (i = 0; i < r.ev.length; i++) { try { keyAct(r.ev[i]); } catch (e2) { /* ignore */ } }
+            }
+            setTimeout(inputLoop, 0);
+        }, 12000);
     }
-    setInterval(inputPoll, 200);
     window.addEventListener('keyup', function (e) { if (KEYS[e.keyCode || e.which]) { eat(e); } }, true);
     function onTap(e) {
         var n = e.target, i;

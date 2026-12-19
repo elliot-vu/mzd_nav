@@ -29,14 +29,15 @@ html,body{margin:0;padding:0;width:800px;height:480px;overflow:hidden;background
 .iu-btn.warn{background:#2b1b1e;border-color:#432426;color:#ff8a8a}.iu-btn.warn.focus{background:#482628;border-color:#ff8a8a}
 .iu-btn.ok{background:#13281c;border-color:#173c24;color:#4cd27a}.iu-btn.ok.focus{background:#173c24;border-color:#4cd27a}
 .iu-btn.hide{display:none}
-.iu-h1{font-size:32px;font-weight:300;color:#f0f0f0;margin-top:18px}
+/* confirm/ask/done: FIXED geometry. Icon 20+104, title 12+40, text 10+max 120 (5 lines, clipped), note at 317, buttons pinned at 353..401
+   of the 423 px screen, whatever the message length (they used to follow the text and slid below the 480 px display). */
+.iu-h1{font-size:32px;font-weight:300;color:#f0f0f0;margin-top:12px;height:40px;line-height:40px;white-space:nowrap;overflow:hidden}
 .iu-h2{font-size:22px;font-weight:300;color:#c9ccd0;margin-top:20px}
-.iu-p{font-size:17px;line-height:24px;color:#9aa0a6;margin:14px auto 0;max-width:600px}
-.iu-cd2{font-size:18px;color:#f0b43c;margin-top:12px;height:24px}
-.iu-btns{margin-top:30px}
-.iu-bigic{width:104px;height:104px;line-height:104px;margin:64px auto 0;background:#1c1e21;text-align:center}
+.iu-p{font-size:17px;line-height:24px;color:#9aa0a6;margin:10px auto 0;max-width:660px;max-height:120px;overflow:hidden}
+.iu-cd2{position:absolute;left:0;right:0;bottom:82px;height:24px;line-height:24px;font-size:18px;color:#f0b43c;white-space:nowrap;overflow:hidden}
+.iu-btns{position:absolute;left:0;right:0;bottom:22px;height:48px;white-space:nowrap;overflow:hidden}
+.iu-bigic{width:104px;height:104px;line-height:104px;margin:20px auto 0;background:#1c1e21;text-align:center}
 .iu-bigic.ok{background:#132a1d}.iu-bigic.warn{background:#2e2719}.iu-bigic.err{background:#301d1f}
-#s-confirm .iu-bigic{margin-top:40px}
 #s-wait .iu-center{padding-top:150px}
 .iu-spin{display:inline-block;width:22px;height:22px}
 .iu-spin.big{width:56px;height:56px}

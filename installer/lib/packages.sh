@@ -19,7 +19,7 @@ PKGDIR="$MYDIR/packages"
 PKG_MAX=16
 PKG_IDS=""; PKG_N=0; PKG_VALID=0
 FEAT_LINES=""; FEATURE=""
-PKG_ERR=""; PKG_ID=""; PKG_DIR=""; PK_ACTIONS=""; PK_REBOOT=""; PK_LINES=""; PKG_REBOOT=0; PG=""
+PKG_ERR=""; PKG_ID=""; PKG_DIR=""; PK_ACTIONS=""; PK_REBOOT=""; PK_LINES=""; PKG_REBOOT=0; PG=""; PKG_LOADED=""
 
 pkg_set() { eval "P_${1}_${2}=\$3"; }
 pkg_get() { eval "PG=\${P_${1}_${2}:-}"; }
@@ -146,7 +146,9 @@ pkg_status_text() { # PG := short status for the row
     if [ "$PG" != 1 ]; then pkg_get "$1" why; return 0; fi
     if pkg_on "$1"; then pkg_get "$1" version; PG="Installed${PG:+ · $PG}"; else PG="Not installed"; fi
 }
-pkg_snapshot() { # f_<id>=title|desc|status|on|ok|why per package, once (the status file carries it)
+pkg_snapshot() { # f_<id>=title|desc|status|on|ok|why per package, once (the status file carries it); usable packages also
+    # get m_<id>=actions|reboot|version|install_desc|uninstall_desc|logs_desc|confirm (all from package.conf, no spawn)
+    # so the page can draw the package menu the moment a row is chosen, before pkg_open has finished
     FEAT_LINES=""
     for _ps in $PKG_IDS; do
         pkg_get "$_ps" title; pkg_flat "$PG"; _pt=$PG
@@ -155,6 +157,13 @@ pkg_snapshot() { # f_<id>=title|desc|status|on|ok|why per package, once (the sta
         pkg_get "$_ps" ok; _pok=$PG; pkg_get "$_ps" why; pkg_flat "$PG"
         if [ "$_pok" = 1 ] && pkg_on "$_ps"; then _pon=1; else _pon=0; fi
         FEAT_LINES="${FEAT_LINES}f_${_ps}=${_pt}|${_pd2}|${_pst}|${_pon}|${_pok}|${PG}
+"
+        [ "$_pok" = 1 ] || continue
+        pkg_get "$_ps" actions; _pm=$PG; pkg_get "$_ps" reboot; _pm="$_pm|$PG"
+        for _pk in version install_desc uninstall_desc logs_desc uninstall_confirm; do
+            pkg_get "$_ps" "$_pk"; pkg_flat "$PG"; _pm="$_pm|$PG"
+        done
+        FEAT_LINES="${FEAT_LINES}m_${_ps}=${_pm}
 "
     done
 }
@@ -181,19 +190,26 @@ pkg_check_dir() { # pkg_check_dir <dir> <file...>: each file present, md5 + size
 pkg_open() {
     pkg_valid "$1" || { log "packages: open-$1 ignored (unknown or disabled)"; return 1; }
     PKG_ID=$1; PKG_DIR="$PKGDIR/$1"
-    if ! ( . "$PKG_DIR/package.sh" ) >/dev/null 2>&1; then
-        pkg_fail "$1" "package.sh error"; pkg_snapshot; PKG_ID=""; return 1
-    fi
-    . "$PKG_DIR/package.sh"
     APP="$PKG_DIR/app"; SUMS="$APP/checksums.txt"   # payload helpers (install_file*, sums_verify) work on the open package
-    if command -v "pkg_${1}_load" >/dev/null 2>&1; then
-        # optional loader: verifies the package's own modules (pkg_check_dir) BEFORE sourcing them; failure = nothing changed
-        PKG_ERR=""
-        "pkg_${1}_load" || { pkg_fail "$1" "${PKG_ERR:-Package modules missing or corrupt}"; pkg_snapshot; PKG_ID=""; return 1; }
+    # Re-opening the package that was verified + sourced LAST in this process (Back, then the same row again) skips the
+    # trial subshell, the re-source and the loader's md5 pass: its functions are still the ones defined. Any other
+    # package in between (it may redefine names) or a failed load clears PKG_LOADED -> full path again.
+    if [ "$PKG_LOADED" != "$1" ]; then
+        PKG_LOADED=""
+        if ! ( . "$PKG_DIR/package.sh" ) >/dev/null 2>&1; then
+            pkg_fail "$1" "package.sh error"; pkg_snapshot; PKG_ID=""; return 1
+        fi
+        . "$PKG_DIR/package.sh"
+        if command -v "pkg_${1}_load" >/dev/null 2>&1; then
+            # optional loader: verifies the package's own modules (pkg_check_dir) BEFORE sourcing them; failure = nothing changed
+            PKG_ERR=""
+            "pkg_${1}_load" || { pkg_fail "$1" "${PKG_ERR:-Package modules missing or corrupt}"; pkg_snapshot; PKG_ID=""; return 1; }
+        fi
+        PKG_LOADED=$1
     fi
     pkg_get "$1" actions; PK_ACTIONS=$PG
     for _pa in $PK_ACTIONS; do
-        command -v "pkg_${1}_$_pa" >/dev/null 2>&1 || { pkg_fail "$1" "Missing pkg_${1}_$_pa"; pkg_snapshot; PKG_ID=""; return 1; }
+        command -v "pkg_${1}_$_pa" >/dev/null 2>&1 || { PKG_LOADED=""; pkg_fail "$1" "Missing pkg_${1}_$_pa"; pkg_snapshot; PKG_ID=""; return 1; }
     done
     pkg_get "$1" reboot; PK_REBOOT=$PG
     pkg_get "$1" version; [ -z "$PG" ] || UI_VERSION=$PG
@@ -237,7 +253,7 @@ ui_ask_wait() { # wait for yes (rc 0) / no or page death (rc 1); 120 s without a
         fi
         kill -0 "$UI_HELPER" 2>/dev/null || { ui_stop; return 1; }
         [ $(( $(date +%s) - _aw )) -lt 120 ] || return 1
-        ui_sleep
+        ui_wait
     done
 }
 ui_home() { # pkg_snapshot already ran in ui_start
@@ -283,7 +299,7 @@ ui_home() { # pkg_snapshot already ran in ui_start
                 log "UI: helper/opera died -> classic menu"; ui_stop; return 0
             fi
             [ $(( $(date +%s) - _hm )) -lt 900 ] || exit 0
-            ui_sleep
+            ui_wait
         done
     done
 }

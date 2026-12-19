@@ -24,6 +24,7 @@ function run(opts) {
             var a = shell.slot; shell.slot = null;
             if (shell.state === 'home') {
                 if (a === 'reboot' && shell.rbp) { shell.got.push(a); shell.state = 'ask'; }
+                else if (a.indexOf('open-') === 0 && shell.opts.refuse) { shell.got.push(a); shell.refused = 1; }
                 else if (a.indexOf('open-') === 0) { shell.got.push(a); shell.state = 'menu'; shell.feature = a.substr(5); }
                 else { shell.dropped.push(a); }
             } else if (shell.state === 'ask') {
@@ -42,8 +43,9 @@ function run(opts) {
     function tick() { if (shell.state === 'cleanup' && now >= shell.busyUntil) { shell.state = 'home'; shell.rbp = 1; } }
     function status() {
         tick();
-        var s = { state: shell.state, feature: shell.feature, features: [{ id: 'nav', title: 'HUD', desc: 'd', status: 's', on: 0, ok: true }],
-            pkg: { actions: ['install', 'uninstall', 'logs'] }, installed: 0, pct: 0, step: '', msg: '', steps: [], stepi: 0, log_tail: [] };
+        var s = { state: shell.state, feature: shell.feature, features: [{ id: 'nav', title: 'HUD', desc: 'd', status: 's', on: shell.opts.on ? 1 : 0, ok: !shell.refused, why: shell.refused ? 'bad' : '',
+                actions: ['install', 'logs'], reboot: ['install'], version: '9.9', install_desc: 'Install HUD', uninstall_desc: 'Remove HUD', logs_desc: 'Save HUD logs', confirm: 'Really?' }],
+            pkg: { actions: ['install', 'logs'], install_desc: 'Install HUD', logs_desc: 'Save HUD logs' }, installed: shell.opts.on ? 1 : 0, version: '9.9', pct: 0, step: '', msg: '', steps: [], stepi: 0, log_tail: [] };
         if (shell.state === 'running') { s.action = 'install'; }
         if (shell.state === 'cleanup') { s.state = 'done'; s.action = 'install'; }
         if (shell.state === 'done') { s.action = 'install'; }
@@ -56,12 +58,28 @@ function run(opts) {
     XHR.prototype.open = function (m, p) { this.m = m; this.p = p.replace(/[?&]t=tok$/, ''); };
     XHR.prototype.setRequestHeader = function () {};
     XHR.prototype.send = function (body) {
-        var x = this;
+        var x = this, w, until;
+        if (x.m === 'GET' && x.p.indexOf('/status') === 0) { shell.nstatus++; }
+        if (x.m === 'GET' && x.p.indexOf('/input') === 0) {
+            shell.ninput++; shell.open++; if (shell.open > shell.maxOpen) { shell.maxOpen = shell.open; }
+            w = /wait=(\d+)/.exec(x.p); until = now + (w ? parseInt(w[1], 10) * 1000 : 0);
+            if (shell.opts.inputDown) { after(20, function () { shell.open--; x.readyState = 4; x.status = 0; x.responseText = ''; x.onreadystatechange(); }); return; }
+            // long-poll: parked until an action newer than since= exists or wait= seconds passed
+            (function park() {
+                var since = parseInt(/since=(\d+)/.exec(x.p)[1], 10);
+                if (since === shell.iseq && now < until) { after(10, park); return; }
+                after(20, function () {
+                    shell.open--; x.readyState = 4; x.status = 200;
+                    x.responseText = JSON.stringify({ seq: shell.iseq, ev: shell.ievs.slice(Math.max(0, since - (shell.iseq - shell.ievs.length))) });
+                    x.onreadystatechange();
+                });
+            }());
+            return;
+        }
         after(20, function () {
             shellStep();
             x.readyState = 4;
-            if (x.m === 'GET' && x.p.indexOf('/input') === 0) {
-                var since = parseInt(/since=(\d+)/.exec(x.p + '')[1], 10);
+            if (false) {
                 x.status = 200; x.responseText = JSON.stringify({ seq: shell.iseq, ev: shell.ievs.slice(Math.max(0, since - (shell.iseq - shell.ievs.length))) });
             } else if (x.m === 'POST' && x.p === '/probe') { shell.probes.push(body); x.status = 204; x.responseText = ''; }
             else if (x.m === 'GET') {
@@ -78,7 +96,7 @@ function run(opts) {
         });
     };
     var root = $('iu'), winh = {};
-    shell.iseq = 0; shell.ievs = []; shell.probes = [];
+    shell.iseq = 0; shell.ievs = []; shell.probes = []; shell.nstatus = 0; shell.ninput = 0; shell.open = 0; shell.maxOpen = 0; shell.refused = 0;
     ctx = { document: { getElementById: function (id) { return id === 'iu' ? root : $(id); } }, window: { addEventListener: function (t, h) { winh[t] = h; } },
         XMLHttpRequest: XHR, Date: DateX, setTimeout: function (f, ms) { after(ms || 0, f); }, setInterval: function (f, ms) {
             (function r() { after(ms, function () { f(); r(); }); }()); }, console: console };
@@ -155,5 +173,57 @@ var n0 = r.shell.got.length; r.adv(2000);
 ok(r.shell.got.length === n0, 'events are not applied twice');
 r.win.keydown({ keyCode: 77, preventDefault: function () {}, stopPropagation: function () {} }); r.adv(300);
 ok(r.shell.probes.join() === 'k=77', 'DOM keyCode posted to /probe: ' + r.shell.probes.join());
+// 6) instant menu: everything is on screen right after the click, long before the (3 s) shell confirms; actions stay held
+r = run({ openMs: 3000, on: 1 }); r.adv(2500);
+r.click('h-0', 'open');
+ok(r.screen() === 's-menu', 'menu shown synchronously on click, got ' + r.screen());
+ok(r.shell.state === 'home', 'shell has not opened the package yet');
+ok(r.$('iu-name').innerHTML === 'HUD' && r.$('iu-sub').innerHTML === 'd', 'header from the row: ' + r.$('iu-name').innerHTML);
+ok(r.$('t-install').innerHTML === 'Update', 'Install/Update label from the row: ' + r.$('t-install').innerHTML);
+ok(/Installed/.test(r.$('iu-pilltxt').innerHTML) && /9\.9/.test(r.$('iu-pilltxt').innerHTML), 'pill from the row: ' + r.$('iu-pilltxt').innerHTML);
+ok(!/hide/.test(r.$('c-install').className) && /hide/.test(r.$('c-uninstall').className) && !/hide/.test(r.$('c-logs').className), 'cards = the row\'s actions');
+ok(r.$('d-logs').innerHTML === 'Save HUD logs' && r.$('cf-p').innerHTML === 'Really?', 'labels from the row');
+ok(/focus/.test(r.$('c-install').className), 'first card focused');
+r.click('c-logs', 'logs'); r.adv(1500);
+ok(r.shell.got.join() === '' && r.shell.slot === 'open-nav', 'action held while the shell is still opening (got ' + r.shell.got.join() + ', slot ' + r.shell.slot + ')');
+r.adv(4000);
+ok(r.shell.got.join() === 'open-nav,logs' && r.shell.dropped.length === 0, 'released once the shell is in the menu: ' + r.shell.got.join());
+// 7) adaptive /status poll: ~1/s idle, ~5/s while a request is in flight
+r = run({ openMs: 3000 }); r.adv(3000);
+var s0 = r.shell.nstatus; r.adv(5000);
+ok(r.shell.nstatus - s0 >= 4 && r.shell.nstatus - s0 <= 6, 'idle: about one /status a second, got ' + (r.shell.nstatus - s0) + ' in 5 s');
+r.click('h-0', 'open'); s0 = r.shell.nstatus; r.adv(2000);
+ok(r.shell.nstatus - s0 >= 7, 'pending: fast /status poll, got ' + (r.shell.nstatus - s0) + ' in 2 s');
+r.adv(3000); s0 = r.shell.nstatus; r.adv(5000);
+ok(r.screen() === 's-menu' && r.shell.nstatus - s0 <= 6, 'back to the idle rate in the menu, got ' + (r.shell.nstatus - s0));
+// 8) long-poll /input: one parked request at a time, few requests when idle, each notch applied once and at once
+r = run({ openMs: 100 }); r.adv(3000);
+var i0 = r.shell.ninput; r.adv(16000);
+ok(r.shell.ninput - i0 <= 3, 'idle long-poll: ' + (r.shell.ninput - i0) + ' /input requests in 16 s');
+ok(r.shell.maxOpen === 1, 'never more than one /input request open, saw ' + r.shell.maxOpen);
+r.click('h-0', 'open'); r.adv(1500);
+ok(r.screen() === 's-menu', 'menu, got ' + r.screen());
+ev(['next']); r.adv(60);
+ok(/focus/.test(r.$('c-logs').className) && !/focus/.test(r.$('c-install').className), 'one notch = one step, applied within 60 ms');
+ev(['next', 'next']); r.adv(200);
+ok(/focus/.test(r.$('b-exit').className), 'two quick notches = two steps (to Exit): ' + r.$('b-back').className + '/' + r.$('b-exit').className);
+r.adv(3000);
+ok(/focus/.test(r.$('b-exit').className), 'nothing replayed later');
+ok(r.shell.maxOpen === 1, 'still one /input at a time, saw ' + r.shell.maxOpen);
+r.click('c-install', 'install'); r.adv(12000); i0 = r.shell.ninput; r.adv(20000);
+ok(r.screen() === 's-prog' && r.shell.ninput === i0, 'no /input while the progress screen is up (' + (r.shell.ninput - i0) + ')');
+r.shell.state = 'done'; r.adv(3000); i0 = r.shell.ninput; r.adv(1000);
+ok(r.screen() === 's-done' && r.shell.open === 1, 'long-poll restarted after the progress screen (open=' + r.shell.open + ')');
+// 9) /input failing: backs off (about 2 requests a second), the page keeps working by touch
+r = run({ openMs: 100, inputDown: 1 }); r.adv(3000); i0 = r.shell.ninput; r.adv(5000);
+ok(r.shell.ninput - i0 >= 8 && r.shell.ninput - i0 <= 11, 'input error back-off, got ' + (r.shell.ninput - i0) + ' in 5 s');
+r.click('h-0', 'open'); r.adv(1000);
+ok(r.screen() === 's-menu' && r.shell.got.join() === 'open-nav', 'touch still works');
+// 10) the shell refuses to open the package: back at home at once with the row disabled (no 20 s wait)
+r = run({ openMs: 500, refuse: 1 }); r.adv(2500);
+r.click('h-0', 'open'); r.adv(100);
+ok(r.screen() === 's-menu', 'optimistic menu');
+r.adv(1500);
+ok(r.screen() === 's-home' && / off/.test(r.$('h-0').className), 'refused open returns home quickly, got ' + r.screen() + ' ' + r.$('h-0').className);
 console.log(fails ? 'installer_ui_flow_test: ' + fails + ' FAIL' : 'installer_ui_flow_test: all ok');
 process.exit(fails ? 1 : 0);

@@ -9,10 +9,16 @@
  * port-file as "PORT TOKEN\n". Endpoints:
  *   GET  /status        JSON built from the key=value status file written atomically by run.sh
  *   GET  /, /index.html, /ui.css, /ui.js    page files from --www (fixed whitelist; "__TOKEN__" replaced)
+ *   GET  /input?since=N[&wait=S]   commander actions newer than seq N: {"seq":M,"ev":["next",...]}. With wait=S (1..10)
+ *                       and nothing new, the connection is PARKED (one slot; a newer waiter replaces it and the old
+ *                       one gets an empty answer) and answered the moment an action arrives, or empty after S seconds.
  *   POST /action        body "a=install|uninstall|logs|reboot|exit|back|open-<id>|ready" (id = [a-z0-9]{1,12});
  *                       ready touches <req>.ready,
  *                       the others atomically write <req> (409 while a previous one is unconsumed)
- * Exits on a=exit, after --idle seconds without a request (default 900), or when its parent dies. */
+ * Exits on a=exit, after --idle seconds without a request (default 900), or when its parent dies.
+ *
+ *   installer_ui --wait FILE [--ms N]    (used by run.sh instead of a `sleep 0.2` + `date` poll loop) returns 0 as soon as
+ *                       FILE exists, after N ms (default 1000, max 10000), or when its parent dies. No sockets. */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <dirent.h>
@@ -25,6 +31,7 @@
 #include <string.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -33,6 +40,10 @@
 #include <unistd.h>
 #include "evdev.h"
 
+#if defined(__linux__) && !defined(EVIOCGNAME)   /* <linux/input.h> is not in every musl toolchain */
+#define EVIOCGNAME(len) _IOC(_IOC_READ, 'E', 0x06, len)
+#endif
+
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
@@ -40,17 +51,26 @@
 #define REQ_MAX 4096
 #define BODY_MAX 64
 #define FILE_MAX (256 * 1024)
-#define STATUS_MAX 16384
+#define STATUS_MAX 32768
 
 static const char *g_www, *g_status, *g_req, *g_log, *g_portfile;
 static const char *g_probe, *g_inputdir = "/dev/input";
 static iu_q_t g_q;
-static int g_efd[16], g_nefd;
+static int g_efd[16], g_eid[16], g_nefd, g_nextid;   /* g_eid: stable device id (the fd array is compacted on removal) */
+static iu_own_t g_own;
+static int g_wfd = -1;                   /* parked long-poll /input connection (one slot) */
+static unsigned long g_wsince, g_wuntil; /* its since= and its deadline (monotonic ms) */
 static long g_probe_left = 256 * 1024;   /* input-probe.log size cap */
 static char g_token[33];
 static volatile sig_atomic_t g_stop;
 
 static void on_sig(int s) { (void)s; g_stop = 1; }
+static unsigned long now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return (unsigned long)time(NULL) * 1000UL;
+    return (unsigned long)ts.tv_sec * 1000UL + (unsigned long)(ts.tv_nsec / 1000000L);
+}
 
 /* ---------------------------------------------------------------- input probe log + evdev (read-only, never grabbed) */
 static void probe(const char *fmt, ...)
@@ -103,6 +123,16 @@ static void input_open(void)
         snprintf(p, sizeof p, "%s/%s", g_inputdir, de->d_name);
         f = open(p, O_RDONLY | O_NONBLOCK);   /* no EVIOCGRAB: the system keeps receiving every event */
         if (f < 0) { probe("open %s: %s", p, strerror(errno)); continue; }
+        {
+            char nm[96];
+            nm[0] = 0;
+#ifdef EVIOCGNAME
+            if (ioctl(f, EVIOCGNAME(sizeof nm - 1), nm) < 0) nm[0] = 0;
+            nm[sizeof nm - 1] = 0;
+#endif
+            probe("dev=%d = %s name=\"%s\"", g_nextid, de->d_name, nm);   /* "ev dev=N" lines below use this id */
+        }
+        g_eid[g_nefd] = g_nextid++;
         g_efd[g_nefd++] = f;
     }
     closedir(d);
@@ -125,8 +155,9 @@ static int input_read(int i)
         memcpy(&ev.type, raw + k + 2 * sizeof(long), 2);
         memcpy(&ev.code, raw + k + 2 * sizeof(long) + 2, 2);
         memcpy(&ev.value, raw + k + 2 * sizeof(long) + 4, 4);
-        if (ev.type != 0) probe("ev dev=%d type=%u code=%u value=%d", i, ev.type, ev.code, ev.value);
+        if (ev.type != 0) probe("ev dev=%d type=%u code=%u value=%d", g_eid[i], ev.type, ev.code, ev.value);
         n = iu_ev_translate(&ev, act);
+        if (n > 0 && !iu_own_accept(&g_own, g_eid[i], now_ms())) continue;   /* mirror node of the same event */
         for (j = 0; j < n; j++) iu_q_push(&g_q, act[j]);
     }
     return 0;
@@ -216,9 +247,43 @@ static void cut_utf8(char *s, size_t max)
     s[n] = 0;
 }
 #define MAX_FEATS 16
-/* "features":[{id,title,desc,status,on}] from feats=a|b and f_<id>=title|desc|status|on (empty fields kept) */
+/* ["install","logs"] from a space-separated word list (only install|uninstall|logs pass) */
+static void words_json(sb_t *o, char *v)
+{
+    char *q, *save = NULL;
+    int first = 1;
+    sb_s(o, "[");
+    for (q = strtok_r(v, " ", &save); q; q = strtok_r(NULL, " ", &save)) {
+        if (strcmp(q, "install") && strcmp(q, "uninstall") && strcmp(q, "logs")) continue;
+        if (!first) sb_c(o, ',');
+        first = 0;
+        sb_js(o, q);
+    }
+    sb_s(o, "]");
+}
+/* split v in place at '|' into n fields (missing ones = "") */
+static void split_bar(char *v, char **f, int n)
+{
+    char *p = v, *end = v + strlen(v);
+    int k;
+    for (k = 0; k < n; k++) f[k] = end;
+    f[0] = v;
+    for (k = 1; k < n; k++) {
+        char *bar = strchr(p, '|');
+        if (!bar) break;
+        *bar = 0; p = bar + 1; f[k] = p;
+    }
+}
+/* "features":[{id,title,desc,status,on,ok,why, actions,reboot,version,install_desc,uninstall_desc,logs_desc,confirm}]
+   from feats=a|b, f_<id>=title|desc|status|on|ok|why and (optional) the package's menu data
+   m_<id>=actions|reboot|version|install_desc|uninstall_desc|logs_desc|confirm, so the page can draw a package's
+   menu the moment it is chosen (empty fields kept; a missing m_ line = empty menu data) */
 static void build_features(sb_t *o, const char *raw)
 {
+    static char mv[1400];
+    static const char *mname[4] = { "install_desc", "uninstall_desc", "logs_desc", "confirm" };
+    static const size_t mlim[4] = { 80, 80, 80, 200 };
+    char *m[7];
     char fl[512], v[512], key[24], *f[6], *q, *save = NULL;
     int n = 0, first = 1, k;
     static const size_t lim[3] = { 40, 120, 80 };
@@ -247,6 +312,17 @@ static void build_features(sb_t *o, const char *raw)
             sb_s(o, ",\"on\":"); sb_s(o, f[3][0] == '1' ? "true" : "false");
             sb_s(o, ",\"ok\":"); sb_s(o, f[4][0] == '0' ? "false" : "true");
             sb_s(o, ",\"why\":"); sb_js(o, f[5]);
+            snprintf(key, sizeof key, "m_%s", q);
+            kvget(raw, key, mv, sizeof mv);
+            split_bar(mv, m, 7);
+            cut_utf8(m[2], 40);
+            sb_s(o, ",\"actions\":"); words_json(o, m[0]);
+            sb_s(o, ",\"reboot\":"); words_json(o, m[1]);
+            sb_s(o, ",\"version\":"); sb_js(o, m[2]);
+            for (k = 0; k < 4; k++) {
+                cut_utf8(m[3 + k], mlim[k]);
+                sb_s(o, ",\""); sb_s(o, mname[k]); sb_s(o, "\":"); sb_js(o, m[3 + k]);
+            }
             sb_c(o, '}');
         }
     }
@@ -256,18 +332,9 @@ static void build_features(sb_t *o, const char *raw)
    from pk_* lines of the package that is open (empty/absent at home) */
 static void build_words(sb_t *o, const char *raw, const char *key)
 {
-    char v[128], *q, *save = NULL;
-    int first = 1;
-    sb_s(o, "[");
-    if (kvget(raw, key, v, sizeof v)) {
-        for (q = strtok_r(v, " ", &save); q; q = strtok_r(NULL, " ", &save)) {
-            if (strcmp(q, "install") && strcmp(q, "uninstall") && strcmp(q, "logs")) continue;
-            if (!first) sb_c(o, ',');
-            first = 0;
-            sb_js(o, q);
-        }
-    }
-    sb_s(o, "]");
+    char v[128];
+    kvget(raw, key, v, sizeof v);
+    words_json(o, v);
 }
 static void build_pkg(sb_t *o, const char *raw)
 {
@@ -473,7 +540,19 @@ static void serve_static(int fd, const char *name, const char *ctype)
     reply(fd, 200, ctype, out, o);
 }
 
-/* returns 1 when the helper must exit */
+/* long-poll /input: answer (and close) the parked connection */
+static void wait_flush(void)
+{
+    char out[512];
+    int n;
+    if (g_wfd < 0) return;
+    n = iu_q_json(&g_q, g_wsince, out, sizeof out);
+    reply(g_wfd, 200, "application/json", out, n > 0 ? (size_t)n : 0);
+    close(g_wfd);
+    g_wfd = -1;
+}
+
+/* returns 1 when the helper must exit, 2 when the connection was parked (the caller must NOT close it) */
 static int handle(int fd)
 {
     char req[REQ_MAX + 1], *hdr_end, *line_end, *query, *sp, *hdrs;
@@ -523,10 +602,18 @@ static int handle(int fd)
             reply(fd, 200, "application/json", out, b.n);
         } else if (!strcmp(path, "/input")) {
             char out[512];
-            unsigned long since = 0;
+            unsigned long since = 0, wait = 0;
             const char *q = query ? strstr(query, "since=") : NULL;
             int n;
             if (q) since = strtoul(q + 6, NULL, 10);
+            q = query ? strstr(query, "wait=") : NULL;
+            if (q) wait = strtoul(q + 5, NULL, 10);
+            if (wait > 10) wait = 10;
+            if (wait > 0 && since == g_q.seq) {   /* nothing new: park it (a newer waiter replaces an older one) */
+                wait_flush();
+                g_wfd = fd; g_wsince = since; g_wuntil = now_ms() + wait * 1000UL;
+                return 2;
+            }
             n = iu_q_json(&g_q, since, out, sizeof out);
             reply(fd, 200, "application/json", out, n > 0 ? (size_t)n : 0);
         } else if (!strcmp(path, "/") || !strcmp(path, "/index.html")) serve_static(fd, "index.html", "text/html; charset=utf-8");
@@ -614,8 +701,13 @@ int main(int argc, char **argv)
     time_t last;
     char pf[64];
 
+    const char *waitf = NULL;
+    long waitms = 1000;
+
     for (i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--www")) g_www = argv[i + 1];
+        else if (!strcmp(argv[i], "--wait")) waitf = argv[i + 1];
+        else if (!strcmp(argv[i], "--ms")) waitms = atol(argv[i + 1]);
         else if (!strcmp(argv[i], "--status")) g_status = argv[i + 1];
         else if (!strcmp(argv[i], "--req")) g_req = argv[i + 1];
         else if (!strcmp(argv[i], "--log")) g_log = argv[i + 1];
@@ -625,6 +717,15 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--probe")) g_probe = argv[i + 1];
         else if (!strcmp(argv[i], "--input-dir")) g_inputdir = argv[i + 1];
         else { fprintf(stderr, "bad arg %s\n", argv[i]); return 2; }
+    }
+    if (waitf) {   /* waiter mode: block until FILE exists / N ms passed / parent died */
+        unsigned long end;
+        struct timespec nap = { 0, 20 * 1000000L };
+        if (waitms < 1) waitms = 1;
+        if (waitms > 10000) waitms = 10000;
+        end = now_ms() + (unsigned long)waitms;
+        while (access(waitf, F_OK) != 0 && now_ms() < end && getppid() == parent) nanosleep(&nap, NULL);
+        return 0;
     }
     if (!g_www || !g_status || !g_req || port < 0 || port > 65535 || idle < 1) {
         fprintf(stderr, "usage: installer_ui --www DIR --status FILE --req FILE [--log F] [--port-file F] [--idle S] [--port N]\n");
@@ -656,12 +757,21 @@ int main(int argc, char **argv)
         FD_ZERO(&rf);
         FD_SET(ls, &rf);
         for (k = 0; k < g_nefd; k++) { FD_SET(g_efd[k], &rf); if (g_efd[k] > mx) mx = g_efd[k]; }
+        if (g_wfd >= 0) { FD_SET(g_wfd, &rf); if (g_wfd > mx) mx = g_wfd; }
         sr = select(mx + 1, &rf, NULL, NULL, &tv);
+        if (sr > 0 && g_wfd >= 0 && FD_ISSET(g_wfd, &rf)) { close(g_wfd); g_wfd = -1; }   /* the page went away (EOF) */
         if (sr > 0) {
-            for (k = 0; k < g_nefd; k++) {
-                if (FD_ISSET(g_efd[k], &rf) && input_read(k) < 0) { close(g_efd[k]); g_efd[k] = g_efd[--g_nefd]; k--; }
+            /* highest index first: removal moves the LAST entry (already handled) into the freed slot */
+            for (k = g_nefd - 1; k >= 0; k--) {
+                if (FD_ISSET(g_efd[k], &rf) && input_read(k) < 0) {
+                    probe("dev=%d gone", g_eid[k]);
+                    iu_own_gone(&g_own, g_eid[k]);
+                    close(g_efd[k]);
+                    g_nefd--; g_efd[k] = g_efd[g_nefd]; g_eid[k] = g_eid[g_nefd];
+                }
             }
         }
+        if (g_wfd >= 0 && (g_q.seq != g_wsince || now_ms() >= g_wuntil)) wait_flush();
         if (sr > 0 && FD_ISSET(ls, &rf)) {
             int c = accept(ls, NULL, NULL);
             if (c >= 0) {
@@ -671,13 +781,14 @@ int main(int argc, char **argv)
                 setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &to, sizeof to);
                 last = time(NULL);
                 quit = handle(c);
-                close(c);
-                if (quit) break;
+                if (quit != 2) close(c);
+                if (quit == 1) break;
             }
         }
         if (getppid() != parent) break;
         if (time(NULL) - last > idle) break;
     }
+    if (g_wfd >= 0) close(g_wfd);
     close(ls);
     return 0;
 }

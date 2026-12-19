@@ -70,7 +70,12 @@ printf 'state=home\nfeature=\nfeats=hud|x2|BAD!|toolongidentifier1\nf_hud=Mazda 
 J=$(curl -s -m 5 "$B/status?t=$TOKEN")
 has "home state" "$J" '"state":"home"'
 has "feature empty" "$J" '"feature":""'
-has "feature hud" "$J" '"features":[{"id":"hud","title":"Mazda HUD","desc":"CarPlay \"HUD\"","status":"Installed · build abc","on":true,"ok":true,"why":""},{"id":"x2","title":"Second","desc":"","status":"Not installed","on":false,"ok":true,"why":""}]'
+has "feature hud" "$J" '"features":[{"id":"hud","title":"Mazda HUD","desc":"CarPlay \"HUD\"","status":"Installed · build abc","on":true,"ok":true,"why":"","actions":[],"reboot":[],"version":"","install_desc":"","uninstall_desc":"","logs_desc":"","confirm":""},{"id":"x2","title":"Second","desc":"","status":"Not installed","on":false,"ok":true,"why":"","actions":[],"reboot":[],"version":"","install_desc":"","uninstall_desc":"","logs_desc":"","confirm":""}]'
+# menu data of each package rides on the home status (m_<id>): the page draws the menu without waiting for the shell
+printf 'state=home\nfeats=hud|x2\nf_hud=T|D|S|1|1|\nm_hud=install bogus logs|install|1.2 "b"|Do it|Remove|Logs|Sure?\nf_x2=B|d|s|0|1|\nm_x2=install uninstall|install uninstall||||\n' > "$D/status"
+J=$(curl -s -m 5 "$B/status?t=$TOKEN")
+has "feature menu data" "$J" '"why":"","actions":["install","logs"],"reboot":["install"],"version":"1.2 \"b\"","install_desc":"Do it","uninstall_desc":"Remove","logs_desc":"Logs","confirm":"Sure?"}'
+has "feature menu data, empty labels" "$J" '"actions":["install","uninstall"],"reboot":["install","uninstall"],"version":"","install_desc":"","uninstall_desc":"","logs_desc":"","confirm":""}]'
 printf 'state=menu\nfeature=hud\nfeats=hud\nf_hud=T|D|S|0\n' > "$D/status"
 J=$(curl -s -m 5 "$B/status?t=$TOKEN")
 has "menu feature" "$J" '"feature":"hud"'
@@ -158,29 +163,70 @@ wait $PID 2>/dev/null; PID=""
 
 # evdev input: fake device (a FIFO under --input-dir, written like the kernel would), probe log, /input queue
 if command -v python3 >/dev/null; then
-    mkdir -p "$D/in" && mkfifo "$D/in/event0" && mkfifo "$D/in/mouse0"
+    mkdir -p "$D/in" && mkfifo "$D/in/event0" && mkfifo "$D/in/event1" && mkfifo "$D/in/mouse0"
     "$BIN" --www "$WWW" --status "$D/status" --req "$D/req3" --port-file "$D/port3" --idle 30 --input-dir "$D/in" --probe "$D/probe.log" &
     PID=$!
     i=0; while [ ! -s "$D/port3" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
     read PORT3 TOKEN3 < "$D/port3"
+    # event1 mirrors event0 (as the car's two event nodes do): every event is written to both, in alternating order
     ( python3 -I -c '
 import struct, sys, time
-f = open(sys.argv[1], "wb", buffering=0)
+f = [open(sys.argv[1], "wb", buffering=0), open(sys.argv[2], "wb", buffering=0)]
 fmt = "@llHHi"
+n = 0
+def both(t, c, v):
+    global n
+    n += 1
+    for k in (n % 2, 1 - n % 2):
+        f[k].write(struct.pack(fmt, 1, 2, t, c, v))
 for t, c, v in [(0,0,0),(2,8,1),(2,8,-1),(1,28,1),(1,28,0),(1,1,1)]:
-    f.write(struct.pack(fmt, 1, 2, t, c, v))
-time.sleep(1.5)
-' "$D/in/event0" ) &
+    both(t, c, v)
+time.sleep(3)
+both(1, 50, 1); both(1, 50, 0)          # one commander notch, 3 s in: must wake the parked long-poll
+time.sleep(6)
+' "$D/in/event0" "$D/in/event1" ) &
     WP=$!
     sleep 1
     J=$(curl -s -m 5 "http://127.0.0.1:$PORT3/input?since=0&t=$TOKEN3")
-    eq "input events" "$J" '{"seq":4,"ev":["next","prev","select","back"]}'
+    eq "input events (two mirrored devices -> each action once)" "$J" '{"seq":4,"ev":["next","prev","select","back"]}'
     J=$(curl -s -m 5 "http://127.0.0.1:$PORT3/input?since=3&t=$TOKEN3")
     eq "input since" "$J" '{"seq":4,"ev":["back"]}'
+    J=$(curl -s -m 5 "http://127.0.0.1:$PORT3/input?since=3&wait=5&t=$TOKEN3")
+    eq "wait= with something new answers at once" "$J" '{"seq":4,"ev":["back"]}'
+    # long-poll: parked until the notch arrives (~2 s from now), other requests are served meanwhile
+    T0=$(date +%s)
+    curl -s -m 9 "http://127.0.0.1:$PORT3/input?since=4&wait=8&t=$TOKEN3" > "$D/lp1" &
+    LP=$!
+    sleep 0.3
+    eq "status served while /input is parked" "$(code "http://127.0.0.1:$PORT3/status?t=$TOKEN3")" 200
+    wait $LP
+    T1=$(date +%s)
+    eq "long-poll woken by the action, once" "$(cat "$D/lp1")" '{"seq":5,"ev":["next"]}'
+    [ $((T1 - T0)) -le 4 ] && ok || bad "long-poll took $((T1 - T0)) s (action came after ~2 s, wait was 8)"
+    T0=$(date +%s)
+    J=$(curl -s -m 5 "http://127.0.0.1:$PORT3/input?since=5&wait=1&t=$TOKEN3")
+    T1=$(date +%s)
+    eq "long-poll timeout -> empty" "$J" '{"seq":5,"ev":[]}'
+    [ $((T1 - T0)) -le 3 ] && ok || bad "wait=1 took $((T1 - T0)) s"
+    # one slot: a newer waiter replaces the parked one, which gets an empty answer right away
+    T0=$(date +%s)
+    curl -s -m 9 "http://127.0.0.1:$PORT3/input?since=5&wait=8&t=$TOKEN3" > "$D/lp2" &
+    LP=$!
+    sleep 0.3
+    J=$(curl -s -m 5 "http://127.0.0.1:$PORT3/input?since=5&wait=1&t=$TOKEN3")
+    wait $LP
+    T1=$(date +%s)
+    eq "replaced waiter answered empty" "$(cat "$D/lp2")" '{"seq":5,"ev":[]}'
+    [ $((T1 - T0)) -le 3 ] && ok || bad "replaced waiter was held $((T1 - T0)) s"
+    # a waiter that disconnects does not break the helper
+    curl -s -m 1 "http://127.0.0.1:$PORT3/input?since=5&wait=8&t=$TOKEN3" >/dev/null
+    eq "alive after an abandoned long-poll" "$(code "http://127.0.0.1:$PORT3/status?t=$TOKEN3")" 200
     eq "input needs token" "$(code "http://127.0.0.1:$PORT3/input?since=0")" 403
     eq "probe key" "$(code -X POST -d k=77 "http://127.0.0.1:$PORT3/probe?t=$TOKEN3")" 204
     eq "probe bad" "$(code -X POST -d k=abc "http://127.0.0.1:$PORT3/probe?t=$TOKEN3")" 400
-    wait $WP 2>/dev/null
+    kill $WP 2>/dev/null; wait $WP 2>/dev/null
+    grep -q '^dev=0 = event[01] name=' "$D/probe.log" && grep -q '^dev=1 = event[01] name=' "$D/probe.log" && ok || bad "probe: device ids/names not logged"
+    grep -q "ev dev=1 type=1 code=50 value=1" "$D/probe.log" && ok || bad "probe: mirror device events not logged"
     grep -q "ls $D/in\|--- ls $D/in" "$D/probe.log" && ok || bad "probe: no device list"
     grep -q "^event0$" "$D/probe.log" && ok || bad "probe: event0 not listed"
     grep -q "ev dev=0 type=2 code=8 value=1" "$D/probe.log" && ok || bad "probe: raw event not logged"
@@ -193,6 +239,13 @@ PID=$!
 i=0; while kill -0 $PID 2>/dev/null && [ $i -lt 60 ]; do sleep 0.1; i=$((i+1)); done
 kill -0 $PID 2>/dev/null && bad "idle timeout" || ok
 wait $PID 2>/dev/null; PID=""
+# waiter mode (run.sh's idle loop): returns when the file appears, or after --ms
+T0=$(date +%s); "$BIN" --wait "$D/nofile" --ms 300; eq "wait rc (timeout)" $? 0
+( sleep 0.3; : > "$D/wfile" ) &
+"$BIN" --wait "$D/wfile" --ms 9000; eq "wait rc (file)" $? 0
+T1=$(date +%s)
+[ -f "$D/wfile" ] && [ $((T1 - T0)) -le 3 ] && ok || bad "--wait did not return when the file appeared ($((T1 - T0)) s)"
+wait
 # bad args
 "$BIN" --bogus 1 >/dev/null 2>&1; eq "bad args rc" $? 2
 

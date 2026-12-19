@@ -160,7 +160,7 @@ ui_wait_req() { # ui_wait_req <word> <max seconds>: wait for that page request (
         if ui_req_take; then [ "$REQ" = "$1" ] && return 0; log "UI: request '$REQ' dropped (waiting for '$1')"; fi
         kill -0 "$UI_HELPER" 2>/dev/null || return 1
         [ $(( $(date +%s) - _uw )) -lt "$2" ] || return 1
-        ui_sleep
+        ui_wait
     done
 }
 ui_start() {
@@ -214,7 +214,7 @@ ui_start() {
     while [ ! -f "$UI_REQ.ready" ]; do
         kill -0 "$UI_OPERA" 2>/dev/null && kill -0 "$UI_HELPER" 2>/dev/null || { log "UI: opera/helper exited early"; ui_stop; return 1; }
         [ "$_un" -lt 75 ] || { log "UI: page not ready in 15 s"; ui_stop; return 1; }
-        ui_sleep; _un=$((_un + 1))
+        ui_wait "$UI_REQ.ready" 200; _un=$((_un + 1))
     done
     log "UI: page ready"
     native_surface 10 >/dev/null 2>&1 || { log "UI: cannot show surface"; ui_stop; return 1; }
@@ -248,6 +248,6 @@ ui_menu() { # wait for the page's choice -> MODE (or exit); helper/opera death -
             log "UI: helper/opera died -> classic menu"; ui_stop; return 0
         fi
         [ $(( $(date +%s) - _um )) -lt 900 ] || exit 0
-        ui_sleep
+        ui_wait
     done
 }

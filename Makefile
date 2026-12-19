@@ -391,6 +391,7 @@ $(BUILD)/installer_ui_host: src/installer_ui/main.c
 installer_ui_test: $(BUILD)/installer_ui_host
 	sh src/installer_ui/test/smoke.sh $(BUILD)/installer_ui_host
 	node tests/installer_ui_layout_test.js
+	node tests/installer_ui_buttons_test.js
 	node tests/installer_ui_flow_test.js
 	cc -std=gnu99 -Wall -Wextra -o $(BUILD)/evdev_test src/installer_ui/test/evdev_test.c && $(BUILD)/evdev_test
 

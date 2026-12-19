@@ -48,6 +48,51 @@ int main(void)
     CK(strstr(js, "\"seq\":58") && strlen(js) > 100, "ring keeps the last 32 when the page lags");
     iu_q_json(&q, 9999, js, sizeof js);
     CK(strstr(js, "\"ev\":[]"), "since from the future (helper restart) -> empty, seq resyncs");
+    {
+        /* The car reports every commander notch on TWO event nodes (ids 2 and 4 in the real input-probe.log), press then
+           release on each, in varying order. Exactly one action per notch must come out, whatever the interleaving. */
+        static const struct { int dev; unsigned code; int value; unsigned long at; } S[] = {
+            { 2, 50, 1, 1000 }, { 4, 50, 1, 1001 }, { 2, 50, 0, 1002 }, { 4, 50, 0, 1003 },   /* notch 1: dev 2 first */
+            { 4, 50, 1, 1300 }, { 2, 50, 1, 1300 }, { 4, 50, 0, 1301 }, { 2, 50, 0, 1302 },   /* notch 2: mirror first (same ms) */
+            { 2, 50, 1, 1340 }, { 2, 50, 0, 1341 }, { 4, 50, 1, 1342 }, { 4, 50, 0, 1343 },   /* fast turn, 40 ms apart */
+            { 4, 50, 1, 1380 }, { 2, 50, 1, 1381 }, { 2, 50, 0, 1382 }, { 4, 50, 0, 1383 },
+            { 2, 50, 1, 1420 }, { 4, 50, 1, 1421 }, { 2, 50, 0, 1421 }, { 4, 50, 0, 1422 },
+            { 4, 49, 1, 3000 }, { 2, 49, 1, 3001 }, { 4, 49, 0, 3002 }, { 2, 49, 0, 3003 },   /* after a pause the mirror leads: prev */
+            { 4, 330, 1, 3004 }, { 4, 330, 0, 3005 },                                         /* BTN_TOUCH: unmapped, never an owner */
+            { 2, 28, 1, 3200 }, { 4, 28, 1, 3201 }, { 2, 28, 0, 3300 }, { 4, 28, 0, 3301 },   /* press: select */
+            { 4, 14, 1, 5000 }, { 2, 14, 1, 5002 }, { 4, 14, 0, 5100 }, { 2, 14, 0, 5101 }    /* back */
+        };
+        iu_own_t own; iu_q_t q2; unsigned k;
+        memset(&own, 0, sizeof own); memset(&q2, 0, sizeof q2);
+        for (k = 0; k < sizeof S / sizeof S[0]; k++) {
+            memset(&e, 0, sizeof e); e.type = 1; e.code = (unsigned short)S[k].code; e.value = S[k].value;
+            n = iu_ev_translate(&e, o);
+            if (n > 0 && !iu_own_accept(&own, S[k].dev, S[k].at)) continue;
+            for (i = 0; i < n; i++) iu_q_push(&q2, o[i]);
+        }
+        iu_q_json(&q2, 0, js, sizeof js);
+        CK(!strcmp(js, "{\"seq\":8,\"ev\":[\"next\",\"next\",\"next\",\"next\",\"next\",\"prev\",\"select\",\"back\"]}"), js);
+
+        /* owner rules */
+        memset(&own, 0, sizeof own);
+        CK(iu_own_accept(&own, 7, 100) == 1, "first device becomes the owner");
+        CK(iu_own_accept(&own, 9, 150) == 0, "another device is dropped while the owner is active");
+        CK(iu_own_accept(&own, 7, 400) == 1, "the owner keeps being accepted");
+        CK(iu_own_accept(&own, 9, 899) == 0, "still dropped 499 ms after the owner's last action");
+        CK(iu_own_accept(&own, 9, 900) == 1, "taken over once the owner was quiet for IU_OWN_MS");
+        CK(iu_own_accept(&own, 7, 950) == 0, "and the old owner is now the duplicate");
+        iu_own_gone(&own, 7);
+        CK(iu_own_accept(&own, 7, 960) == 0, "a non-owner vanishing changes nothing");
+        iu_own_gone(&own, 9);
+        CK(iu_own_accept(&own, 7, 961) == 1, "owner vanished -> lock released at once");
+        /* 20 notches 30 ms apart on both nodes: none lost, none doubled */
+        memset(&own, 0, sizeof own); n = 0;
+        for (k = 0; k < 20; k++) {
+            n += iu_own_accept(&own, (k & 1) ? 2 : 4, 10000 + k * 30);
+            n += iu_own_accept(&own, (k & 1) ? 4 : 2, 10000 + k * 30 + 1);
+        }
+        CK(n == 20, "fast turn: exactly one action per notch");
+    }
     printf(fails ? "evdev_test: %d FAIL\n" : "evdev_test: all ok\n", fails);
     return fails ? 1 : 0;
 }

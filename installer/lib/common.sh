@@ -100,6 +100,14 @@ ui_partial() { # KB of the file being copied right now
     [ "$_pq" -le "$UI_PCT" ] || progress "$_pq"
 }
 ui_sleep() { sleep 0.2 2>/dev/null || sleep 1; }
+ui_wait() { # ui_wait [file] [ms]: wait for a page request. ONE spawn that returns the moment the file appears (default: the
+    # request file, 1000 ms) instead of a `sleep 0.2` loop: the request is picked up within ~20 ms and the idle loop no
+    # longer forks several times a second next to the software-rendered page. Any problem -> plain ui_sleep.
+    if [ -n "$UI_DIR" ] && [ -n "$UI_REQ" ] && [ -x "$UI_DIR/installer_ui" ]; then
+        "$UI_DIR/installer_ui" --wait "${1:-$UI_REQ}" --ms "${2:-1000}" >/dev/null 2>&1 && return 0
+    fi
+    ui_sleep
+}
 message() {
     UI_MSG=$(ui_clean "$1"); ui_write
     [ "$UI_MODE" != 1 ] || return 0
