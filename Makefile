@@ -422,7 +422,24 @@ NAVLIB_FILES := $(notdir $(wildcard $(NAV)/lib/*.sh))
 radio_hook:
 	DOCKER="$(DOCKER)" TC_IMAGE="$(TC_IMAGE)" sh tools/radio_patch/build_hook.sh
 
-payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc favorite_mmui installer_ui radio_hook
+CP_TIME_APP := installer/packages/cptime/app
+.PHONY: cptime _cptime_frame
+cptime: $(BUILD)/cptime-observer
+	$(DRUN) $(TC_IMAGE) make -f Makefile _cptime_frame
+	@mkdir -p $(CP_TIME_APP)/bin $(CP_TIME_APP)/lib
+	cp $(BUILD)/cptime-observer $(CP_TIME_APP)/bin/
+	cp $(BUILD)/libcptime-frame.so $(CP_TIME_APP)/lib/
+
+$(BUILD)/cptime-observer: src/cptime/boot_timing.c
+	@mkdir -p $(@D)
+	$(DRUN) $(MUSL_IMAGE) sh -c 'cc -std=c99 -O2 -Wall -Wextra -Werror -march=armv7-a -mtune=cortex-a9 -mfpu=neon -static -s -o $@ $<'
+
+_cptime_frame: $(BUILD)/libcptime-frame.so
+$(BUILD)/libcptime-frame.so: src/cptime/first_frame.c
+	@mkdir -p $(@D)
+	$(CC_ARM) $(CFLAGS_SO) -shared -Wl,--no-undefined,-s -o $@ $< -ldl
+
+payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc favorite_mmui installer_ui radio_hook cptime
 	@mkdir -p $(APP)/bin $(APP)/scripts $(APP)/data $(APP)/syshealth $(UIP)
 	cp $(SODIR)/libpatch-blmjcicarplay.so $(APP)/bin/libpatch-blmjcicarplay.so
 	cp $(BTLE_OBJ)/libbtle_shim.so $(APP)/bin/libbtle_shim.so
@@ -452,6 +469,7 @@ checksums:
 	 sums() { d=$$1; shift; K=$$d/checksums.txt; : > $$K; for f in "$$@"; do [ -f "$$d/$$f" ] || continue; echo "$$(md5 "$$d/$$f") $$(wc -c < "$$d/$$f" | tr -d ' ') $$f" >> $$K; done; }; \
 	 sums $(APP) $(CKSUM_FILES); \
 	 sums installer/packages/radio/app lib/libno_radio_autoplay.so; \
+	 sums $(CP_TIME_APP) bin/cptime-observer lib/libcptime-frame.so; \
 	 sums $(UIP) $(UI_FILES); \
 	 sums installer/lib $(LIB_FILES); \
 	 sums $(NAV)/lib $(NAVLIB_FILES); \

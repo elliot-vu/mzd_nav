@@ -49,3 +49,19 @@ Dùng cùng iPhone, cáp, cổng USB, trạng thái khóa màn hình và thời 
 | E. Thử giảm tải Android Auto | Chỉ sau baseline, thử một biến duy nhất. Lặp A và D với cấu hình thử và hoàn nguyên nếu không có cải thiện đo được hoặc sai hành vi. |
 
 **Save Logs** hiện có thể lấy `diag.log` và log CarPlay bridge. Những log này hỗ trợ đối chiếu nhưng chưa chắc có timestamp OEM của USB/VBS, readiness hoặc screen-resource. Cấu hình syslog stock chuyển log đang chạy tới `/jci/tools/process-log /var/log/running_log/ 512` và ghi log lỗi vào `/data_persist/log/error_logs/`. Cần xác nhận xe hiện bật thu log, các chặng cần đo có phát log, và log của lần boot đó còn lưu. Nếu thiếu, dùng timeline video để so A/B và lấy log boot OEM trước khi chọn điểm tối ưu. Hiện chưa có bằng chứng để bỏ state gate, giảm timeout hay đẩy Bluetooth/Wi-Fi lên trước các dependency stock. [syslog-ng.conf](/Users/elliotvu/workspace/retrofit/extracted/rootfs1upd/rootfs/etc/syslog-ng.conf:183)
+
+## Ghi mốc tự động với CarPlay Boot Timing
+
+CarPlay Boot Timing là package riêng. Bộ ghi chạy trong cả hai lượt đo để chi phí quan sát giống nhau. Nó ghi hai mốc theo cùng đồng hồ monotonic kể từ khi hệ điều hành khởi động.
+
+| Mốc | Nguồn dữ liệu |
+| --- | --- |
+| USB ready | Lần đầu bộ ghi thấy `/var/run/usb_driver_ready` do script stock tạo. Chu kỳ kiểm tra 100 ms. Mốc này đo USB stack sẵn sàng và chưa xác nhận iPhone đã được nhận. |
+| Khung hình CarPlay đầu | Hook chỉ nạp vào `carplayd` ghi nhận khung hình CarPlay đã giải mã đầu tiên tại video sink. Mốc xảy ra trước khi panel thực sự quét khung hình. |
+
+1. Trên CMU đang đỗ, cài **CarPlay Boot Timing**. Nếu đã cài **CarPlay USB Startup**, gỡ package đó để lấy baseline. Cắm cáp trước ACC rồi boot để lấy mốc có dây. Với wireless, rút cáp và lặp lại sau khi CMU đã tắt hẳn.
+2. Mở **CarPlay Boot Timing → Save Logs** để lưu baseline. Log có nhãn `baseline` hoặc `cpusb_installed` và các mốc thời gian tính bằng mili giây. Bộ ghi quan sát trong 180 giây và ghi rõ mốc còn thiếu nếu hết thời gian chờ.
+3. Bật **CarPlay USB Startup**, giữ **CarPlay Boot Timing** đã cài, rồi lặp hai ca với cùng iPhone, cáp và cổng USB. So mốc USB ready, mốc khung hình đầu và khoảng cách giữa hai mốc ở từng ca. Lặp vài lần nếu tình trạng chậm chỉ xảy ra thỉnh thoảng.
+4. **Save Logs** lưu lần ghi hiện tại và lần trước nếu chúng tồn tại, vào một thư mục riêng bên dưới `logs/carplay-boot.*/` trên USB. Xuất log trước mỗi lần thay đổi cấu hình để giữ đủ bản đo. Gỡ **CarPlay Boot Timing** khi đã đo xong. Các file timing đã ghi vẫn được giữ để xuất lại.
+
+`0 ms` là mốc đồng hồ kernel và có thể lệch so với lúc người dùng bật ACC. Có thể dùng video để đo riêng ACC → khung hình nhìn thấy trên màn hình.
