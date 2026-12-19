@@ -151,12 +151,13 @@ ui_req_take() { # consume the request file written by the helper; REQ = its word
                 case "$_ri" in ''|*[!a-z0-9]*) return 1 ;; esac
                 [ "${#_ri}" -le 12 ] && return 0 ;;
     esac
+    log "UI: invalid request '$REQ' dropped"
     return 1
 }
 ui_wait_req() { # ui_wait_req <word> <max seconds>: wait for that page request (or the helper dying)
     _uw=$(date +%s)
     while :; do
-        ui_req_take && [ "$REQ" = "$1" ] && return 0
+        if ui_req_take; then [ "$REQ" = "$1" ] && return 0; log "UI: request '$REQ' dropped (waiting for '$1')"; fi
         kill -0 "$UI_HELPER" 2>/dev/null || return 1
         [ $(( $(date +%s) - _uw )) -lt "$2" ] || return 1
         ui_sleep
@@ -222,7 +223,9 @@ ui_menu() { # wait for the page's choice -> MODE (or exit); helper/opera death -
                 logs) pkg_action_ok logs && MODE=logs ;;
                 back) log "UI: back to home"; FEATURE=""; return 0 ;;
                 exit) exit 0 ;;
+                *) log "UI: request '$REQ' dropped (menu)" ;;
             esac
+            [ -n "$MODE" ] || case "$REQ" in install|update|uninstall|logs) log "UI: request '$REQ' refused (not offered by this package)" ;; esac
             if [ -n "$MODE" ]; then
                 # Answer the page IMMEDIATELY (before remount/log/lock work) so it never falls back to the menu.
                 log "UI: request taken: $REQ -> $MODE"

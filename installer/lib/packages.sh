@@ -248,6 +248,7 @@ ui_home() { # pkg_snapshot already ran in ui_start
                             break
                         fi
                         pkg_snapshot; break ;;
+                    *) log "UI: request '$REQ' dropped (home: only open-<id>/exit are accepted)" ;;
                 esac
             fi
             if ! kill -0 "$UI_HELPER" 2>/dev/null || ! kill -0 "$UI_OPERA" 2>/dev/null; then

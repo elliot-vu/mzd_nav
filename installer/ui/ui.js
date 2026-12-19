@@ -8,6 +8,7 @@
     var lastStepi = -1, lastStepAct = '', stepSince = 0;
     var feats = [], hf = 0, hoff = 0, pendTo = '', PAGE = 4, hrow = [];
     var ready = false, errHold = false, started = false, runAt = 0, PEND_MS = 20000;
+    var sel = '', held = '', outq = [], sending = false, sendAt = 0;
 
     function esc(t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
     function xhr(method, path, body, cb) {
@@ -22,6 +23,20 @@
         } catch (e) { fin(false, '', 0); }
     }
     function post(a, cb) { xhr('POST', '/action', 'a=' + a, cb); }
+    // One-slot request file on the shell side: the helper answers 409 while the previous request is unconsumed. Requests go
+    // through a FIFO and are retried on 409/failure (up to PEND_MS), so none is silently lost or reordered.
+    function pump() {
+        var a;
+        if (sending || !outq.length) { return; }
+        a = outq[0]; sending = true;
+        post(a, function (ok, text, code) {
+            sending = false;
+            if (ok || code === 400) { outq.shift(); pump(); return; }
+            if (new Date().getTime() - sendAt > PEND_MS) { outq = []; return; }
+            setTimeout(pump, 300);
+        });
+    }
+    function send(a) { if (!outq.length) { sendAt = new Date().getTime(); } outq.push(a); pump(); }
 
     var SCR = { wait: 's-wait', home: 's-home', menu: 's-menu', confirm: 's-confirm', ask: 's-ask', prog: 's-prog', done: 's-done' };
     function focusables() {
@@ -97,15 +112,15 @@
 
     function act(a) {
         if (a.indexOf('open-') === 0) {
-            pendTo = 'menu'; pendingAt = new Date().getTime();
+            pendTo = 'menu'; pendingAt = new Date().getTime(); sel = a.substr(5); held = '';
             show('menu', 0);
-            post(a);
+            send(a);
             return;
         }
         if (a === 'back') {
             pendTo = 'home'; pendingAt = new Date().getTime();
-            show('home', hf);
-            post('back');
+            show('home', hf); held = '';
+            send('back');
             return;
         }
         if (a === 'confirm') { show('confirm', 0); return; }
@@ -115,11 +130,12 @@
             target = 0; shown = 0;
             show('prog');
             renderProg({ state: 'running', action: a, pct: 0, step: 'Starting…', msg: '', steps: [], stepi: 0, log_tail: [] });
-            post(a);
+            // the shell only accepts menu actions once it is IN this package's menu: hold the action until the status says so
+            if (st && st.state === 'menu' && st.feature === sel) { send(a); } else { held = a; }
             return;
         }
-        if (a === 'yes' || a === 'no') { post(a); return; }
-        if (a === 'reboot' || a === 'exit') { post(a); }
+        if (a === 'yes' || a === 'no') { send(a); return; }
+        if (a === 'reboot' || a === 'exit') { send(a); }
     }
     function pick() {
         if (screen === 'home') { if (hf < feats.length) { if (feats[hf].ok !== false) { act('open-' + feats[hf].id); } } else { act('exit'); } return; }
@@ -223,7 +239,10 @@
             pendTo = '';
         }
         if (s.state === 'wait') { if (!pending && !errHold) { show('wait'); pill('', 'Starting'); } return; }
-        if (pending && s.state === 'menu') { return; }
+        if (pending && (s.state === 'menu' || s.state === 'home')) {
+            if (held && s.state === 'menu' && s.feature === sel) { send(held); held = ''; }
+            return;
+        }
         if ((errHold || started) && (s.state === 'menu' || s.state === 'home')) { return; }
         if (s.state !== 'menu' && s.state !== 'home') { errHold = false; }
         if (s.state === 'running') { started = true; }
