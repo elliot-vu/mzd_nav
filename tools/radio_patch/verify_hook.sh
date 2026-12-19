@@ -68,6 +68,7 @@ docker run --rm --platform linux/arm/v7 \
             /tmp/probe hook $fake "$name" "$name"
         done
         /tmp/probe hook /tmp/other_ui.so FM FM
+        /tmp/probe boot $fake
         LD_PRELOAD="$hook $deps" /tmp/probe patch $real stock enable applied
         LD_PRELOAD="$hook $deps" /tmp/probe patch $real stock watcher applied
         LD_PRELOAD="$hook $deps" /tmp/probe patch $bad mismatch enable mismatch
@@ -78,13 +79,15 @@ docker run --rm --platform linux/arm/v7 \
 
 log=$(ls "$work"/hudlogs/radio_*.log 2>/dev/null | head -n 1)
 [ -n "$log" ] || { echo "no radio log written" >&2; exit 1; }
-for want in 'hook 3.1 loaded pid=' 'patch=ok regions=10 trigger=enable' 'patch=ok regions=10 trigger=watcher' \
+for want in 'hook 3.2 loaded pid=' 'patch=ok regions=10 trigger=enable' 'patch=ok regions=10 trigger=watcher' \
     'patch=skipped reason=mismatch offset=0x3dd18 trigger=enable' \
     'patch=skipped reason=mismatch offset=0x3dd18 trigger=watcher' \
     'patch=skipped reason=layout trigger=enable' \
     'active=FM prev=USB broadcast=FM current=FM -> active=NONE' \
     'active=USB prev=USB broadcast=FM current=FM -> active=USB' \
-    'enable: LastModeStatus subscriber wrapped result=0' 'GetLastMode requested result=0'; do
+    'enable: LastModeStatus subscriber wrapped result=0' \
+    'boot radio stop: SourceSelect on=CMUMEDIA off=FM rc=42' 'boot radio stop: SourceSelect on=CMUMEDIA off=DAB rc=42' \
+    'boot radio stop: SourceSelect on=CMUMEDIA off=XM rc=42' 'SetLastMode #1 active=AM prev=USB broadcast=FM -> active=NONE' 'GetLastMode requested result=0'; do
     grep -qF -- "$want" "$log" || { echo "radio log lacks: $want" >&2; sed -n 1,60p "$log" >&2; exit 1; }
 done
 echo "--- radio log sample ---"

@@ -97,6 +97,30 @@ Preload ghi vào `/data_persist/hudlogs/radio_YYYYMMDD.log` (hoặc `radio_nodat
 
 Nếu log đủ `patch=ok` và `-> active=NONE` mà FM vẫn kêu lúc bật máy, tiếng đến từ VIP/TAU trước MMUI; cần truy tiếp ngoài MMUI.
 
+## Radio Autoplay 3.2: chặn từ phía VIP (CHƯA kiểm chứng trên xe)
+
+**Hiện tượng.** Bản 3.1 hiệu quả khi nguồn cuối là CarPlay, nhưng khi nguồn cuối là FM thì radio vẫn phát sau ACC tắt/bật, thậm chí qua reboot CMU.
+
+**Nguyên nhân (suy ra từ firmware, chưa xác nhận trên xe).** Bộ dò FM và ampli do VIP điều khiển, không phải CMU. VIP tự giữ/khởi động FM (nó lưu last mode và có nguồn hiện hành riêng). MMUI nhận `active=NONE` nên không bao giờ bảo VIP rời FM; phía CMU không còn gì bật FM nhưng VIP vẫn phát.
+
+**Hai lớp mới** (cùng preload `jciMMUI`, fail-soft, không đổi những gì chuyển cho UIA):
+
+1. `VBS_AM_SetLastMode` được bọc: nếu `active` là AM/FM/DAB/XM thì lưu `NONE` (prev/broadcast giữ nguyên), để VIP không còn lưu radio làm last mode. Nguồn khác đi qua nguyên trạng. Không resolve được symbol thật thì trả `-1`.
+2. Dừng radio lúc khởi động: `GetLastMode` của MMUI ghi nhớ `conn` và bật cờ chờ. Tín hiệu LastModeStatus kế tiếp tiêu thụ cờ (nguyên tử, tối đa một lần cho mỗi `GetLastMode`); nếu `active` hoặc `currentSource` là radio, hook gọi `VBS_AM_SourceSelect(conn, "CMUMEDIA", "NONE", "NONE", <radio>, "NONE", "NONE", noop_cb, NULL)` (bất đồng bộ, như stock khi media CMU tiếp quản từ FM). Radio tắt = `currentSource` nếu là radio, không thì `active`. Không có `GetLastMode` trước, hoặc cả hai không phải radio: không gọi (cờ vẫn bị tiêu thụ).
+
+**Dòng log mới** trong `radio_*.log` (có giới hạn số dòng):
+
+| Dòng | Ý nghĩa |
+| --- | --- |
+| `hook 3.2 loaded pid=..` | Phiên bản hook. |
+| `SetLastMode #n active=FM prev=.. broadcast=.. -> active=NONE` | Đã đổi radio thành NONE trước khi gửi cho VIP (tối đa 20 dòng/tiến trình). |
+| `boot radio stop: SourceSelect on=CMUMEDIA off=FM rc=N` | Đã yêu cầu VIP rời radio; `rc` là mã trả về của lệnh gọi. |
+| `boot radio stop: skipped(no symbol\|no connection) off=..` | Không gọi được (thiếu symbol hoặc conn). |
+
+**Cần thử trên xe:** "đang phát FM -> tắt ACC -> bật ACC" và "đang phát FM -> reboot CMU". Lưu ý: LẦN KHỞI ĐỘNG ĐẦU SAU KHI CÀI vẫn có thể nghe FM một lúc cho tới khi MMUI lên, vì VIP còn giữ FM làm last mode từ trước bản cập nhật và âm thanh sớm của VIP có trước MMUI. Nếu FM vẫn phát ở các lần sau, gửi `radio_*.log` qua Save Logs (xem `current=` trong các dòng LastModeStatus, và các dòng `boot radio stop` / `SetLastMode`).
+
+**Kiểm thử máy chủ:** `tools/radio_patch/verify_hook.sh` (`runtime_probe boot`) kiểm SetLastMode radio -> NONE và nguồn khác nguyên trạng; dừng radio chạy đúng một lần sau `GetLastMode` với đúng đối số khi `active` hoặc `current` là radio; không chạy khi thiếu `GetLastMode`, khi `GetLastMode` lỗi, hoặc khi không phải radio. `tests/test_radio_package.sh` kiểm .so dựng sẵn xuất `VBS_AM_SetLastMode` và mang chuỗi 3.2.
+
 ## Cài và gỡ trên CMU
 
 Giải nén [cmu-radio-autoplay-symbol-package.zip](../build/cmu-radio-autoplay-symbol-package.zip) vào thư mục gốc của bộ cài đa package hiện có. Sau khi giải nén, package nằm ở `packages/radio/`.

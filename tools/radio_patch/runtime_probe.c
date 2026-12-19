@@ -19,13 +19,23 @@ typedef int (*enable_fn)(void *, int, last_mode_cb, void *);
 int VBS_AM_LastModeStatus_enable(void *, int, last_mode_cb, void *);
 int VBS_AM_GetLastMode(void *, get_mode_cb, void *);
 void emit_status(const char *, int);
+void emit_status2(const char *, const char *);
 void fail_request(void);
+int VBS_AM_SetLastMode(void *, const char *, const char *, const char *, void *, void *);
+int rec_set_calls(void);
+const char *rec_set(int);
+int rec_ss_calls(void);
+const char *rec_ss(int);
+void *rec_ss_conn(void);
 
 #if defined(PROVIDER)
 static void *subscription;
 static void *user_data;
 static last_mode_cb subscriber;
 static int should_fail;
+static int set_calls, ss_calls;
+static char set_args[3][16], ss_args[6][16];
+static void *ss_conn;
 
 void fail_request(void)
 {
@@ -39,6 +49,42 @@ int VBS_AM_LastModeStatus_enable(void *connection, int enable, last_mode_cb call
     subscriber = enable ? callback : NULL;
     user_data = data;
     return 0;
+}
+
+int VBS_AM_SetLastMode(void *connection, const char *active, const char *previous,
+                       const char *broadcast, void *callback, void *data)
+{
+    assert(connection && callback && data);
+    ++set_calls;
+    snprintf(set_args[0], sizeof(set_args[0]), "%s", active);
+    snprintf(set_args[1], sizeof(set_args[1]), "%s", previous);
+    snprintf(set_args[2], sizeof(set_args[2]), "%s", broadcast);
+    return 0;
+}
+
+int VBS_AM_SourceSelect(void *connection, const char *a, const char *b, const char *c,
+                        const char *d, const char *e, const char *f, void *callback, void *data)
+{
+    const char *args[6] = {a, b, c, d, e, f};
+    int i;
+    assert(callback != NULL && data == NULL);
+    ++ss_calls;
+    ss_conn = connection;
+    for (i = 0; i < 6; ++i)
+        snprintf(ss_args[i], sizeof(ss_args[i]), "%s", args[i]);
+    return 42;
+}
+
+int rec_set_calls(void) { return set_calls; }
+const char *rec_set(int i) { return set_args[i]; }
+int rec_ss_calls(void) { return ss_calls; }
+const char *rec_ss(int i) { return ss_args[i]; }
+void *rec_ss_conn(void) { return ss_conn; }
+
+void emit_status2(const char *active, const char *current)
+{
+    if (subscriber)
+        subscriber(subscription, 3, active, "USB", "FM", current, 7, 8, 9, user_data);
 }
 
 int VBS_AM_GetLastMode(void *connection, get_mode_cb callback, void *data)
@@ -115,6 +161,92 @@ void probe(const char *source, const char *after)
     expect_status(source, after, 1);
 }
 
+/* 3.2: SetLastMode rewrite and the one-shot boot radio stop (run only with the hook preloaded). */
+static void any_cb(void *conn, uint8_t state, const char *active, const char *previous,
+                   const char *broadcast, const char *current, uint8_t x, uint8_t y,
+                   uint8_t z, void *data)
+{
+    (void)conn; (void)state; (void)previous; (void)broadcast; (void)current;
+    (void)x; (void)y; (void)z; (void)data;
+    expected = active;
+    ++reports;
+}
+
+static void expect_stop(int calls, const char *off)
+{
+    assert(rec_ss_calls() == calls);
+    assert(rec_ss_conn() == &connection);
+    assert(strcmp(rec_ss(0), "CMUMEDIA") == 0 && strcmp(rec_ss(1), "NONE") == 0);
+    assert(strcmp(rec_ss(2), "NONE") == 0 && strcmp(rec_ss(3), off) == 0);
+    assert(strcmp(rec_ss(4), "NONE") == 0 && strcmp(rec_ss(5), "NONE") == 0);
+}
+
+static void set_case(const char *in, const char *out)
+{
+    int calls = rec_set_calls();
+    assert(VBS_AM_SetLastMode(&connection, in, "USB", "FM", (void *)any_cb, &token) == 0);
+    assert(rec_set_calls() == calls + 1);
+    assert(strcmp(rec_set(0), out) == 0 && strcmp(rec_set(1), "USB") == 0 && strcmp(rec_set(2), "FM") == 0);
+}
+
+void boot_probe(void)
+{
+    int fired = 0, seen;
+    assert(VBS_AM_LastModeStatus_enable(&connection, 1, any_cb, &token) == 0);
+
+    /* no GetLastMode yet: never fires */
+    emit_status2("FM", "FM");
+    assert(rec_ss_calls() == 0);
+
+    /* non-radio: flag is consumed, a later radio signal does not fire */
+    assert(VBS_AM_GetLastMode(&connection, get_mode, &token) == 0);
+    emit_status2("USB", NULL);
+    emit_status2("FM", "FM");
+    assert(rec_ss_calls() == 0);
+    assert(VBS_AM_GetLastMode(&connection, get_mode, &token) == 0);
+    emit_status2("NONE", "USB");
+    emit_status2("FM", "FM");
+    assert(rec_ss_calls() == 0);
+
+    /* active radio + current radio: exactly once, forwarded active still NONE */
+    assert(VBS_AM_GetLastMode(&connection, get_mode, &token) == 0);
+    seen = reports;
+    emit_status2("FM", "FM");
+    assert(reports == seen + 1 && strcmp(expected, "NONE") == 0);
+    expect_stop(++fired, "FM");
+    emit_status2("FM", "FM");
+    emit_status2("AM", "AM");
+    assert(rec_ss_calls() == fired);
+
+    /* current radio only: off = current; forwarded active unchanged */
+    assert(VBS_AM_GetLastMode(&connection, get_mode, &token) == 0);
+    emit_status2("USB", "DAB");
+    assert(strcmp(expected, "USB") == 0);
+    expect_stop(++fired, "DAB");
+
+    /* active radio only: off = active */
+    assert(VBS_AM_GetLastMode(&connection, get_mode, &token) == 0);
+    emit_status2("XM", NULL);
+    expect_stop(++fired, "XM");
+
+    /* failed GetLastMode leaves nothing pending */
+    fail_request();
+    assert(VBS_AM_GetLastMode(&connection, get_mode, &token) == -7);
+    emit_status2("FM", "FM");
+    assert(rec_ss_calls() == fired);
+
+    /* SetLastMode */
+    assert(rec_set_calls() == 0);
+    set_case("AM", "NONE");
+    set_case("FM", "NONE");
+    set_case("DAB", "NONE");
+    set_case("XM", "NONE");
+    set_case("USB", "USB");
+    set_case("NONE", "NONE");
+    set_case("BTMUSIC", "BTMUSIC");
+    assert(VBS_AM_LastModeStatus_enable(&connection, 0, any_cb, &token) == 0);
+}
+
 #else
 struct patch_region {
     unsigned int offset;
@@ -178,6 +310,21 @@ static void check_protection(const unsigned char *base)
     fprintf(stderr, "probe: guest UIA mapping not listed, permissions not checked\n");
 }
 
+static int boot_probe_main(char **argv)
+{
+    void *handle = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
+    void (*boot)(void);
+    if (!handle) {
+        fprintf(stderr, "probe: %s\n", dlerror());
+        return 1;
+    }
+    boot = (void (*)(void))dlsym(handle, "boot_probe");
+    assert(boot);
+    boot();
+    printf("Radio VBS boot-stop/SetLastMode probe passed\n");
+    return 0;
+}
+
 static int hook_probe(char **argv)
 {
     void *handle = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
@@ -236,11 +383,13 @@ static int patch_probe(char **argv)
 
 int main(int argc, char **argv)
 {
+    if (argc == 3 && strcmp(argv[1], "boot") == 0)
+        return boot_probe_main(argv);
     if (argc == 5 && strcmp(argv[1], "hook") == 0)
         return hook_probe(argv);
     if (argc == 6 && strcmp(argv[1], "patch") == 0)
         return patch_probe(argv);
-    fprintf(stderr, "usage: probe hook <uia> <source> <after> | patch <uia> <before> <trigger> <after>\n");
+    fprintf(stderr, "usage: probe boot <uia> | probe hook <uia> <source> <after> | patch <uia> <before> <trigger> <after>\n");
     return 2;
 }
 #endif

@@ -181,4 +181,13 @@ run uninstall
     pkg_needs_reboot uninstall
 )
 
+# The built hook (3.2) exports the three VBS wrappers and carries the 3.2 strings.
+BUILT="$ROOT/installer/packages/radio/app/lib/libno_radio_autoplay.so"
+for sym in VBS_AM_LastModeStatus_enable VBS_AM_GetLastMode VBS_AM_SetLastMode; do
+    LC_ALL=C grep -aFq "$sym" "$BUILT"
+done
+LC_ALL=C grep -aFq 'hook 3.2 loaded' "$BUILT"
+LC_ALL=C grep -aFq 'boot radio stop' "$BUILT"
+grep -qx 'version=3.2' "$ROOT/installer/packages/radio/package.conf"
+
 printf 'Radio package lifecycle passed\n'

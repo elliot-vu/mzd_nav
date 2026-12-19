@@ -12,6 +12,11 @@
  *     Trigger: the VBS_AM_LastModeStatus_enable wrapper; a short-lived watcher thread applies it if the
  *     library is loaded but the wrapper was never reached.
  *
+ * 3.2 adds two layers for the VIP, which keeps/starts FM by itself (MMUI never tells it to leave):
+ *  3. VBS_AM_SetLastMode wrapper: a radio "active" is stored as "NONE" (prev/broadcast untouched).
+ *  4. Boot radio stop: after GetLastMode, the first LastModeStatus whose active or current source is
+ *     radio makes the hook call VBS_AM_SourceSelect(on=CMUMEDIA, off=<radio>) once (async, no-op cb).
+ *
  * Diagnostics: /data_persist/hudlogs/radio_YYYYMMDD.log (a few lines per boot, size capped).
  */
 #define _GNU_SOURCE
@@ -39,7 +44,7 @@ struct patch_region {
 };
 #include "patch_data.h"
 
-#define RADIO_VERSION "3.1"
+#define RADIO_VERSION "3.2"
 #define REGION_COUNT (sizeof(patch_regions) / sizeof(patch_regions[0]))
 #define MMUI_SYSTEM "libjciuiasystem.so"
 #define VBS_CLIENT "/jci/lib/libjcivbsamclient.so"
@@ -48,6 +53,7 @@ struct patch_region {
 #endif
 #define LOG_FILE_CAP (256 * 1024)   /* bytes per daily file */
 #define LOG_STATUS_CAP 40           /* LastModeStatus lines per process */
+#define LOG_SET_CAP 20              /* SetLastMode rewrite lines per process */
 #define WATCH_STEP_MS 100
 #define WATCH_TOTAL_MS 120000
 #define WATCH_GRACE_MS 2000         /* library loaded, wrapper still not reached */
@@ -58,6 +64,9 @@ typedef void (*last_mode_cb)(void *, uint8_t, const char *, const char *, const 
 typedef void (*get_mode_cb)(void *, uint8_t, void *);
 typedef int (*enable_fn)(void *, int, last_mode_cb, void *);
 typedef int (*get_mode_fn)(void *, get_mode_cb, void *);
+typedef int (*set_mode_fn)(void *, const char *, const char *, const char *, void *, void *);
+typedef int (*source_select_fn)(void *, const char *, const char *, const char *, const char *,
+                                const char *, const char *, void *, void *);
 
 /* Strings radio.s addresses inside the stock library; checked before patching. */
 static const struct { unsigned int offset; const char *text; } stock_strings[] = {
@@ -74,6 +83,9 @@ static last_mode_cb mmui_callback;
 static volatile int wrapper_reached;
 static int patch_done;      /* under patch_lock: a verdict was reached and logged */
 static int status_lines;    /* under log_lock */
+static int set_lines;       /* under log_lock */
+static void *volatile restore_conn;     /* connection of the last MMUI GetLastMode */
+static volatile int restore_pending;    /* set by GetLastMode, consumed by one LastModeStatus */
 
 /* ---- diagnostics ------------------------------------------------------------------------- */
 
@@ -332,6 +344,38 @@ static int is_radio(const char *source)
            strcmp(source, "DAB") == 0 || strcmp(source, "XM") == 0;
 }
 
+static void noop_cb(void *a, void *b, void *c, void *d)
+{
+    (void)a; (void)b; (void)c; (void)d;
+}
+
+/* The VIP may already be playing FM (its own saved last mode); tell it to hand over to CMU media. */
+static void boot_radio_stop(const char *active, const char *current)
+{
+    source_select_fn select;
+    char off[16];
+    const char *radio = NULL;
+    void *conn;
+    int rc;
+
+    if (current && is_radio(current))
+        radio = current;
+    else if (active && is_radio(active))
+        radio = active;
+    if (!radio)
+        return;
+    snprintf(off, sizeof(off), "%s", radio);
+    __sync_synchronize();
+    conn = restore_conn;
+    select = (source_select_fn)resolve_vbs("VBS_AM_SourceSelect");
+    if (!select || !conn) {
+        radio_log("boot radio stop: skipped(%s) off=%s", !select ? "no symbol" : "no connection", off);
+        return;
+    }
+    rc = select(conn, "CMUMEDIA", "NONE", "NONE", off, "NONE", "NONE", (void *)noop_cb, NULL);
+    radio_log("boot radio stop: SourceSelect on=CMUMEDIA off=%s rc=%d", off, rc);
+}
+
 static void last_mode_status(void *connection, uint8_t status, const char *active,
                              const char *previous, const char *broadcast, const char *current,
                              uint8_t first, uint8_t second, uint8_t third, void *user_data)
@@ -359,6 +403,10 @@ static void last_mode_status(void *connection, uint8_t status, const char *activ
 
     callback(connection, status, forwarded, previous, broadcast, current,
              first, second, third, user_data);
+
+    /* The flag is consumed by exactly one signal, whether or not a stop is needed. */
+    if (__sync_lock_test_and_set(&restore_pending, 0))
+        boot_radio_stop(active, current);
 }
 
 __attribute__((visibility("default")))
@@ -394,14 +442,48 @@ __attribute__((visibility("default")))
 int VBS_AM_GetLastMode(void *connection, get_mode_cb callback, void *data)
 {
     get_mode_fn stock_get = (get_mode_fn)resolve_vbs("VBS_AM_GetLastMode");
-    int result;
+    int result, mmui;
 
     if (!stock_get) {
         radio_log("GetLastMode: cannot resolve VBS_AM_GetLastMode");
         return -1;
     }
+    mmui = is_mmui_callback((const void *)callback);
+    if (mmui) {
+        restore_conn = connection;
+        __sync_synchronize();
+        restore_pending = 1;
+    }
     result = stock_get(connection, callback, data);
-    if (is_mmui_callback((const void *)callback))
+    if (mmui) {
+        if (result != 0)
+            restore_pending = 0;
         radio_log("GetLastMode requested result=%d", result);
+    }
     return result;
+}
+
+__attribute__((visibility("default")))
+int VBS_AM_SetLastMode(void *connection, const char *active, const char *previous,
+                       const char *broadcast, void *callback, void *data)
+{
+    set_mode_fn stock_set = (set_mode_fn)resolve_vbs("VBS_AM_SetLastMode");
+    const char *forwarded = active;
+    int line = 0;
+
+    if (!stock_set) {
+        radio_log("SetLastMode: cannot resolve VBS_AM_SetLastMode");
+        return -1;
+    }
+    if (active && is_radio(active)) {
+        forwarded = "NONE";
+        pthread_mutex_lock(&log_lock);
+        line = set_lines < LOG_SET_CAP ? ++set_lines : 0;
+        pthread_mutex_unlock(&log_lock);
+        if (line)
+            radio_log("SetLastMode #%d active=%s prev=%s broadcast=%s -> active=NONE%s",
+                      line, active, text_or_null(previous), text_or_null(broadcast),
+                      line == LOG_SET_CAP ? " (further rewrites not logged)" : "");
+    }
+    return stock_set(connection, forwarded, previous, broadcast, callback, data);
 }
