@@ -119,7 +119,7 @@ if [ "$PKG_ID" = nav ]; then RUNLOG="$MYDIR/logs/${MODE}.log"; else RUNLOG="$MYD
 exec >> "$RUNLOG" 2>&1
 upt; START_UP=$UPT; UI_STARTED=$(date '+%H:%M:%S' 2>/dev/null)
 ts7; log "=== $MODE START $TS7 up=${UPT}s ==="
-log "$MOD_NAME: $MODE (package $PKG_ID)"
+pkg_get "$PKG_ID" title; log "${PG:-$MOD_NAME}: $MODE (package $PKG_ID)"
 
 # Save Logs (never reaches the common pre-flight)
 [ "$MODE" != logs ] || { pkg_run logs; exit 0; }

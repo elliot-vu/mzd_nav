@@ -9,7 +9,8 @@ pkg_optimizer_load() {
 }
 pkg_optimizer_preflight() {
     [ -f /jci/sm/sm.conf ] || fail "Missing /jci/sm/sm.conf"
-    [ "$(opt_state)" != foreign ] || fail "The Service Optimizer state does not match the current sm.conf (edited outside the optimizer). Nothing was changed. Check $OPT_LOG"
+    [ "$(opt_state)" != foreign ] || opt_reconcile check ||
+        fail "The Service Optimizer state does not match the current sm.conf (edited outside the optimizer) and cannot be rebuilt. Nothing was changed. Check $OPT_LOG"
     smconf_preflight                                   # other layers: unrecognised state -> refuse, nothing changed
     if [ "$MODE" != uninstall ]; then
         opt_dryrun || fail "$OPT_ERR Nothing was changed."   # firmware / mounts / conf editable safely?

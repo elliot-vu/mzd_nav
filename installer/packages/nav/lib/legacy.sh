@@ -37,15 +37,12 @@ autorun_remove() {
 
 
 # The optimizer used to be integrated in this installer (and a standalone "CMU Service Optimizer" exists): its state
-# lives in /data_persist/cmu-service-trim/active. Layers are now registered on the car by their own package; a car with
-# that state but no registered layer can only be rebased by the optimizer package, so use the one on the USB drive or
-# refuse BEFORE touching any sm*.conf (editing a conf under an active optimizer would make its backup stale).
+# lives in /data_persist/cmu-service-trim/active. A car with that state is protected by the generic layer protocol
+# (lib/smconf.sh takes the layer from the USB package of the same kind and registers it at smconf_begin). Only the case
+# where NOTHING can claim the state is refused here, BEFORE any sm*.conf is touched.
 nav_layer_legacy() {
     [ -d /data_persist/cmu-service-trim/active ] || return 0
-    [ ! -e "$LAYER_BASE/optimizer" ] || return 0
-    if [ -d "$PKGDIR/optimizer" ] && smconf_register optimizer "$PKGDIR/optimizer"; then
-        log "legacy: Service Optimizer state found, layer registered from the USB package"
-        return 0
-    fi
+    smconf_load || fail "$SMCONF_ERR"
+    case " $SMCONF_IDS " in *" optimizer "*) return 0 ;; esac
     fail "The Service Optimizer is active on this car. Use a USB drive that includes the Service Optimizer package. Nothing was changed."
 }

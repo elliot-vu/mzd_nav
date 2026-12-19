@@ -993,9 +993,9 @@ for c in sm.conf sm_WCP.conf; do cp "$OPTD/active/patched.$c" "$JCI/sm/$c"; done
 dropopt; F9=$(snap); nav_only; [ "$?" -ne 0 ] && ok || bad "9k: legacy khong co goi optimizer -> nav phai tu choi"
 eq "9k: legacy khong goi: khong doi gi" "$(snap)" "$F9"; [ ! -d "$LAY" ] && ok || bad "9k: khong duoc dang ky layer"
 
-# 9l. foreign: sua tay conf khi dang ON -> moi thao tac tu choi, khong doi gi
+# 9l. foreign KHONG tai tao duoc (sua dong ma optimizer da dung): moi thao tac tu choi, khong doi gi
 fresh; opti
-sed 's/name="needstv" path="\/jci\/bin\/needstv"/name="needstv" path="\/jci\/bin\/needstv2"/' "$JCI/sm/sm.conf" > "$SB/foreign" && cp "$SB/foreign" "$JCI/sm/sm.conf"
+sed 's/name="jcitv" path="\/jci\/bin\/jcitv"/name="jcitv" path="\/jci\/bin\/jcitv2"/' "$JCI/sm/sm.conf" > "$SB/foreign" && cp "$SB/foreign" "$JCI/sm/sm.conf"
 F0=$(snap)
 for op in navi navu opti optu; do $op; [ "$?" -ne 0 ] && ok || bad "9l: foreign -> $op phai fail"; eq "9l: foreign: $op khong doi gi" "$(snap)" "$F0"; done
 
@@ -1045,6 +1045,76 @@ mkoptsys; mkpayload; PKGS="nav optimizer radio" mklib
 opti; eq "9q: optimizer (3 package) rc" "$?" 0; chk14 "9q opt"
 navi; eq "9q: nav (3 package) rc" "$?" 0; chk14 "9q nav+opt"; chknav "9q"
 optu; eq "9q: optimizer uninstall rc" "$?" 0; chk0 "9q un"; chknav "9q un"
+
+
+# 9r. ca xe that: state cu (active/, chua dang ky layer) + package khac sua sm*.conf KHONG qua smconf (foreign) -> tu phuc hoi
+mkext() { # mkext <wrap 0|1> <ins|mod|bad>: package "ext" (order 300 -> menu 3) sua 1 dong/khoi trong sm*.conf; EXT_FWD/EXT_REV = awk tien/lui
+    case "$2" in
+        ins) EXT_FWD='{print} /env_name="BAR"/{print "        <environ_var env_name=\"EXT\" env_value=\"1\"/>"}'; EXT_REV='/env_name="EXT"/{next} {print}' ;;
+        mod) EXT_FWD='{sub(/env_name="BAR" env_value="2"/,"env_name=\"BAR\" env_value=\"3\"");print}'; EXT_REV='{sub(/env_name="BAR" env_value="3"/,"env_name=\"BAR\" env_value=\"2\"");print}' ;;
+        bad) EXT_FWD='{sub(/path="\/jci\/bin\/jcitv"/,"path=\"/jci/bin/jcitv2\"");print}'; EXT_REV='{sub(/path="\/jci\/bin\/jcitv2"/,"path=\"/jci/bin/jcitv\"");print}' ;;
+    esac
+    d="$USB/packages/ext"; mkdir -p "$d"
+    sed -e 's#^id=.*#id=ext#' -e 's#^title=.*#title=Ext edit#' -e 's#^order=.*#order=300#' -e 's#^actions=.*#actions=install uninstall#' \
+        -e "s#^probe=.*#probe=$SB/probe_ext#" "$PKGSRC/_template/package.conf" > "$d/package.conf"
+    { echo "pkg_ext_edit() {"
+      [ "$1" != 1 ] || echo '    smconf_preflight; smconf_begin'
+      echo "    for c in sm.conf sm_WCP.conf; do f=\"$JCI/sm/\$c\"; awk \"\$1\" \"\$f\" > \"\$f.ext\" && mv \"\$f.ext\" \"\$f\" || fail ext; done"
+      [ "$1" != 1 ] || echo '    smconf_commit'
+      echo "}"
+      echo "pkg_ext_install() { pkg_ext_edit '$EXT_FWD'; progress 100 Done; }"
+      echo "pkg_ext_uninstall() { pkg_ext_edit '$EXT_REV'; progress 100 Done; }"
+    } > "$d/package.sh"
+    pkgsums ext
+}
+mklegacy() { # xe that: optimizer ON (state cu active/, chua dang ky layer), USB co nav + optimizer + ext
+    fresh
+    mkdir -p "$OPTD/active"; for c in sm.conf sm_WCP.conf; do cp "$JCI/sm/$c" "$OPTD/active/original.$c"; done
+    for c in sm.conf sm_WCP.conf; do awk -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$JCI/sm/$c" "$JCI/sm/$c" > "$OPTD/active/patched.$c" 2>/dev/null; done
+    (cd "$OPTD/active" && md5sum original.sm.conf original.sm_WCP.conf patched.sm.conf patched.sm_WCP.conf > checksums.md5)
+    for c in sm.conf sm_WCP.conf; do cp "$OPTD/active/patched.$c" "$JCI/sm/$c"; done
+    mkext "$1" "$2"
+}
+extonly() { for c in sm.conf sm_WCP.conf; do awk "$EXT_FWD" "$SB/opt.orig" > "$SB/ext.$c"; done; }
+exti() { runit "3
+1"; }; extu() { runit "3
+2"; }
+actsnap() { { for c in sm.conf sm_WCP.conf; do cksum "$JCI/sm/$c"; done; (cd "$OPTD/active" 2>/dev/null && cksum *); ls "$OPTD" | grep -v '^\.' ; } 2>/dev/null; }
+for kind in ins mod; do
+    # (a) ext KHONG qua smconf -> foreign ; nav install thanh cong
+    mklegacy 0 $kind; exti; eq "9r $kind: ext (raw) install rc" "$?" 0; chk14 "9r $kind ext-raw (conf bi sua ngoai)"
+    [ "$(sed -n 's/^ *//p' "$JCI/sm/sm.conf" | grep -c 'EXT\|"3"')" -ge 1 ] && ok || bad "9r $kind: ext khong sua conf"
+    navi; eq "9r $kind: nav install tren foreign rc" "$?" 0
+    chk14 "9r $kind nav"; chknav "9r $kind nav"
+    [ -f "$LAY/recipe" ] && ok || bad "9r $kind: layer phai duoc dang ky"
+    [ -n "$(ls "$OPTD" | grep '^restored\.')" ] && ok || bad "9r $kind: backup cu phai nam trong restored.*"
+    has "9r $kind: update.log ghi reconcile" "reconciled external edit" "$OPTD/update.log"
+    # (b) optimizer uninstall: conf == goc + sua ngoai, byte-identical ; ext uninstall -> goc
+    mklegacy 0 $kind; exti; optu; eq "9r $kind: optimizer uninstall rc" "$?" 0
+    extonly; for c in sm.conf sm_WCP.conf; do cmp -s "$JCI/sm/$c" "$SB/ext.$c" && ok || bad "9r $kind $c: != goc + sua ngoai"; done
+    chk0 "9r $kind opt-un"
+    extu; eq "9r $kind: ext uninstall rc" "$?" 0
+    for c in sm.conf sm_WCP.conf; do cmp -s "$JCI/sm/$c" "$SB/opt.orig" && ok || bad "9r $kind $c: != goc sau ext uninstall"; done
+done
+# (c) sua cham dong optimizer da dung -> van tu choi, conf + active khong doi
+mklegacy 0 bad; exti; eq "9r bad: ext install rc" "$?" 0; F0=$(actsnap)
+for op in navi opti optu; do $op; [ "$?" -ne 0 ] && ok || bad "9r bad: $op phai tu choi"; eq "9r bad: $op khong doi conf/active" "$(actsnap)" "$F0"; done
+# (d) original/patched trong active bi hong -> tu choi
+mklegacy 0 ins; exti; echo junk >> "$OPTD/active/original.sm.conf"; F0=$(actsnap)
+for op in navi optu; do $op; [ "$?" -ne 0 ] && ok || bad "9r hong: $op phai tu choi"; eq "9r hong: $op khong doi" "$(actsnap)" "$F0"; done
+# (e) B: USB co optimizer, state cu chua dang ky, package KHAC sua conf QUA smconf -> layer tu dang ky, van ON
+for kind in ins mod; do
+    mklegacy 1 $kind; exti; eq "9r B $kind: ext (smconf) rc" "$?" 0
+    chk14 "9r B $kind"; [ -f "$LAY/recipe" ] && ok || bad "9r B $kind: layer phai tu dang ky"
+    [ "$(cat "$JCI/sm/sm.conf" | tr -d ' ' | grep -c 'EXT\|env_value="3"')" -ge 1 ] && ok || bad "9r B $kind: ext khong ap dung"
+    extu; eq "9r B $kind: ext uninstall rc" "$?" 0; chk14 "9r B $kind un"
+    optu; eq "9r B $kind: optimizer uninstall rc" "$?" 0
+    for c in sm.conf sm_WCP.conf; do cmp -s "$JCI/sm/$c" "$SB/opt.orig" && ok || bad "9r B $kind $c: != goc"; done
+done
+# (f) USB khong co optimizer + state cu + goi khac qua smconf: khong claim duoc -> nav van tu choi (nguyen tac cu)
+mklegacy 0 ins; dropopt; F0=$(actsnap); navi; [ "$?" -ne 0 ] && ok || bad "9r: nav khong goi optimizer phai tu choi"; eq "9r: khong doi" "$(actsnap)" "$F0"
+# (g) tieu de log theo package dang chay
+mklegacy 0 ins; exti; has "9r: log title = package title" "Ext edit: install (package ext)" "$USB/logs/ext-install.log"
 
 # smedit check-mode: conf da va pass; chua va fail; dep con tro dich vu da tat fail
 mkoptconf "$SB/u.conf"; awk -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$SB/u.conf" "$SB/u.conf" > "$SB/u.patched" 2>/dev/null; eq "9 smedit: edit rc" "$?" 0

@@ -15,6 +15,10 @@
 #     layer_<id>_suspend  rc 0 ok (layer on -> original confs back); rc 1 + SMCONF_ERR = failed (framework fails)
 #     layer_<id>_resume   rebuild the layer on the current confs; rc 0 applied, rc 1 not applied (sets SMCONF_NOTE)
 #     layer_<id>_undo     roll back a half-done resume (no-op when nothing pending)
+# Optional: layer_<id>_reconcile [check]  state foreign (confs edited outside the installer) -> rebuild the layer's snapshot
+# so it includes that edit; "check" = read-only "would it work?" (rc 0/1), without = apply. Used by preflight/begin.
+# Layers of USB packages (<usb>/<id>/layer.sh, verified) that are active on the car but not registered are taken from the
+# USB and registered at smconf_begin; a verified USB copy that differs from the registered one replaces it likewise.
 # A damaged/mismatching layer on the car is refused at smconf_preflight unless the USB drive has a package with the
 # same id whose layer.sh verifies; that copy is used and the layer is registered again at smconf_begin.
 # Sourced by installer/run.sh (functions/variables only; no side effects at load time).
@@ -30,7 +34,27 @@ smconf_layer_ok() { # smconf_layer_ok <dir>: layer.sh + every listed file verifi
     # shellcheck disable=SC2086
     pkg_check_dir "$1" $_lk_n
 }
-smconf_load() { # verify + source every registered layer (once per run). rc 1 + SMCONF_ERR
+smconf_usb_ok() { # smconf_usb_ok <id>: the USB package <id> carries a layer.sh whose listed files verify. rc 1 = no/bad
+    [ -d "$PKGDIR/$1" ] && [ -f "$PKGDIR/$1/layer.sh" ] && pkg_check_dir "$PKGDIR/$1" layer.sh || return 1
+    _uf=$(sed -n 's/^# LAYER_FILES: //p' "$PKGDIR/$1/layer.sh" | head -n 1)
+    [ -n "$_uf" ] || return 1
+    # shellcheck disable=SC2086
+    pkg_check_dir "$PKGDIR/$1" $_uf
+}
+smconf_usb_newer() { # smconf_usb_newer <id>: the USB copy of layer <id> differs from the one registered on the car (one awk)
+    [ "$(awk 'NR==FNR { if (NF >= 3) m[$3]=$1; next } NF >= 3 { if (!($3 in m) || m[$3] != $1) d=1 } END { print d ? "diff" : "same" }' \
+        "$PKGDIR/$1/checksums.txt" "$LAYER_BASE/$1/checksums.txt" 2>/dev/null)" = diff ]
+}
+smconf_source() { # smconf_source <id> <dir>: source layer.sh from <dir>; rc 1 + SMCONF_ERR when the protocol is not implemented
+    LAYER_DIR="$2"
+    . "$2/layer.sh"
+    command -v "layer_${1}_state" >/dev/null 2>&1 && command -v "layer_${1}_suspend" >/dev/null 2>&1 &&
+        command -v "layer_${1}_resume" >/dev/null 2>&1 && command -v "layer_${1}_undo" >/dev/null 2>&1 ||
+        { SMCONF_ERR="Layer $1 does not implement the layer protocol."; return 1; }
+}
+smconf_load() { # verify + source every layer (once per run): registered ones (a newer valid USB copy wins) + unregistered
+    # USB-package layers whose state is not off (so a package that edits sm*.conf is protected even when the layer was never
+    # registered on the car). USB-sourced layers are listed in SMCONF_USB and registered at smconf_begin. rc 1 + SMCONF_ERR
     [ -z "$SMCONF_READY" ] || return 0
     SMCONF_IDS=""; SMCONF_USB=""
     for _ld in "$LAYER_BASE"/*/; do
@@ -40,13 +64,15 @@ smconf_load() { # verify + source every registered layer (once per run). rc 1 + 
             ''|*[!a-z0-9]*) SMCONF_ERR="Unexpected entry in $LAYER_BASE: $_lid"; return 1 ;;
         esac
         [ "${#_lid}" -le 12 ] || { SMCONF_ERR="Unexpected entry in $LAYER_BASE: $_lid"; return 1; }
-        _lsrc="$LAYER_BASE/$_lid"
+        _lsrc="$LAYER_BASE/$_lid"; _lwhy=""
         if [ -L "$_lsrc" ] || ! smconf_layer_ok "$_lsrc"; then
             _lwhy="${PKG_ERR:-not a plain directory}"
-            if [ -d "$PKGDIR/$_lid" ] && pkg_check_dir "$PKGDIR/$_lid" layer.sh &&
-                _lf=$(sed -n 's/^# LAYER_FILES: //p' "$PKGDIR/$_lid/layer.sh" | head -n 1) && [ -n "$_lf" ] &&
-                # shellcheck disable=SC2086
-                pkg_check_dir "$PKGDIR/$_lid" $_lf; then
+        elif [ -f "$PKGDIR/$_lid/layer.sh" ] && smconf_usb_newer "$_lid" && smconf_usb_ok "$_lid"; then
+            log "smconf: layer $_lid on the USB drive differs from the saved one; using the USB copy"
+            _lsrc="$PKGDIR/$_lid"; SMCONF_USB="$SMCONF_USB $_lid"
+        fi
+        if [ -n "$_lwhy" ]; then
+            if smconf_usb_ok "$_lid"; then
                 log "smconf: layer $_lid on the car unusable ($_lwhy); using the copy on the USB drive"
                 _lsrc="$PKGDIR/$_lid"; SMCONF_USB="$SMCONF_USB $_lid"
             else
@@ -54,15 +80,26 @@ smconf_load() { # verify + source every registered layer (once per run). rc 1 + 
                 return 1
             fi
         fi
-        LAYER_DIR="$_lsrc"
-        . "$_lsrc/layer.sh"
-        command -v "layer_${_lid}_state" >/dev/null 2>&1 && command -v "layer_${_lid}_suspend" >/dev/null 2>&1 &&
-            command -v "layer_${_lid}_resume" >/dev/null 2>&1 && command -v "layer_${_lid}_undo" >/dev/null 2>&1 ||
-            { SMCONF_ERR="Layer $_lid does not implement the layer protocol."; return 1; }
+        smconf_source "$_lid" "$_lsrc" || return 1
         SMCONF_IDS="$SMCONF_IDS $_lid"
+    done
+    for _lp in "$PKGDIR"/*/layer.sh; do
+        [ -f "$_lp" ] || continue
+        _lid=$(basename "$(dirname "$_lp")")
+        case "$_lid" in ''|_*|.*|*[!a-z0-9]*) continue ;; esac
+        case " $SMCONF_IDS " in *" $_lid "*) continue ;; esac
+        smconf_usb_ok "$_lid" || { log "smconf: USB layer $_lid skipped ($PKG_ERR)"; continue; }
+        smconf_source "$_lid" "$PKGDIR/$_lid" || return 1
+        [ "$("layer_${_lid}_state")" != off ] || continue
+        log "smconf: layer $_lid is active on the car but not registered; taking it from the USB package"
+        SMCONF_IDS="$SMCONF_IDS $_lid"; SMCONF_USB="$SMCONF_USB $_lid"
     done
     SMCONF_READY=1
     return 0
+}
+smconf_foreign() { # smconf_foreign <id> [apply]: layer state foreign -> is it recoverable (optional layer_<id>_reconcile [check])? rc 0 = ok
+    command -v "layer_${1}_reconcile" >/dev/null 2>&1 || return 1
+    if [ "${2:-}" = apply ]; then "layer_${1}_reconcile"; else "layer_${1}_reconcile" check; fi
 }
 
 smconf_register() { # smconf_register <id> <srcdir> [file...]: (re)install the layer atomically on the car. rc 1 + SMCONF_ERR
@@ -105,14 +142,16 @@ smconf_state() { # aggregate: foreign > on > off ("unknown" when the registry ca
 smconf_preflight() { # refuse BEFORE changing anything: layer files damaged or its state unrecognised
     smconf_load || fail "$SMCONF_ERR"
     for _pi in $SMCONF_IDS; do
-        [ "$("layer_${_pi}_state")" != foreign ] || fail "The '$_pi' add-on state does not match the current sm.conf (edited outside the installer). Nothing was changed."
+        [ "$("layer_${_pi}_state")" != foreign ] || smconf_foreign "$_pi" ||
+            fail "The '$_pi' add-on state does not match the current sm.conf (edited outside the installer) and cannot be rebuilt. Nothing was changed."
     done
 }
 smconf_begin() { # call BEFORE the first sm*.conf edit: every layer suspended (verified original confs back)
     SMCONF_SUSP=""; SMCONF_APPLIED=""; SMCONF_ERR=""
     smconf_load || fail "$SMCONF_ERR"
     for _bi in $SMCONF_IDS; do
-        [ "$("layer_${_bi}_state")" != foreign ] || fail "The '$_bi' add-on state does not match the current sm.conf. Nothing was changed."
+        [ "$("layer_${_bi}_state")" != foreign ] || { smconf_foreign "$_bi" apply && [ "$("layer_${_bi}_state")" != foreign ]; } ||
+            fail "The '$_bi' add-on state does not match the current sm.conf and cannot be rebuilt. Nothing was changed."
     done
     for _bi in $SMCONF_USB; do
         smconf_register "$_bi" "$PKGDIR/$_bi" || log "smconf: layer $_bi re-register failed: $SMCONF_ERR"

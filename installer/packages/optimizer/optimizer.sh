@@ -108,6 +108,92 @@ opt_archive() { # active -> restored.XXXX/backup (optimizer considered off after
     return 0
 }
 
+# Reconcile: the confs were edited outside the optimizer (another package changed some lines/blocks while the optimizer
+# state was not registered), so active/{original,patched} no longer match them (state "foreign"). Rebuild the pair:
+# new original = old original + the external edit (per line: a line that differs between patched and the current conf is
+# taken from the current conf when the optimizer never touched it; whole-line inserts/deletes are re-aligned with a small
+# look-ahead), then the recipe is run on it and MUST reproduce the current conf byte for byte (both confs). Otherwise
+# nothing changes and the state stays foreign. Args: original, patched, current (in this order).
+OPT_RECON_AWK='
+FNR == 1 { fi++ }
+fi == 1 { O[FNR] = $0; no = FNR; next }
+fi == 2 { P[FNR] = $0; np = FNR; next }
+{ C[FNR] = $0; nc = FNR }
+function bad(m) { print "reconcile: " m " (patched line " i ", current line " j ")" > "/dev/stderr"; exit 1 }
+END {
+    W = 60
+    # stage 1: align original -> patched (the optimizer edits lines in place and removes some lines): OC[p] = the removed
+    # original lines before patched line p + the original text of p; OT = removed lines after the last patched line
+    o = 1
+    for (p = 1; p <= np; p++) {
+        i = p; j = 0
+        pre = ""; found = 0
+        if (o <= no && O[o] == P[p]) found = 1
+        else if (o <= no && (p == np ? o == no : (o < no && O[o + 1] == P[p + 1]))) found = 1
+        else {
+            for (d = 1; d <= W && o + d <= no && !found; d++)
+                if (O[o + d] == P[p] && (p == np || (o + d < no && O[o + d + 1] == P[p + 1]))) found = 1
+            if (!found) for (d = 1; d <= W && o + d <= no && !found; d++)
+                if (p == np ? o + d == no : (o + d < no && O[o + d + 1] == P[p + 1])) found = 1
+            if (found) { d--; for (m = 0; m < d; m++) pre = pre O[o + m] "\n"; o += d }
+        }
+        if (!found) bad("original and patched cannot be aligned")
+        OC[p] = pre O[o]; o++
+    }
+    OT = ""; for (; o <= no; o++) OT = OT O[o] "\n"
+    # stage 2: patched -> current (external edits): OC[i] == P[i] means the optimizer never touched that line
+    i = 1; j = 1
+    while (i <= np || j <= nc) {
+        if (i > np) { print C[j]; j++; continue }
+        if (j > nc) { if (OC[i] != P[i]) bad("an optimizer line was removed"); print OC[i]; i++; continue }
+        if (P[i] == C[j]) { print OC[i]; i++; j++; continue }
+        if (OC[i] == P[i] && (i == np ? j == nc : (j < nc && P[i + 1] == C[j + 1]))) { print C[j]; i++; j++; continue }
+        ok = 0
+        for (k = 1; k <= W && j + k <= nc && !ok; k++)
+            if (C[j + k] == P[i] && (i == np || j + k == nc || C[j + k + 1] == P[i + 1])) ok = k
+        if (ok) { for (m = 0; m < ok; m++) print C[j + m]; j += ok; continue }
+        for (d = 1; d <= W && i + d <= np && !ok; d++)
+            if (P[i + d] == C[j] && (i + d == np || j == nc || P[i + d + 1] == C[j + 1])) ok = d
+        if (ok) { for (m = 0; m < ok; m++) if (OC[i + m] != P[i + m]) bad("an optimizer line was deleted"); i += ok; continue }
+        bad("edit touches a line the optimizer modified, or cannot be aligned")
+    }
+    printf "%s", OT
+}'
+opt_reconcile() { # opt_reconcile [check]: foreign -> rebuild active/ (see above). "check" = verify only. rc 1 + OPT_ERR (nothing changed)
+    _rk=${1:-}
+    _orr() { if [ "$_rk" = check ]; then OPT_ERR="$1"; log "optimizer: reconcile check: $1"; return 1; else opt_err "$1"; fi; }   # check = read-only: no persistent log
+    [ -d "$OPT_ACTIVE" ] && [ -f "$OPT_ACTIVE/checksums.md5" ] || { _orr 'No optimizer backup to rebuild.'; return 1; }
+    (cd "$OPT_ACTIVE" && md5sum -c checksums.md5 >/dev/null 2>&1) ||
+        { _orr 'The optimizer backup is damaged (checksum mismatch); it cannot be rebuilt.'; return 1; }
+    opt_check_mount || return 1
+    _rd=$(mktemp -d "$OPT_BASE/.recon.XXXXXX") || { _orr 'Cannot create a temporary directory.'; return 1; }
+    for _n in $OPT_FILES; do
+        [ -f "$OPT_CONF/$_n" ] && [ ! -L "$OPT_CONF/$_n" ] || { rm -rf "$_rd"; _orr "Missing or unexpected $_n."; return 1; }
+        cp -p "$OPT_CONF/$_n" "$_rd/original.$_n" && cp -p "$OPT_CONF/$_n" "$_rd/patched.$_n" ||
+            { rm -rf "$_rd"; _orr "Cannot create copies of $_n."; return 1; }
+        awk "$OPT_RECON_AWK" "$OPT_ACTIVE/original.$_n" "$OPT_ACTIVE/patched.$_n" "$OPT_CONF/$_n" > "$_rd/original.$_n" 2> "$_rd/err" &&
+            awk -v RECIPE="$OPTDIR/recipe" -f "$OPTDIR/smedit.awk" "$_rd/original.$_n" "$_rd/original.$_n" > "$_rd/patched.$_n" 2>> "$_rd/err" &&
+            awk -v MODE=check -v RECIPE="$OPTDIR/recipe" -f "$OPTDIR/smedit.awk" "$_rd/patched.$_n" >> "$_rd/err" 2>&1 &&
+            cmp -s "$_rd/patched.$_n" "$OPT_CONF/$_n" ||
+            { log "optimizer: reconcile $_n: $(head -c 300 "$_rd/err" 2>/dev/null)"; rm -rf "$_rd"
+              _orr "The edit made to $_n outside the optimizer cannot be reproduced safely."; return 1; }
+    done
+    if [ "$_rk" = check ]; then rm -rf "$_rd"; return 0; fi
+    rm -f "$_rd/err"
+    (cd "$_rd" && md5sum original.sm.conf original.sm_WCP.conf patched.sm.conf patched.sm_WCP.conf > checksums.md5) ||
+        { rm -rf "$_rd"; _orr 'Cannot record backup checksums.'; return 1; }
+    sync
+    _oa=$(mktemp -d "$OPT_BASE/restored.XXXXXX") && mv "$OPT_ACTIVE" "$_oa/backup" ||
+        { rm -rf "$_rd" "$_oa" 2>/dev/null; _orr 'Cannot archive the previous backup.'; return 1; }
+    if ! mv "$_rd" "$OPT_ACTIVE"; then
+        mv "$_oa/backup" "$OPT_ACTIVE" 2>/dev/null; rm -rf "$_rd" 2>/dev/null
+        _orr 'Cannot activate the rebuilt backup.'; return 1
+    fi
+    sync
+    opt_log "reconciled external edit (previous backup kept at $_oa/backup)"
+    return 0
+}
+
 opt_apply_core() { # opt_apply_core original|patched: stage + commit with undo rollback + final verify
     _ow=$1; _oc=""
     (cd "$OPT_ACTIVE" && md5sum -c checksums.md5) >> "$OPT_LOG" 2>&1 ||
