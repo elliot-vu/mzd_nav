@@ -65,6 +65,12 @@ rm -f "$D/status"
 J=$(curl -s -m 5 "$B/status?t=$TOKEN")
 has "missing status" "$J" '"state":"wait"'
 
+# loading state (shown while the shell scans packages)
+printf 'state=loading\nmsg=Checking packages\nfeats=\n' > "$D/status"
+J=$(curl -s -m 5 "$B/status?t=$TOKEN")
+has "loading state" "$J" '"state":"loading"'
+has "loading msg" "$J" '"msg":"Checking packages"'
+
 # home state + features
 printf 'state=home\nfeature=\nfeats=hud|x2|BAD!|toolongidentifier1\nf_hud=Mazda HUD|CarPlay "HUD"|Installed · build abc|1\nf_x2=Second||Not installed|0\nf_BAD!=no|no|no|1\n' > "$D/status"
 J=$(curl -s -m 5 "$B/status?t=$TOKEN")
@@ -228,6 +234,10 @@ time.sleep(6)
     grep -q '^dev=0 = event[01] name=' "$D/probe.log" && grep -q '^dev=1 = event[01] name=' "$D/probe.log" && ok || bad "probe: device ids/names not logged"
     grep -q "ev dev=1 type=1 code=50 value=1" "$D/probe.log" && ok || bad "probe: mirror device events not logged"
     grep -q "ls $D/in\|--- ls $D/in" "$D/probe.log" && ok || bad "probe: no device list"
+    # no real evdev here (FIFOs): the grab query fails and must stay fail-soft, one grab= line per device
+    grep -q '^dev=0 grab=skip(' "$D/probe.log" && grep -q '^dev=1 grab=skip(' "$D/probe.log" && ok || bad "probe: grab= line per device missing"
+    : > "$D/nograb"; sleep 1; rm -f "$D/nograb"; sleep 1   # switch toggled: the helper keeps serving
+    eq "nograb toggle: still serving" "$(code "http://127.0.0.1:$PORT3/status?t=$TOKEN3")" 200
     grep -q "^event0$" "$D/probe.log" && ok || bad "probe: event0 not listed"
     grep -q "ev dev=0 type=2 code=8 value=1" "$D/probe.log" && ok || bad "probe: raw event not logged"
     grep -q "dom keydown keyCode=77" "$D/probe.log" && ok || bad "probe: dom key not logged"

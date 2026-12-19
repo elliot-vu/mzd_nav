@@ -93,6 +93,28 @@ int main(void)
         }
         CK(n == 20, "fast turn: exactly one action per notch");
     }
+    {   /* grab policy: key device yes, touchscreen / non-key / unmapped no */
+        unsigned char ev[8], key[96];
+        memset(ev, 0, sizeof ev); memset(key, 0, sizeof key);
+        ev[0] |= 1 << 1;                                   /* EV_KEY */
+        key[50 / 8] |= 1 << (50 % 8);                      /* KEY 50 = next */
+        CK(iu_grab_wanted(ev, sizeof ev, key, sizeof key) == 1, "commander key device is grabbed");
+        CK(iu_grab_skip(ev, sizeof ev, key, sizeof key) == NULL, "no skip reason when grabbed");
+        ev[0] |= 1 << 3;                                   /* + EV_ABS */
+        CK(iu_grab_wanted(ev, sizeof ev, key, sizeof key) == 0, "device with EV_ABS (touchscreen) is never grabbed");
+        CK(!strcmp(iu_grab_skip(ev, sizeof ev, key, sizeof key), "has-ev-abs"), "abs reason");
+        ev[0] &= (unsigned char)~(1 << 3);
+        memset(key, 0, sizeof key); key[30 / 8] |= 1 << (30 % 8);   /* KEY_A only: not a mapped code */
+        CK(iu_grab_wanted(ev, sizeof ev, key, sizeof key) == 0, "key device without any mapped code is not grabbed");
+        CK(!strcmp(iu_grab_skip(ev, sizeof ev, key, sizeof key), "no-mapped-key"), "unmapped reason");
+        ev[0] = 0;
+        CK(iu_grab_wanted(ev, sizeof ev, key, sizeof key) == 0, "no EV_KEY: not grabbed");
+        CK(iu_grab_wanted(NULL, 0, NULL, 0) == 0, "empty bitmaps: not grabbed");
+        memset(key, 0, sizeof key); key[0x110 / 8] |= 1 << (0x110 % 8); ev[0] = 1 << 1;
+        CK(iu_grab_wanted(ev, sizeof ev, key, 0x110 / 8) == 0, "bitmap too short for the code: not grabbed");
+        CK(iu_grab_wanted(ev, sizeof ev, key, sizeof key) == 1, "spare mapped code (BTN_LEFT) counts");
+        CK(iu_key_mapped(28) == 1 && iu_key_mapped(30) == 0, "iu_key_mapped");
+    }
     printf(fails ? "evdev_test: %d FAIL\n" : "evdev_test: all ok\n", fails);
     return fails ? 1 : 0;
 }

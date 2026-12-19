@@ -1,6 +1,7 @@
 /* evdev -> installer page keys (prev/next/select/back). Header-only, pure (no I/O): unit-tested by test/evdev_test.c.
- * The kernel layout of struct input_event is { timeval (2 x native long), u16 type, u16 code, s32 value }. Read-only:
- * the device is NEVER grabbed (EVIOCGRAB), so the Mazda system keeps getting every event.
+ * The kernel layout of struct input_event is { timeval (2 x native long), u16 type, u16 code, s32 value }. Key devices
+ * (EV_KEY, no EV_ABS, at least one mapped code) are grabbed exclusively (EVIOCGRAB) while the installer page owns the
+ * screen, so the native screen underneath does not also react (iu_grab_skip below); the touchscreen is never grabbed.
  * CONFIRMED on the car (input-probe.log, CMU150 74.00.324A): the commander arrives as EV_KEY 50 (M) = turn right/next,
  * 49 (N) = turn left/prev, 28 (ENTER) = press/select, 14 (BACKSPACE) = back; every notch is value 1 then 0. The other
  * codes in the tables are untested spares (USB keyboard, other firmware). The same physical event is reported by TWO
@@ -27,6 +28,31 @@ static const iu_keymap_t IU_KEYS[] = {
 };
 /* REL axes: positive = next, negative = prev (REL_HWHEEL 6, REL_DIAL 7, REL_WHEEL 8) */
 static const unsigned short IU_RELS[] = { 6, 7, 8 };
+
+static inline int iu_key_mapped(unsigned short code)
+{
+    size_t i;
+    for (i = 0; i < sizeof IU_KEYS / sizeof IU_KEYS[0]; i++) if (IU_KEYS[i].code == code) return 1;
+    return 0;
+}
+
+/* Grab policy. evbits = EVIOCGBIT(0), keybits = EVIOCGBIT(EV_KEY) bitmaps (n* = their byte sizes). Returns NULL when the
+ * device must be grabbed (has EV_KEY, has NO EV_ABS = not a touchscreen, and its key map contains >= 1 IU_KEYS code),
+ * else a short reason without spaces for the probe log. */
+static inline int iu_bit_set(const unsigned char *b, size_t n, unsigned bit) { return b && bit / 8 < n && ((b[bit / 8] >> (bit % 8)) & 1); }
+static inline const char *iu_grab_skip(const unsigned char *evbits, size_t nev, const unsigned char *keybits, size_t nkey)
+{
+    size_t i;
+    if (!iu_bit_set(evbits, nev, IU_EV_KEY)) return "no-ev-key";
+    if (iu_bit_set(evbits, nev, 3)) return "has-ev-abs";   /* EV_ABS: touchscreen/pointer, our own Opera page needs it */
+    for (i = 0; i < sizeof IU_KEYS / sizeof IU_KEYS[0]; i++)
+        if (iu_bit_set(keybits, nkey, IU_KEYS[i].code)) return NULL;
+    return "no-mapped-key";
+}
+static inline int iu_grab_wanted(const unsigned char *evbits, size_t nev, const unsigned char *keybits, size_t nkey)
+{
+    return iu_grab_skip(evbits, nev, keybits, nkey) == NULL;
+}
 
 /* Translate one event; returns the number of actions (0..3) written to out[] (static strings). */
 static inline int iu_ev_translate(const iu_ev_t *e, const char **out)

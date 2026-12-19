@@ -225,6 +225,7 @@ autostreet=0"
 [ -f "$SB/reboots" ] && ok || bad "khong goi reboot"
 [ ! -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "lock con sot"
 has "log install" "install finished" "$USB/logs/install.log"
+has "log startup timing" "startup timing: start=up" "$USB/logs/install.log"
 hasnt "settings khong va firmware lech" SplimdSource "$JCI/gui/apps/vehsettings/js/vehsettingsApp.js"
 snap_inst=$(snap)
 sm_inst=$(cat "$JCI/sm/sm.conf")
@@ -621,7 +622,10 @@ if [ -x "$UIH" ] && command -v curl >/dev/null && command -v python3 >/dev/null;
     MOUNT_DELAY=2 sh "$RUI" </dev/null >"$SB/ui_out1.txt" 2>&1 & APID=$!
     PT=$(uiport); UP=${PT%% *}; UT=${PT##* }
     [ -n "$UP" ] && ok || bad "6c: helper khong len"
-    eq "6c: home truoc khi bam" "$(uwait '"state":"home"' 5)" 1
+    eq "6c: loading truoc khi trang san sang" "$(uwait '"state":"loading"' 5)" 1
+    ust | grep -q 'Checking packages' && ok || bad "6c: loading thieu msg"
+    eq "6c: ready 204 (som)" "$(upost ready)" 204
+    eq "6c: home sau loading" "$(uwait '"state":"home"' 8)" 1
     i=0; while [ ! -s "$SB/opera.starts" ] && [ $i -lt 50 ]; do /bin/sleep 0.1; i=$((i+1)); done
     # instance thu 2 (auto-update chay .up 2 lan): thoat im lang, khong dong vao UI/khoa cua instance dau
     sh "$RUI" </dev/null >"$SB/ui_out2.txt" 2>&1; eq "6c: instance 2 rc" "$?" 0
@@ -709,6 +713,20 @@ EOF
     wait $APID; eq "6d: rc" "$?" 0
     eq "6d: reboot dung 1 lan" "$(wc -l < "$SB/reboots" 2>/dev/null | tr -d ' ')" 1
     [ ! -f "$SB/tmp/hud-installer-reboot-pending" ] && ok || bad "6d: co pending con sot sau reboot"
+    # khong co package hop le NHUNG UI da len: man loi "No packages found", cho Exit, khong doi gi
+    mksys; rm -f "$HOOK"
+    mv "$USB/packages" "$USB/packages.off"; mkdir "$USB/packages"
+    rm -rf "$SB"/tmp/hudui.*
+    sh "$RUI" </dev/null >"$SB/ui_out3.txt" 2>&1 & NPID=$!
+    PT=$(uiport); UP=${PT%% *}; UT=${PT##* }
+    eq "6c: no-package: loading" "$(uwait '"state":"loading"' 5)" 1
+    eq "6c: no-package: ready" "$(upost ready)" 204
+    eq "6c: no-package: man loi" "$(uwait '"state":"error"' 8)" 1
+    ust | grep -q 'No packages found' && ok || bad "6c: no-package: thieu thong bao"
+    eq "6c: no-package: exit 204" "$(upost exit)" 204
+    wait $NPID; eq "6c: no-package: rc 1" "$?" 1
+    [ ! -f "$HOOK" ] && ok || bad "6c: no-package: da doi gi do"
+    rm -rf "$USB/packages"; mv "$USB/packages.off" "$USB/packages"
     mklib   # bo seds opera: cac runit sau day khong duoc khoi UI
     /bin/sleep 1
     eq "6c: guard: khong con dbus-monitor sau exit" "$(gmon)" 0

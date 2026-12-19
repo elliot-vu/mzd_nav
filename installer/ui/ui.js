@@ -289,7 +289,10 @@
             if (pendTo === 'home' && s.state === 'done' && screen === 'done' && new Date().getTime() - pendingAt < PEND_MS) { return; }
             pendTo = '';
         }
-        if (s.state === 'wait') { if (!pending && !errHold) { show('wait'); pill('', 'Starting'); } return; }
+        if (s.state === 'wait') { if (!pending && !errHold) { setTxt('wait-h', 'Starting installer&hellip;'); setTxt('wait-sub', ''); show('wait'); pill('', 'Starting'); } return; }
+        // loading: static screen, no controls; requests/keys are ignored here (the wait screen has no focusables). The next
+        // status (home) replaces it. Only shown while nothing else is on screen (a stale 'loading' never overrides a later screen).
+        if (s.state === 'loading') { if (!pending && !errHold && (screen === '' || screen === 'wait')) { setTxt('wait-h', 'Loading&hellip;'); setTxt('wait-sub', esc(s.msg || 'Checking packages&hellip;')); show('wait'); pill('', 'Loading'); } return; }
         if (pending && (s.state === 'menu' || s.state === 'home')) {
             if (held && s.state === 'menu' && s.feature === sel) { send(held); held = ''; }
             return;

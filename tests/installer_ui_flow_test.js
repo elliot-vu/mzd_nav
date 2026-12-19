@@ -225,5 +225,16 @@ r.click('h-0', 'open'); r.adv(100);
 ok(r.screen() === 's-menu', 'optimistic menu');
 r.adv(1500);
 ok(r.screen() === 's-home' && / off/.test(r.$('h-0').className), 'refused open returns home quickly, got ' + r.screen() + ' ' + r.$('h-0').className);
+// 11) loading state: static wait screen with the "Checking packages" line, no controls; touch/keys ignored; auto-moves to home
+r = run({ openMs: 100 }); r.shell.state = 'loading'; r.adv(1500);
+ok(r.screen() === 's-wait', 'loading shows the static wait screen, got ' + r.screen());
+ok(/Loading/.test(r.$('wait-h').innerHTML) && /Checking packages/.test(r.$('wait-sub').innerHTML), 'loading text: ' + r.$('wait-h').innerHTML + ' / ' + r.$('wait-sub').innerHTML);
+ok(/Loading/.test(r.$('iu-pilltxt').innerHTML), 'pill says Loading');
+r.click('h-0', 'open'); r.win.keydown && r.win.keydown({ keyCode: 13, preventDefault: function () {}, stopPropagation: function () {} }); r.adv(500);
+ok(r.screen() === 's-wait' && r.shell.got.length === 0, 'touch and keys ignored while loading (got ' + r.shell.got.join() + ' on ' + r.screen() + ')');
+r.shell.state = 'home'; r.adv(1500);
+ok(r.screen() === 's-home', 'loading -> home automatically, got ' + r.screen());
+r.shell.state = 'loading'; r.adv(1500);
+ok(r.screen() === 's-home', 'a stale loading status never replaces a later screen, got ' + r.screen());
 console.log(fails ? 'installer_ui_flow_test: ' + fails + ' FAIL' : 'installer_ui_flow_test: all ok');
 process.exit(fails ? 1 : 0);

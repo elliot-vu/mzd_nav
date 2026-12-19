@@ -2,7 +2,7 @@
  * full-screen installer page shown by a secondary Opera. Static musl ARMv7 on the car, plain
  * C99/POSIX (no pthread, no Lua).
  *
- *   installer_ui --www DIR --status FILE --req FILE [--log FILE] [--port-file FILE] [--idle SEC] [--port N]
+ *   installer_ui --www DIR --status FILE --req FILE [--log FILE] [--port-file FILE] [--idle SEC] [--port N] [--nograb FILE]
  *
  * Binds 127.0.0.1 only (random port unless --port), random token (from /dev/urandom). Every request
  * needs the token (query `t=` or header `X-Token:`), else 403. Port + token are written to the
@@ -44,6 +44,15 @@
 #define EVIOCGNAME(len) _IOC(_IOC_READ, 'E', 0x06, len)
 #endif
 
+#if defined(__linux__)   /* ioctl numbers written out: <linux/input.h> is not in every musl toolchain */
+#ifndef EVIOCGBIT
+#define EVIOCGBIT(ev, len) _IOC(_IOC_READ, 'E', 0x20 + (ev), len)
+#endif
+#ifndef EVIOCGRAB
+#define EVIOCGRAB _IOW('E', 0x90, int)
+#endif
+#endif
+
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
@@ -53,11 +62,13 @@
 #define FILE_MAX (256 * 1024)
 #define STATUS_MAX 32768
 
-static const char *g_www, *g_status, *g_req, *g_log, *g_portfile;
+static const char *g_www, *g_status, *g_req, *g_log, *g_portfile, *g_nograb;
 static const char *g_probe, *g_inputdir = "/dev/input";
 static iu_q_t g_q;
 static int g_efd[16], g_eid[16], g_nefd, g_nextid;   /* g_eid: stable device id (the fd array is compacted on removal) */
 static iu_own_t g_own;
+static int g_gst[16], g_held[16];        /* per device: 0 not a grab candidate, 1 candidate (released), 2 grabbed; mapped keys held down */
+static int g_ngr_state = -1;             /* last seen nograb state (1 = file present), -1 unknown */
 static int g_wfd = -1;                   /* parked long-poll /input connection (one slot) */
 static unsigned long g_wsince, g_wuntil; /* its since= and its deadline (monotonic ms) */
 static long g_probe_left = 256 * 1024;   /* input-probe.log size cap */
@@ -72,7 +83,7 @@ static unsigned long now_ms(void)
     return (unsigned long)ts.tv_sec * 1000UL + (unsigned long)(ts.tv_nsec / 1000000L);
 }
 
-/* ---------------------------------------------------------------- input probe log + evdev (read-only, never grabbed) */
+/* ---------------------------------------------------------------- input probe log + evdev (key devices grabbed exclusively while the page owns the screen) */
 static void probe(const char *fmt, ...)
 {
     char b[300];
@@ -108,6 +119,52 @@ static void probe_file(const char *path)
         }
     }
 }
+/* Exclusive grab so the native screen underneath does not also get the commander. Fail-soft everywhere: any ioctl
+ * error (plain file/FIFO in tests, EBUSY, ...) just means "keep reading without grab". */
+static int grab_ioctl(int fd, int on)
+{
+#ifdef EVIOCGRAB
+    return ioctl(fd, EVIOCGRAB, on);
+#else
+    (void)fd; (void)on; errno = ENOSYS; return -1;
+#endif
+}
+static int nograb_now(void) { return g_nograb && access(g_nograb, F_OK) == 0; }
+static void grab_probe(int i)   /* decide + log once per device, then grab unless released by the nograb switch */
+{
+    unsigned char evb[8], keyb[96];
+    const char *why;
+    memset(evb, 0, sizeof evb); memset(keyb, 0, sizeof keyb);
+#if defined(EVIOCGBIT)
+    if (ioctl(g_efd[i], EVIOCGBIT(0, sizeof evb), evb) < 0) { probe("dev=%d grab=skip(evbit:%s)", g_eid[i], strerror(errno)); return; }
+    if (ioctl(g_efd[i], EVIOCGBIT(IU_EV_KEY, sizeof keyb), keyb) < 0) memset(keyb, 0, sizeof keyb);
+    why = iu_grab_skip(evb, sizeof evb, keyb, sizeof keyb);
+#else
+    (void)evb; (void)keyb;
+    why = "unsupported";
+#endif
+    if (why) { probe("dev=%d grab=skip(%s)", g_eid[i], why); return; }
+    g_gst[i] = 1;
+    if (nograb_now()) { probe("dev=%d grab=skip(nograb)", g_eid[i]); return; }
+    if (grab_ioctl(g_efd[i], 1) == 0) { g_gst[i] = 2; probe("dev=%d grab=ok", g_eid[i]); }
+    else { probe("dev=%d grab=fail(%s)", g_eid[i], strerror(errno)); g_gst[i] = 0; }
+}
+/* every loop tick: follow the nograb file (guard shows the native fallback popup, which needs the commander) */
+static void grab_sync(void)
+{
+    int k, want = nograb_now();
+    if (want == g_ngr_state) return;
+    if (g_ngr_state >= 0) {
+        for (k = 0; k < g_nefd; k++) {
+            if (g_gst[k] == 2 && want) { grab_ioctl(g_efd[k], 0); g_gst[k] = 1; probe("dev=%d grab=released(nograb)", g_eid[k]); }
+            else if (g_gst[k] == 1 && !want) {
+                if (grab_ioctl(g_efd[k], 1) == 0) { g_gst[k] = 2; probe("dev=%d grab=ok(retaken)", g_eid[k]); }
+                else { g_gst[k] = 0; probe("dev=%d grab=fail(%s)", g_eid[k], strerror(errno)); }
+            }
+        }
+    }
+    g_ngr_state = want;
+}
 static void input_open(void)
 {
     DIR *d = opendir(g_inputdir);
@@ -121,7 +178,7 @@ static void input_open(void)
         probe("%s", de->d_name);
         if (strncmp(de->d_name, "event", 5) || g_nefd >= 16) continue;
         snprintf(p, sizeof p, "%s/%s", g_inputdir, de->d_name);
-        f = open(p, O_RDONLY | O_NONBLOCK);   /* no EVIOCGRAB: the system keeps receiving every event */
+        f = open(p, O_RDONLY | O_NONBLOCK);
         if (f < 0) { probe("open %s: %s", p, strerror(errno)); continue; }
         {
             char nm[96];
@@ -133,7 +190,9 @@ static void input_open(void)
             probe("dev=%d = %s name=\"%s\"", g_nextid, de->d_name, nm);   /* "ev dev=N" lines below use this id */
         }
         g_eid[g_nefd] = g_nextid++;
+        g_gst[g_nefd] = 0; g_held[g_nefd] = 0;
         g_efd[g_nefd++] = f;
+        grab_probe(g_nefd - 1);
     }
     closedir(d);
 }
@@ -156,6 +215,10 @@ static int input_read(int i)
         memcpy(&ev.code, raw + k + 2 * sizeof(long) + 2, 2);
         memcpy(&ev.value, raw + k + 2 * sizeof(long) + 4, 4);
         if (ev.type != 0) probe("ev dev=%d type=%u code=%u value=%d", g_eid[i], ev.type, ev.code, ev.value);
+        if (ev.type == IU_EV_KEY && iu_key_mapped(ev.code)) {
+            if (ev.value == 1) g_held[i]++;
+            else if (ev.value == 0 && g_held[i] > 0) g_held[i]--;
+        }
         n = iu_ev_translate(&ev, act);
         if (n > 0 && !iu_own_accept(&g_own, g_eid[i], now_ms())) continue;   /* mirror node of the same event */
         for (j = 0; j < n; j++) iu_q_push(&g_q, act[j]);
@@ -218,7 +281,7 @@ static int kvget(const char *text, const char *key, char *out, size_t cap)
 
 static int is_state(const char *s)
 {
-    static const char *ok[] = { "home", "menu", "running", "ask", "done", "error", NULL };
+    static const char *ok[] = { "loading", "home", "menu", "running", "ask", "done", "error", NULL };
     int i;
     for (i = 0; ok[i]; i++) if (s && !strcmp(s, ok[i])) return 1;
     return 0;
@@ -715,6 +778,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--idle")) idle = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "--port")) port = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "--probe")) g_probe = argv[i + 1];
+        else if (!strcmp(argv[i], "--nograb")) g_nograb = argv[i + 1];
         else if (!strcmp(argv[i], "--input-dir")) g_inputdir = argv[i + 1];
         else { fprintf(stderr, "bad arg %s\n", argv[i]); return 2; }
     }
@@ -747,13 +811,20 @@ int main(int argc, char **argv)
     snprintf(pf, sizeof pf, "%d %s\n", (int)ntohs(a.sin_port), g_token);
     if (g_portfile) { if (write_atomic(g_portfile, pf) != 0) return 1; }
     else fputs(pf, stdout), fflush(stdout);
+    if (!g_nograb) {   /* default: "nograb" next to the status file */
+        static char ng[300];
+        const char *sl = strrchr(g_status, '/');
+        if (sl) snprintf(ng, sizeof ng, "%.*s/nograb", (int)(sl - g_status), g_status);
+        else snprintf(ng, sizeof ng, "nograb");
+        g_nograb = ng;
+    }
     if (g_probe) { probe("=== installer_ui input probe (pid %d) ===", (int)getpid()); probe_file("/proc/bus/input/devices"); }
     input_open();
     last = time(NULL);
     while (!g_stop) {
         int mx = ls, k, sr;
         fd_set rf;
-        struct timeval tv = { 1, 0 };
+        struct timeval tv = { 0, 400000 };   /* also the nograb polling period */
         FD_ZERO(&rf);
         FD_SET(ls, &rf);
         for (k = 0; k < g_nefd; k++) { FD_SET(g_efd[k], &rf); if (g_efd[k] > mx) mx = g_efd[k]; }
@@ -767,10 +838,11 @@ int main(int argc, char **argv)
                     probe("dev=%d gone", g_eid[k]);
                     iu_own_gone(&g_own, g_eid[k]);
                     close(g_efd[k]);
-                    g_nefd--; g_efd[k] = g_efd[g_nefd]; g_eid[k] = g_eid[g_nefd];
+                    g_nefd--; g_efd[k] = g_efd[g_nefd]; g_eid[k] = g_eid[g_nefd]; g_gst[k] = g_gst[g_nefd]; g_held[k] = g_held[g_nefd];
                 }
             }
         }
+        grab_sync();
         if (g_wfd >= 0 && (g_q.seq != g_wsince || now_ms() >= g_wuntil)) wait_flush();
         if (sr > 0 && FD_ISSET(ls, &rf)) {
             int c = accept(ls, NULL, NULL);
@@ -790,5 +862,22 @@ int main(int argc, char **argv)
     }
     if (g_wfd >= 0) close(g_wfd);
     close(ls);
+    /* shutdown: a mapped key still held on a grabbed device -> wait (<= 700 ms) for its release before ungrab, so the
+     * system never gets an orphan key-up */
+    {
+        unsigned long end = now_ms() + 700UL;
+        for (;;) {
+            int k, held = 0, mx = -1;
+            fd_set rf;
+            struct timeval tv = { 0, 50000 };
+            FD_ZERO(&rf);
+            for (k = 0; k < g_nefd; k++)
+                if (g_gst[k] == 2 && g_held[k] > 0) { held = 1; FD_SET(g_efd[k], &rf); if (g_efd[k] > mx) mx = g_efd[k]; }
+            if (!held || now_ms() >= end) break;
+            if (select(mx + 1, &rf, NULL, NULL, &tv) > 0)
+                for (k = 0; k < g_nefd; k++) if (FD_ISSET(g_efd[k], &rf)) (void)input_read(k);
+        }
+        for (i = 0; i < g_nefd; i++) { if (g_gst[i] == 2) grab_ioctl(g_efd[i], 0); close(g_efd[i]); }
+    }
     return 0;
 }

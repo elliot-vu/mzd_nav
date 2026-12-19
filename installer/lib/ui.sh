@@ -25,7 +25,7 @@ ui_popup_kill() { # close the fallback popup (dialog process + native dialog), i
     read -r _pk < "$UI_DIR/popup.pid" 2>/dev/null
     case "$_pk" in ''|*[!0-9]*) ;; *) kill "$_pk" 2>/dev/null || : ;; esac
     killall -q jci-dialog 2>/dev/null || :
-    rm -f "$UI_DIR/popup.pid" "$UI_DIR/popup.res" 2>/dev/null || :
+    rm -f "$UI_DIR/popup.pid" "$UI_DIR/popup.res" "$UI_DIR/nograb" 2>/dev/null || :   # popup closed: the helper grabs the commander again
 }
 ui_popup_text() { # current state from the UI status file -> kind|text (kind: menu, run, done)
     _ps=""; _pp=""; _pst=""; _pa=""
@@ -47,6 +47,7 @@ ui_popup_text() { # current state from the UI status file -> kind|text (kind: me
 ui_popup_show() { # $1 = kind|text; runs the dialog in a background subshell, never blocks the install
     [ -x /jci/tools/jci-dialog ] || { log "UI: popup skipped (no jci-dialog)"; return 1; }
     _pk=${1%%|*}; _pt=${1#*|}; rm -f "$UI_DIR/popup.res" 2>/dev/null
+    : > "$UI_DIR/nograb" 2>/dev/null || :   # the native dialog needs the commander: the helper drops its exclusive grab (<= ~0.5 s)
     (
         case "$_pk" in
             menu) /jci/tools/jci-dialog --question --title="$MOD_NAME" --text="$_pt" --ok-label="Show installer" --cancel-label="Exit installer" & ;;
@@ -104,7 +105,7 @@ ui_guard_loop() { # runs in a background subshell
         # popup result (Show installer / Exit installer)
         if [ "$_gpop" = 1 ] && [ -f "$UI_DIR/popup.res" ]; then
             read -r _gpk _gprc < "$UI_DIR/popup.res" 2>/dev/null
-            rm -f "$UI_DIR/popup.res" "$UI_DIR/popup.pid" 2>/dev/null; _gpop=0
+            rm -f "$UI_DIR/popup.res" "$UI_DIR/popup.pid" "$UI_DIR/nograb" 2>/dev/null; _gpop=0
             if [ "$_gpk" != done ] && [ "$_gprc" = 0 ]; then
                 log "UI: popup: show installer"
                 _gw0=$_gnow; _gwc=0; _gbk=0; _greass=0; _gtrig=0
@@ -163,18 +164,20 @@ ui_wait_req() { # ui_wait_req <word> <max seconds>: wait for that page request (
         ui_wait
     done
 }
-ui_start() {
+# ui_start = ui_launch (stage files, start helper + secondary Opera, status state=loading; does NOT wait for the page) +
+# ui_finish (wait for the page, take surface 10). run.sh runs pkg_scan between the two, so the scan overlaps Opera's boot.
+UI_LAUNCHED=0
+ui_launch() {
     _uk=$UI_STATUS
     [ "${HUD_NO_UI:-0}" != 1 ] || return 1
     # Hand-over from the previous action ("Reboot later"): the same page/helper/opera keep running, this fresh process
-    # (clean globals) just adopts them. Anything dead -> normal start below.
+    # (clean globals) just adopts them (the page keeps its Done screen until ui_finish writes home). Anything dead -> normal start below.
     if [ "${HUD_UI_RESUME:-}" = 1 ] && [ -n "${HUD_UI_DIR:-}" ] && [ -d "$HUD_UI_DIR" ] && kill -0 "${HUD_UI_HELPER:-0}" 2>/dev/null && kill -0 "${HUD_UI_OPERA:-0}" 2>/dev/null; then
         UI_DIR=$HUD_UI_DIR; UI_STATUS="$UI_DIR/status"; UI_REQ="$UI_DIR/req"; UI_LOG="$UI_DIR/tail.log"
         UI_HELPER=$HUD_UI_HELPER; UI_OPERA=$HUD_UI_OPERA; UI_GUARD=${HUD_UI_GUARD:-}; UI_MODE=1
         HUD_UI_RESUME=""; unset HUD_UI_RESUME HUD_UI_DIR HUD_UI_HELPER HUD_UI_OPERA HUD_UI_GUARD
         rm -f "$UI_REQ" 2>/dev/null
-        UI_STATE=home; FEATURE=""; UI_FEATS=$(pkg_ids_joined); pkg_snapshot; ui_write
-        log "UI: resumed after previous action"
+        ST_RESUME=1; UI_LAUNCHED=1
         return 0
     fi
     [ -x /jci/opera/opera ] && [ -d /jci/opera/opera_home ] && [ -x /usr/bin/dbus-send ] || return 1
@@ -189,15 +192,15 @@ ui_start() {
         cp "$UIPAY/ui_index.html" "$UI_DIR/www/index.html" && cp "$UIPAY/ui.css" "$UIPAY/ui.js" "$UI_DIR/www/" &&
         cp -R /jci/opera/opera_home "$UI_DIR/opera-home" || { log "UI: cannot stage files"; ui_stop; UI_STATUS=$_uk; return 1; }
     : > "$UI_LOG"
-    UI_STATE=home; FEATURE=""; UI_FEATS=$(pkg_ids_joined); pkg_snapshot; ui_write
+    UI_STATE=loading; FEATURE=""; UI_FEATS=""; UI_MSG="Checking packages"; ui_write; UI_MSG=""
     "$UI_DIR/installer_ui" --www "$UI_DIR/www" --status "$UI_STATUS" --req "$UI_REQ" --log "$UI_LOG" \
-        --port-file "$UI_DIR/port" --probe "$MYDIR/logs/input-probe.log" --idle 900 > "$UI_DIR/helper.log" 2>&1 &
+        --port-file "$UI_DIR/port" --nograb "$UI_DIR/nograb" --probe "$MYDIR/logs/input-probe.log" --idle 900 > "$UI_DIR/helper.log" 2>&1 &
     UI_HELPER=$!
     _un=0
-    while [ ! -s "$UI_DIR/port" ] && [ "$_un" -lt 15 ]; do ui_sleep; _un=$((_un + 1)); kill -0 "$UI_HELPER" 2>/dev/null || break; done
+    while [ ! -s "$UI_DIR/port" ] && [ "$_un" -lt 75 ]; do ui_wait "$UI_DIR/port" 200; _un=$((_un + 1)); kill -0 "$UI_HELPER" 2>/dev/null || break; done
     read -r _uport _utok < "$UI_DIR/port" 2>/dev/null
-    case "$_uport" in ''|*[!0-9]*) log "UI: helper did not start"; ui_stop; return 1 ;; esac
-    case "$_utok" in ''|*[!0-9a-f]*) log "UI: bad helper token"; ui_stop; return 1 ;; esac
+    case "$_uport" in ''|*[!0-9]*) log "UI: helper did not start"; ui_stop; UI_STATUS=$_uk; return 1 ;; esac
+    case "$_utok" in ''|*[!0-9a-f]*) log "UI: bad helper token"; ui_stop; UI_STATUS=$_uk; return 1 ;; esac
     (
         export XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}" WAYLAND_IVI_SURFACE_ID=2
         export OPERA_DIR=/jci/opera/opera_dir OPERA_FONTS=/jci/fonts/CHN FREETYPE_FONT_SET=YES
@@ -210,19 +213,29 @@ ui_start() {
         exec /jci/opera/opera --secondary --noWatchdogs -u "http://127.0.0.1:$_uport/index.html?t=$_utok"
     ) > "$UI_DIR/opera.log" 2>&1 &
     UI_OPERA=$!
+    UI_LAUNCHED=1
+    ucs 2>/dev/null; ST_LAUNCH=$ST_CS
+    return 0
+}
+ui_finish() { # after ui_launch: wait for the page, put surface 10 up, start the guard. rc 1 = UI failed (stopped; classic flow)
+    [ "$UI_LAUNCHED" = 1 ] || return 1
+    if [ "$ST_RESUME" = 1 ]; then log "UI: resumed after previous action"; return 0; fi
     _un=0
     while [ ! -f "$UI_REQ.ready" ]; do
-        kill -0 "$UI_OPERA" 2>/dev/null && kill -0 "$UI_HELPER" 2>/dev/null || { log "UI: opera/helper exited early"; ui_stop; return 1; }
-        [ "$_un" -lt 75 ] || { log "UI: page not ready in 15 s"; ui_stop; return 1; }
+        kill -0 "$UI_OPERA" 2>/dev/null && kill -0 "$UI_HELPER" 2>/dev/null || { log "UI: opera/helper exited early"; ui_stop; UI_LAUNCHED=0; return 1; }
+        [ "$_un" -lt 75 ] || { log "UI: page not ready in 15 s"; ui_stop; UI_LAUNCHED=0; return 1; }
         ui_wait "$UI_REQ.ready" 200; _un=$((_un + 1))
     done
+    ucs 2>/dev/null; ST_PAGE=$ST_CS
     log "UI: page ready"
-    native_surface 10 >/dev/null 2>&1 || { log "UI: cannot show surface"; ui_stop; return 1; }
+    native_surface 10 >/dev/null 2>&1 || { log "UI: cannot show surface"; ui_stop; UI_LAUNCHED=0; return 1; }
     UI_MODE=1
     ui_guard_start
+    ucs 2>/dev/null; ST_SHOWN=$ST_CS
     log "UI: started (surface 10)"
     return 0
 }
+ui_start() { ui_launch && ui_finish; }
 ui_menu() { # wait for the page's choice -> MODE (or exit); helper/opera death -> classic menu
     UI_STATE=menu; UI_ACTION=""; ui_write
     _um=$(date +%s)

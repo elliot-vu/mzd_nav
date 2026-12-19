@@ -20,29 +20,46 @@
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export PATH
 
+# Startup timing marks (centiseconds of uptime, builtin read of /proc/uptime: no spawn). Logged ONCE after the run log is
+# opened (output before `exec >> $RUNLOG` is not persisted); a "Reboot later" resume has no meaningful marks.
+ucs() { # ST_CS := uptime in 1/100 s
+    ST_CS=0
+    read -r _s1 _s2 < /proc/uptime 2>/dev/null || return 0
+    _sf=${_s1#*.}00; _sf=${_sf%${_sf#??}}
+    case "$_sf" in 0?) _sf=${_sf#0} ;; esac
+    case "${_s1%%.*}$_sf" in ''|*[!0-9]*) return 0 ;; esac
+    ST_CS=$(( ${_s1%%.*} * 100 + _sf ))
+}
+ucs; ST_T0=$ST_CS; ST_LIB=""; ST_LAUNCH=""; ST_SCAN=""; ST_PAGE=""; ST_SHOWN=""; ST_RESUME=0
+
 SELF=$(readlink -f "$0" 2>/dev/null) || exit 1
-MYDIR=$(dirname "$SELF")
+MYDIR=${SELF%/*}; [ -n "$MYDIR" ] || MYDIR=/
 LIBDIR="$MYDIR/lib"
 UIPAY="$MYDIR/ui"   # payload of the full-screen page (installer_ui + ui files + checksums.txt); framework, not part of a package
 
 # --- Framework modules (lib/ sits next to run.sh on the USB). Fail-closed: every module must exist and match
 # lib/checksums.txt (md5 + size) BEFORE anything is sourced or changed. A package's own modules (packages/<id>/lib,
-# optimizer/) are verified the same way when the package is OPENED (package.sh: pkg_<id>_load). ---
+# optimizer/) are verified the same way when the package is OPENED (package.sh: pkg_<id>_load).
+# ONE md5sum + ONE ls + ONE awk for ALL modules (each spawn costs ~0.3 s on the car). Without md5sum the size check still applies. ---
 LIB_MODULES="common ui packages svc preflight smconf"
 lib_bad() { echo "[hud-installer] installer module problem: $1; nothing changed" >&2; exit 1; }
-lib_check() { # lib_check <dir> <file name> <label>: exists, md5 + size match <dir>/checksums.txt
-    _lf="$1/$2"
-    [ -f "$_lf" ] && [ -s "$_lf" ] && [ -r "$_lf" ] || lib_bad "$3/$2 missing"
-    _le=$(awk -v f="$2" '$3==f {print $1, $2; exit}' "$1/checksums.txt")
-    [ -n "$_le" ] || lib_bad "$3/$2 has no checksum entry"
-    _ls=$(ls -ln "$_lf" 2>/dev/null | awk '{print $5; exit}')
-    [ "$_ls" = "${_le#* }" ] || lib_bad "$3/$2 size mismatch"
-    if command -v md5sum >/dev/null 2>&1; then
-        [ "$(md5sum "$_lf" 2>/dev/null | awk '{print $1}')" = "${_le%% *}" ] || lib_bad "$3/$2 md5 mismatch"
-    fi
+lib_verify() { # lib_verify <dir> <label> <module file...>: exist + non-empty + readable, md5 + size match <dir>/checksums.txt
+    _ld=$1; _ll=$2; shift 2
+    [ -f "$_ld/checksums.txt" ] && [ -s "$_ld/checksums.txt" ] || lib_bad "$_ll/checksums.txt missing"
+    for _lf in "$@"; do
+        [ -f "$_ld/$_lf" ] && [ -s "$_ld/$_lf" ] && [ -r "$_ld/$_lf" ] || lib_bad "$_ll/$_lf missing"
+    done
+    _lw=$#; command -v md5sum >/dev/null 2>&1 || _lw=0
+    _lo=$(cd "$_ld" && { [ "$_lw" = 0 ] || md5sum "$@" 2>/dev/null; ls -ln "$@" 2>/dev/null; } | awk -v want="$#" -v wm="$_lw" '
+        NR==FNR { if (NF >= 3) { m[$3]=$1; z[$3]=$2 } next }
+        NF==2 && length($1)==32 { c++; if (!($2 in m)) { if (e == "") e = $2 " has no checksum entry" } else if (m[$2] != $1 && md == "") md = $2 " md5 mismatch"; next }
+        NF>=9 { s++; n=$NF; if (!(n in z)) { if (e == "") e = n " has no checksum entry" } else if (z[n] != $5 && sz == "") sz = n " size mismatch" }
+        END { if (e != "") print e; if (sz != "") print sz; if (md != "") print md; if (c != wm || s != want) print "incomplete verification (" c+0 "/" s+0 " of " want ")" }' "$_ld/checksums.txt" - 2>/dev/null)
+    [ -z "$_lo" ] || lib_bad "$_ll/${_lo%%
+*}"
 }
-[ -s "$LIBDIR/checksums.txt" ] || lib_bad "lib/checksums.txt missing"
-for _m in $LIB_MODULES; do lib_check "$LIBDIR" "$_m.sh" lib; done
+lib_verify "$LIBDIR" lib $(for _m in $LIB_MODULES; do printf '%s.sh ' "$_m"; done)
+ucs; ST_LIB=$ST_CS
 for _m in $LIB_MODULES; do
     . "$LIBDIR/$_m.sh"
 done
@@ -91,7 +108,7 @@ hwclock --hctosys 2>/dev/null || :
 # Remount the filesystem containing the USB folder read-write for logs.
 MP="$MYDIR"
 while [ "$MP" != / ] && ! awk -v p="$MP" '$2==p {f=1} END {exit !f}' /proc/mounts; do
-    MP=$(dirname "$MP")
+    MP=${MP%/*}; [ -n "$MP" ] || MP=/
 done
 [ "$MP" = / ] || mount -o remount,rw "$MP" 2>/dev/null || :
 mkdir -p "$MYDIR/logs" 2>/dev/null || :
@@ -104,10 +121,20 @@ PROMPT_TXT="What would you like to do?"
 # ==============================================================================
 # Home (package list scanned from packages/, lib/packages.sh) -> package menu (its declared actions; full-screen page, else jci-dialog / terminal)
 # ==============================================================================
+# The full-screen page starts FIRST (state "loading", no packages yet) so the user sees something at once; pkg_scan then
+# runs while Opera boots. Any UI failure -> classic jci-dialog/terminal flow exactly as before.
+ui_launch || :
 pkg_scan
-[ "$PKG_VALID" -ge 1 ] || lib_bad "No packages found (packages/ is empty or every package is invalid)"
-if ui_start; then
+ucs; ST_SCAN=$ST_CS
+[ "$UI_LAUNCHED" != 1 ] || ui_finish || :
+if [ "$PKG_VALID" -lt 1 ]; then
+    # nothing may be changed; with the page up show the error screen and wait for Exit (fail), else the old stderr message
+    [ "$UI_MODE" != 1 ] || fail "No packages found (packages/ is empty or every package is invalid)"
+    lib_bad "No packages found (packages/ is empty or every package is invalid)"
+fi
+if [ "$UI_MODE" = 1 ]; then
     log "UI: full-screen installer active"
+    UI_FEATS=$(pkg_ids_joined); pkg_snapshot
     ui_home
 fi
 [ -n "$MODE" ] || pkg_classic
@@ -121,6 +148,14 @@ exec >> "$RUNLOG" 2>&1
 upt; START_UP=$UPT; UI_STARTED=$(date '+%H:%M:%S' 2>/dev/null)
 ts7; log "=== $MODE START $TS7 up=${UPT}s ==="
 pkg_get "$PKG_ID" title; log "${PG:-$MOD_NAME}: $MODE (package $PKG_ID)"
+if [ "$ST_RESUME" != 1 ] && [ -n "$ST_SCAN" ]; then   # where the time to the first screen went (ms since run.sh start)
+    _sp=$ST_T0; _st="startup timing: start=up ${ST_T0}cs"
+    for _sk in "libs:$ST_LIB" "ui_launched:$ST_LAUNCH" "scan:$ST_SCAN" "page_ready:$ST_PAGE" "shown:$ST_SHOWN"; do
+        [ -n "${_sk#*:}" ] || continue
+        _st="$_st ${_sk%%:*}=+$(( (${_sk#*:} - _sp) * 10 ))ms"; _sp=${_sk#*:}
+    done
+    log "$_st total=$(( (_sp - ST_T0) * 10 ))ms"
+fi
 
 # Save Logs (never reaches the common pre-flight)
 [ "$MODE" != logs ] || { pkg_run logs; exit 0; }
