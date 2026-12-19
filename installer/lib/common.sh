@@ -119,7 +119,7 @@ cleanup() {
     _cf="/tmp/.hudcl.$MAINPID"; _cq=""
     sh -c 'echo $PPID' > "$_cf" 2>/dev/null && read -r _cq < "$_cf" 2>/dev/null; rm -f "$_cf" 2>/dev/null
     [ -z "$_cq" ] || [ "$_cq" = "$MAINPID" ] || return 0
-    [ -z "$OPT_ROLLBACK$OPT_STAGING$OPT_PREPARE" ] || opt_undo   # half-done optimizer commit: put the confs back first
+    [ -z "$OPT_ROLLBACK$OPT_STAGING$OPT_PREPARE" ] || smconf_undo   # half-done optimizer commit: put the confs back first
     ui_stop            # ALWAYS give the GUI back (surface 9) and kill opera/helper
     [ -z "$TMP" ] || rm -f "$TMP" 2>/dev/null
     if [ "$ROOT_CHANGED" = 1 ] && [ "$ROOT_WAS_RO" = 1 ]; then

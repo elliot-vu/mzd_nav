@@ -2,9 +2,9 @@
 # run_uninstall.
 # Sourced by installer/run.sh (definitions only; no side effects at load time). Do not run directly.
 run_uninstall() {
-    opt_preflight_state    # unrecognised optimizer state -> refuse before anything changes
+    smconf_preflight       # unrecognised optimizer state -> refuse before anything changes
     ui_stage 0 "Removing services"
-    opt_off_for_uninstall  # optimizer ON -> original confs back (services run again), active archived
+    smconf_begin           # optimizer layer ON -> original confs back BEFORE our first sm*.conf edit (rebuilt on the clean conf after)
     legacy_cleanup
     ui_fix
     for c in $CONFS; do
@@ -94,6 +94,7 @@ run_uninstall() {
         log "Removed legacy $BTLE_LEGACY"
     fi
     ui_fix
+    smconf_commit          # after the last sm*.conf edit: optimizer layer was ON -> rebuilt on the clean (nav-free) confs
     ui_stage 3 "Cleaning up"
     rm -rf "$BDIR" || fail "Cannot remove $BDIR"
     rm -f "$CPHUD_HOOK" "$CPHUD_BAK" || fail "Cannot remove HUD library"

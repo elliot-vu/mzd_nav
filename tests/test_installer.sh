@@ -18,7 +18,7 @@ has() { grep -qF -- "$2" "$3" 2>/dev/null && ok || bad "$1: thieu '$2' trong $3"
 hasnt() { grep -qF -- "$2" "$3" 2>/dev/null && bad "$1: con '$2' trong $3" || ok; }
 cnt() { grep -cF -- "$1" "$2" 2>/dev/null; }
 
-LIBSRC="$ROOT/installer/lib"; PKGSRC="$ROOT/installer/packages"; OPTSRC="$PKGSRC/nav/optimizer"; NAVLIBSRC="$PKGSRC/nav/lib"
+LIBSRC="$ROOT/installer/lib"; PKGSRC="$ROOT/installer/packages"; OPTSRC="$PKGSRC/optimizer"; NAVLIBSRC="$PKGSRC/nav/lib"
 sh -n "$RUN" && ok || bad "sh -n run.sh"
 if command -v dash >/dev/null 2>&1; then dash -n "$RUN" && ok || bad "dash -n run.sh"; fi
 for m in "$LIBSRC"/*.sh "$NAVLIBSRC"/*.sh; do
@@ -67,15 +67,12 @@ pkgsums() { # checksums.txt of 1 package (package.conf + package.sh only, like m
     for f in $(cd "$d" && find . -maxdepth 1 -type f ! -name checksums.txt | sed 's#^\./##' | sort); do
         printf '%s %s %s\n' "$(md5sum "$d/$f" | awk '{print $1}')" "$(wc -c < "$d/$f" | tr -d ' ')" "$f" >> "$d/checksums.txt"; done
 }
-optsums() { dsums "$USB/packages/nav/optimizer" recipe smedit.awk optimizer.sh; }
 navlibsums() { dsums "$USB/packages/nav/lib" $(cd "$USB/packages/nav/lib" && ls *.sh); }
-mkopt() { mkdir -p "$USB/packages/nav/optimizer"
-    for m in recipe smedit.awk optimizer.sh; do SEDP "$OPTSRC/$m" > "$USB/packages/nav/optimizer/$m"; done; optsums; }
 mkpkg() { # installer/packages/* -> $USB/packages (same path seds), checksums recomputed; nav/app kept
     [ ! -d "$NAPP" ] || { rm -rf "$SB/app.keep"; mv "$NAPP" "$SB/app.keep"; }
     rm -rf "$USB/packages"; mkdir -p "$USB/packages"
     for pd in "$PKGSRC"/*/; do
-        n=$(basename "$pd"); mkdir -p "$USB/packages/$n"
+        n=$(basename "$pd"); [ "$n" != optimizer ] || [ "${WITH_OPT:-0}" = 1 ] || continue; mkdir -p "$USB/packages/$n"
         for m in "$pd"*; do
             [ -f "$m" ] || continue
             [ "$(basename "$m")" = checksums.txt ] && continue
@@ -85,7 +82,7 @@ mkpkg() { # installer/packages/* -> $USB/packages (same path seds), checksums re
     done
     mkdir -p "$USB/packages/nav/lib"
     for m in "$NAVLIBSRC"/*.sh; do SEDP "$m" > "$USB/packages/nav/lib/$(basename "$m")"; done
-    navlibsums; mkopt
+    navlibsums
     [ ! -d "$SB/app.keep" ] || mv "$SB/app.keep" "$NAPP"
 }
 mklib
@@ -847,7 +844,7 @@ has "sums_verify ok" "sv1=0" "$UT/out"; has "sums_verify bad" "sv2=1" "$UT/out";
 has "preflight ok" "pf1=0" "$UT/out"; has "preflight idx skip" "idx-skip=ok" "$UT/out"
 has "preflight idx da cai khong bi hash" "pf2=0" "$UT/out"; has "preflight idx can copy bi hash -> fail" "pf3=1" "$UT/out"
 
-# =================== 9. CMU Service Optimizer (phan cua Install/Update/Uninstall) ===================
+# =================== 9. Service Optimizer (package rieng "optimizer" + framework lib/smconf.sh) ===================
 OPTD="$DP/cmu-service-trim"
 mkoptconf() { # 14 dich vu recipe + stage_ir + dich vu phu thuoc (1 cai tro blm_ira_aha -> chuyen sang stage_ir) + bds + jciCARPLAY
     {
@@ -867,72 +864,138 @@ mkoptsys() { mksys; mkoptconf "$JCI/sm/sm.conf"; mkoptconf "$JCI/sm/sm_WCP.conf"
     printf 'JCI_SW_VER="cmu150_ADR_74.00.324"\nJCI_SW_FLAVOR="cmu150_ADR"\n' > "$JCI/version.ini"
     printf '1 0 0:1 / / rw - ext4 /dev/root rw\n' > "$SB/mountinfo"; }
 noauto() { grep -c 'autorun="no"' "$1"; }
-mkoptsys; mkpayload; mklib
+fresh() { mkoptsys; mkpayload; WITH_OPT=1 mklib; }       # USB co CA nav + optimizer (menu: 1=nav 2=optimizer)
+navi() { runit "1
+1"; }; navu() { runit "1
+2"; }; opti() { runit "2
+1"; }; optu() { runit "2
+2"; }
+nav_only() { runit 1; }                                  # USB chi co nav (xoa goi optimizer)
+dropopt() { rm -rf "$USB/packages/optimizer"; }
 mkoptconf "$SB/opt.orig"
 HUD_PROGRESS_FILE="$SB/prog.txt"; export HUD_PROGRESS_FILE
-runit 1; eq "9: install (optimizer auto) rc" "$?" 0
+chk14() { for c in sm.conf sm_WCP.conf; do eq "$1 $c: 14 autorun=no" "$(noauto "$JCI/sm/$c")" 14; done; }
+chk0() { for c in sm.conf sm_WCP.conf; do eq "$1 $c: 0 autorun=no" "$(noauto "$JCI/sm/$c")" 0; done; }
+chknav() { for c in sm.conf sm_WCP.conf; do eq "$1 $c: usercfg marker x2" "$(cnt '<!--usercfg-->' "$JCI/sm/$c")" 2; eq "$1 $c: hook jciCARPLAY x1" "$(cnt "$HOOK" "$JCI/sm/$c")" 1; done; }
+chknonav() { for c in sm.conf sm_WCP.conf; do eq "$1 $c: khong marker usercfg" "$(cnt '<!--usercfg-->' "$JCI/sm/$c")" 0; eq "$1 $c: khong hook" "$(cnt "$HOOK" "$JCI/sm/$c")" 0; done; }
+
+# 9a. optimizer mot minh (khong nav)
+fresh; rm -f "$SB/prog.txt"; opti; eq "9a: optimizer install rc" "$?" 0
+chk14 "9a"; chknonav "9a"
 for c in sm.conf sm_WCP.conf; do f="$JCI/sm/$c"
-    eq "9 $c: 14 dich vu autorun=no" "$(noauto "$f")" 14
-    has "9 $c: stage_ir van chay" 'name="stage_ir" path="/jci/bin/stage_ir" autorun="yes"' "$f"
-    hasnt "9 $c: dep jcitv bi go" 'value="jcitv"' "$f"
-    has "9 $c: dep aha -> stage_ir" 'value="stage_ir"' "$f"
-    hasnt "9 $c: khong con dep blm_ira_aha" 'value="blm_ira_aha"' "$f"
-    eq "9 $c: usercfg marker x2 con nguyen" "$(cnt '<!--usercfg-->' "$f")" 2
-    eq "9 $c: hook jciCARPLAY x1" "$(cnt "$HOOK" "$f")" 1
-    has "9 $c: original luu (co usercfg)" 'name="usercfg"' "$OPTD/active/original.$c"
-    hasnt "9 $c: original khong autorun=no" 'autorun="no"' "$OPTD/active/original.$c"
+    has "9a $c: stage_ir van chay" 'name="stage_ir" path="/jci/bin/stage_ir" autorun="yes"' "$f"
+    hasnt "9a $c: dep jcitv bi go" 'value="jcitv"' "$f"
+    has "9a $c: dep aha -> stage_ir" 'value="stage_ir"' "$f"
+    hasnt "9a $c: khong con dep blm_ira_aha" 'value="blm_ira_aha"' "$f"
+    has "9a $c: jciCARPLAY khong bi dung" 'name="jciCARPLAY" path="/jci/bin/jciCARPLAY" reset_board="yes"' "$f"
+    has "9a $c: bds khong bi dung" 'name="bds" path="/usr/bin/bds"' "$f"
+    hasnt "9a $c: jciCARPLAY khong autorun=no" 'jciCARPLAY" path="/jci/bin/jciCARPLAY" autorun="no"' "$f"
+    has "9a $c: original luu" 'autorun="yes"' "$OPTD/active/original.$c"
+    hasnt "9a $c: original khong autorun=no" 'autorun="no"' "$OPTD/active/original.$c"
 done
-[ -f "$OPTD/active/checksums.md5" ] && ok || bad "9: thieu checksums.md5"
-has "9: DONE note" "14 unused services disabled" "$SB/prog.txt"
-[ -s "$OPTD/update.log" ] && ok || bad "9: thieu update.log"
-# cap nhat khi dang ON: van ON, sm moi duoc sinh lai tu conf moi
-runit 1; eq "9: update rc" "$?" 0
-eq "9: update giu 14 autorun=no" "$(noauto "$JCI/sm/sm.conf")" 14
-eq "9: update khong nhan doi usercfg" "$(cnt '<!--usercfg-->' "$JCI/sm/sm.conf")" 2
-eq "9: update khong nhan doi hook" "$(cnt "$HOOK" "$JCI/sm/sm.conf")" 1
-# uninstall khi ON: dich vu bat lai, active luu tru
-runit 2; eq "9: uninstall rc" "$?" 0
-for c in sm.conf sm_WCP.conf; do
-    eq "9 $c: uninstall -> khong autorun=no" "$(noauto "$JCI/sm/$c")" 0
-    cmp -s "$JCI/sm/$c" "$SB/opt.orig" && ok || bad "9 $c: uninstall khong tra ve conf goc"
-done
-[ ! -d "$OPTD/active" ] && ok || bad "9: active phai duoc luu tru"
-ls -d "$OPTD"/restored.*/backup >/dev/null 2>&1 && ok || bad "9: thieu restored.*/backup"
-# format standalone duoc nhan ra: dung state do ban goc tao (active/original.* patched.* checksums.md5) -> Install suspend/resume
-mkoptsys; mkpayload; mklib
+[ -f "$OPTD/active/checksums.md5" ] && ok || bad "9a: thieu checksums.md5"
+[ -f "$OPTD/tool/recipe" ] && [ -f "$OPTD/tool/smedit.awk" ] && [ -f "$OPTD/tool/checksums.txt" ] && ok || bad "9a: thieu tool/"
+has "9a: DONE note" "14 unused services disabled" "$SB/prog.txt"
+[ -s "$OPTD/update.log" ] && ok || bad "9a: thieu update.log"
+cp "$JCI/sm/sm.conf" "$SB/opt_only.conf"
+opti; eq "9a: reinstall rc" "$?" 0; chk14 "9a reinstall"
+cmp -s "$JCI/sm/sm.conf" "$SB/opt_only.conf" && ok || bad "9a: reinstall doi conf (khong idempotent)"
+optu; eq "9a: optimizer uninstall rc" "$?" 0; chk0 "9a un"
+for c in sm.conf sm_WCP.conf; do cmp -s "$JCI/sm/$c" "$SB/opt.orig" && ok || bad "9a $c: uninstall khong tra conf goc"; done
+[ ! -d "$OPTD/active" ] && ok || bad "9a: active phai duoc luu tru"
+[ ! -d "$OPTD/tool" ] && ok || bad "9a: tool/ phai bi xoa"
+ls -d "$OPTD"/restored.*/backup >/dev/null 2>&1 && ok || bad "9a: thieu restored.*/backup"
+
+# 9b. nav mot minh: optimizer OFF van OFF, khong tao state
+fresh; navi; eq "9b: nav install rc" "$?" 0
+chk0 "9b"; chknav "9b"
+[ ! -d "$OPTD/active" ] && [ ! -d "$OPTD/tool" ] && ok || bad "9b: nav khong duoc tu bat optimizer"
+cp "$JCI/sm/sm.conf" "$SB/nav_only.conf"
+
+# 9c. nav roi optimizer ; 9d. optimizer roi nav -> conf cuoi giong nhau
+fresh; navi; opti; eq "9c: nav->opt rc" "$?" 0
+chk14 "9c"; chknav "9c"; cp "$JCI/sm/sm.conf" "$SB/nav_then_opt.conf"; cp "$JCI/sm/sm_WCP.conf" "$SB/nav_then_opt_wcp.conf"
+has "9c: original co marker nav" '<!--usercfg-->' "$OPTD/active/original.sm.conf"
+fresh; opti; navi; eq "9d: opt->nav rc" "$?" 0
+chk14 "9d"; chknav "9d"
+cmp -s "$JCI/sm/sm.conf" "$SB/nav_then_opt.conf" && cmp -s "$JCI/sm/sm_WCP.conf" "$SB/nav_then_opt_wcp.conf" && ok || bad "9d: hai thu tu cai cho conf khac nhau"
+has "9d: original (rebase) co marker nav" '<!--usercfg-->' "$OPTD/active/original.sm.conf"
+cp "$SB/nav_then_opt.conf" "$SB/both.conf"
+
+# 9e. nav update khi optimizer ON, USB KHONG co goi optimizer -> dung tool tren xe
+fresh; opti; navi; dropopt; nav_only; eq "9e: nav update (khong co goi optimizer) rc" "$?" 0
+chk14 "9e"; chknav "9e"
+cmp -s "$JCI/sm/sm.conf" "$SB/both.conf" && ok || bad "9e: conf khac sau update"
+
+# 9f. state ON cu khong co tool/ : USB co optimizer -> seed lai ; USB khong co -> fail-soft OFF + ghi chu
+fresh; opti; navi; rm -rf "$OPTD/tool"; rm -f "$SB/prog.txt"; navi; eq "9f: update (USB co optimizer) rc" "$?" 0
+chk14 "9f"; [ -f "$OPTD/tool/recipe" ] && ok || bad "9f: tool/ phai duoc seed lai tu USB"
+fresh; opti; navi; rm -rf "$OPTD/tool"; dropopt; rm -f "$SB/prog.txt"; nav_only; eq "9f: update (khong co tool) rc van 0" "$?" 0
+chk0 "9f off"; chknav "9f off"; [ ! -d "$OPTD/active" ] && ok || bad "9f off: active phai duoc luu tru"
+has "9f off: ghi chu turned off" "Service Optimizer was turned off" "$SB/prog.txt"
+
+# 9g. tool tren xe bi sua: dung ban USB va seed lai ; khong co USB -> fail-soft OFF
+fresh; opti; navi; echo "# tamper" >> "$OPTD/tool/recipe"; navi; eq "9g: tool sua + USB rc" "$?" 0
+chk14 "9g"; pkg_ok=0; (cd "$OPTD/tool" && md5sum recipe | awk '{print $1}') > "$SB/tool.md5"; grep -q "$(cat "$SB/tool.md5")" "$OPTD/tool/checksums.txt" && ok || bad "9g: tool phai duoc seed lai dung checksum"
+fresh; opti; navi; echo "# tamper" >> "$OPTD/tool/recipe"; dropopt; nav_only; eq "9g: tool sua, khong USB rc" "$?" 0; chk0 "9g off"
+
+# 9h. nav uninstall khi optimizer ON: optimizer o lai, marker nav sach
+fresh; opti; navi; navu; eq "9h: nav uninstall rc" "$?" 0
+chk14 "9h"; chknonav "9h"
+cmp -s "$JCI/sm/sm.conf" "$SB/opt_only.conf" && ok || bad "9h: conf != conf optimizer-only"
+[ -d "$OPTD/active" ] && [ -f "$OPTD/tool/recipe" ] && ok || bad "9h: optimizer state phai con"
+has "9h: original khong con marker nav" 'autorun="yes"' "$OPTD/active/original.sm.conf"
+hasnt "9h: original khong con marker nav (usercfg)" '<!--usercfg-->' "$OPTD/active/original.sm.conf"
+
+# 9i. optimizer uninstall khi nav co mat: hook nav nguyen
+fresh; navi; opti; optu; eq "9i: opt uninstall rc" "$?" 0
+chk0 "9i"; chknav "9i"
+cmp -s "$JCI/sm/sm.conf" "$SB/nav_only.conf" && ok || bad "9i: conf != conf nav-only"
+[ ! -d "$OPTD/active" ] && [ ! -d "$OPTD/tool" ] && ok || bad "9i: state optimizer phai bi go"
+
+# 9j. go ca hai theo 2 thu tu -> conf trung byte voi goc
+fresh; navi; opti; optu; navu; eq "9j1: rc" "$?" 0
+for c in sm.conf sm_WCP.conf; do cmp -s "$JCI/sm/$c" "$SB/opt.orig" && ok || bad "9j1 $c: != goc"; done
+fresh; navi; opti; navu; optu; eq "9j2: rc" "$?" 0
+for c in sm.conf sm_WCP.conf; do cmp -s "$JCI/sm/$c" "$SB/opt.orig" && ok || bad "9j2 $c: != goc"; done
+
+# 9k. state standalone (format ban doc lap, khong co tool/) duoc nhan ra
+fresh
 mkdir -p "$OPTD/active"; for c in sm.conf sm_WCP.conf; do cp "$JCI/sm/$c" "$OPTD/active/original.$c"; done
-for c in sm.conf sm_WCP.conf; do awk -v RECIPE="$USB/packages/nav/optimizer/recipe" -f "$USB/packages/nav/optimizer/smedit.awk" "$JCI/sm/$c" "$JCI/sm/$c" > "$OPTD/active/patched.$c" 2>/dev/null; done
+for c in sm.conf sm_WCP.conf; do awk -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$JCI/sm/$c" "$JCI/sm/$c" > "$OPTD/active/patched.$c" 2>/dev/null; done
 (cd "$OPTD/active" && md5sum original.sm.conf original.sm_WCP.conf patched.sm.conf patched.sm_WCP.conf > checksums.md5)
 for c in sm.conf sm_WCP.conf; do cp "$OPTD/active/patched.$c" "$JCI/sm/$c"; done
-eq "9: standalone state: dang ON" "$(noauto "$JCI/sm/sm.conf")" 14
-runit 1; eq "9: install tren state standalone rc" "$?" 0
-eq "9: standalone -> sau install van ON" "$(noauto "$JCI/sm/sm.conf")" 14
-has "9: standalone -> hook co mat" "$HOOK" "$JCI/sm/sm.conf"
-# foreign: sua tay conf khi dang ON -> tu choi, khong doi gi
-mkoptsys; mkpayload; mklib; runit 1 >/dev/null
+eq "9k: standalone dang ON" "$(noauto "$JCI/sm/sm.conf")" 14
+navi; eq "9k: nav install tren state standalone rc" "$?" 0
+chk14 "9k"; chknav "9k"
+[ -f "$OPTD/tool/recipe" ] && ok || bad "9k: tool/ phai duoc seed tu USB"
+
+# 9l. foreign: sua tay conf khi dang ON -> moi thao tac tu choi, khong doi gi
+fresh; opti
 sed 's/name="needstv" path="\/jci\/bin\/needstv"/name="needstv" path="\/jci\/bin\/needstv2"/' "$JCI/sm/sm.conf" > "$SB/foreign" && cp "$SB/foreign" "$JCI/sm/sm.conf"
-F0=$(snap); runit 1; [ "$?" -ne 0 ] && ok || bad "9: foreign -> install phai fail"
-eq "9: foreign: khong doi gi (install)" "$(snap)" "$F0"
-runit 2; [ "$?" -ne 0 ] && ok || bad "9: foreign -> uninstall phai fail"
-eq "9: foreign: khong doi gi (uninstall)" "$(snap)" "$F0"
-# firmware la -> optimizer bo qua (fail-soft), install van thanh cong
-mkoptsys; mkpayload; mklib; printf 'JCI_SW_VER="x"\n' > "$JCI/version.ini"
-rm -f "$SB/prog.txt"; runit 1; eq "9: firmware la: install van rc 0" "$?" 0
-eq "9: firmware la: khong autorun=no" "$(noauto "$JCI/sm/sm.conf")" 0
-has "9: firmware la: ghi chu" "Service Optimizer not applied" "$SB/prog.txt"
-# conf khong sua an toan duoc (thieu dich vu recipe) -> fail-soft, conf giu nguyen (khong autorun=no), install ok
-mkoptsys; mkpayload; mklib; grep -v 'jcitv' "$JCI/sm/sm.conf" > "$SB/x" ; mkconf "$JCI/sm/sm.conf"; mkconf "$JCI/sm/sm_WCP.conf"
-runit 1; eq "9: conf khong an toan: install rc 0" "$?" 0
-eq "9: conf khong an toan: khong autorun=no" "$(noauto "$JCI/sm/sm.conf")" 0
-[ ! -d "$OPTD/active" ] && ok || bad "9: conf khong an toan: active phai duoc luu tru"
+F0=$(snap)
+for op in navi navu opti optu; do $op; [ "$?" -ne 0 ] && ok || bad "9l: foreign -> $op phai fail"; eq "9l: foreign: $op khong doi gi" "$(snap)" "$F0"; done
+
+# 9m. firmware la / conf khong an toan -> optimizer tu choi, khong doi gi (nav khong dung toi optimizer)
+fresh; printf 'JCI_SW_VER="x"\n' > "$JCI/version.ini"; F1=$(snap); opti; [ "$?" -ne 0 ] && ok || bad "9m: firmware la -> optimizer install phai fail"
+eq "9m: firmware la: khong doi gi" "$(snap)" "$F1"
+fresh; mkconf "$JCI/sm/sm.conf"; mkconf "$JCI/sm/sm_WCP.conf"; F2=$(snap); opti; [ "$?" -ne 0 ] && ok || bad "9m: conf khong an toan -> install phai fail"
+eq "9m: conf khong an toan: khong doi gi" "$(snap)" "$F2"
+fresh; printf 'JCI_SW_VER="x"\n' > "$JCI/version.ini"; navi; eq "9m: nav tren firmware la khong bi optimizer anh huong (rc=0 hoac ly do rieng)" "$([ "$(noauto "$JCI/sm/sm.conf")" = 0 ] && echo 0 || echo 1)" 0
+
+# 9n. goi optimizer bi sua -> tu choi, khong doi gi
+fresh; echo "# tamper" >> "$USB/packages/optimizer/recipe"; F3=$(snap); opti; chk0 "9n: recipe sua (goi bi vo hieu)"
+eq "9n: recipe sua: khong doi gi" "$(snap)" "$F3"
+fresh; echo "# tamper" >> "$USB/packages/optimizer/package.sh"; F4=$(snap); opti; chk0 "9n: package.sh sua (goi bi vo hieu)"
+eq "9n: package.sh sua: khong doi gi" "$(snap)" "$F4"
+fresh; rm -f "$USB/packages/optimizer/smedit.awk"; F5=$(snap); opti; chk0 "9n: thieu smedit.awk (goi bi vo hieu)"
+eq "9n: thieu smedit.awk: khong doi gi" "$(snap)" "$F5"
+# thu vien smconf bi sua -> run.sh thoat 1, khong doi gi
+fresh; echo "# tamper" >> "$USB/lib/smconf.sh"; F6=$(snap); navi; [ "$?" -ne 0 ] && ok || bad "9n: lib/smconf.sh sua phai fail"
+eq "9n: lib/smconf.sh sua: khong doi gi" "$(snap)" "$F6"
 unset HUD_PROGRESS_FILE
-# lib optimizer bi sua -> thoat 1, khong doi gi
-mkoptsys; mkpayload; mklib; echo "# tamper" >> "$USB/packages/nav/optimizer/optimizer.sh"; F1=$(snap); runit 1; [ "$?" -ne 0 ] && ok || bad "9: optimizer sua phai fail"
-eq "9: optimizer sua: khong doi gi" "$(snap)" "$F1"
-mklib; rm -f "$USB/packages/nav/optimizer/checksums.txt"; runit 1; [ "$?" -ne 0 ] && ok || bad "9: thieu optimizer/checksums.txt phai fail"
-mklib; rm -f "$USB/packages/nav/optimizer/recipe"; runit 1; [ "$?" -ne 0 ] && ok || bad "9: thieu recipe phai fail"
-mklib
-# smedit check-mode: conf da vá pass; chua vá fail; dep con tro dich vu da tat fail
+
+# smedit check-mode: conf da va pass; chua va fail; dep con tro dich vu da tat fail
 mkoptconf "$SB/u.conf"; awk -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$SB/u.conf" "$SB/u.conf" > "$SB/u.patched" 2>/dev/null; eq "9 smedit: edit rc" "$?" 0
 awk -v MODE=check -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$SB/u.patched" >/dev/null 2>&1; eq "9 smedit: check patched ok" "$?" 0
 awk -v MODE=check -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$SB/u.conf" >/dev/null 2>&1; [ "$?" -ne 0 ] && ok || bad "9 smedit: check chua va phai fail"

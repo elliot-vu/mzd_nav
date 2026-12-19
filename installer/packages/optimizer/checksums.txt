@@ -1,0 +1,4 @@
+d39c57127ddea57516e2ddd8e4a3c910 456 package.conf
+26dc3d40af410101af472e77852a9d26 1786 package.sh
+aff1612bd6c696b08ef0b5b88d6152c7 296 recipe
+ffc885bd45b593a9cfbade45db3be45b 8918 smedit.awk

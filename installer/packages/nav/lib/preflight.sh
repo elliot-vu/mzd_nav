@@ -22,7 +22,7 @@ ui_begin() { # per-operation step list + work weights (payload KB + fixed units)
     _ub=0
     case "$MODE" in
         install|update)
-            UI_STEPS="Checking files|HUD library|Services|Bluetooth hook|Speed & lane data|Settings & menu|Service optimizer"; _un=13
+            UI_STEPS="Checking files|HUD library|Services|Bluetooth hook|Speed & lane data|Settings & menu"; _un=12
             for _uf in $REQUIRED $OPTIONAL; do
                 [ -f "$APP/$_uf" ] || continue
                 _us=$(fsize "$APP/$_uf")

@@ -63,9 +63,9 @@ run_install() {
     done
     [ -n "$HSHOOK" ] || fail "No sm.conf with a bds entry found for the health_svc service"
 
-    opt_preflight_state    # unrecognised optimizer state -> refuse before anything changes
+    smconf_preflight       # unrecognised optimizer state -> refuse before anything changes
     ui_fix "Checking files"
-    opt_suspend            # optimizer ON -> original confs back BEFORE our first sm*.conf edit (resumed at the end)
+    smconf_begin           # optimizer layer ON -> original confs back BEFORE our first sm*.conf edit (rebuilt at the end)
     ui_stage 1 "Installing HUD library"
     legacy_cleanup
     ui_fix
@@ -206,8 +206,8 @@ run_install() {
         DONE_NOTE="$DONE_NOTE\nSet Mazda Speed Limit Alert to Audio & Visual and Alert Threshold to +0 if needed."
     fi
     ui_fix
-    ui_stage 6 "Service optimizer"
-    opt_resume             # after the last sm*.conf edit: regenerate original/patched from the NEW confs, apply patched
+    smconf_commit          # after the last sm*.conf edit: optimizer layer was ON -> rebuild it on the NEW confs (no-op otherwise)
+    DONE_NOTE="$DONE_NOTE$OPT_NOTE"
     ui_fix
     log "$MODE finished"
     # One-line service state (cheap; the full dump_runtime_diag is Save Logs only)

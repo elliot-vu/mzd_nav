@@ -11,7 +11,7 @@
 #                  #       script_test (tests/run_all.sh) + host --marks-selftest + lane_regression.sh + btle_test
 #   make core_test / hud_logic_test / vm_logic_test / / splim_logic_test / script_test  # từng suite riêng
 #   make payload   # chép .so + libbtle_shim.so + scripts/settings-row.sh vào installer/packages/nav/app/ (+ installer/ui/)
-#                  # và tạo lại các checksums.txt (nav/app, ui, lib, nav/lib, nav/optimizer, từng package)
+#                  # và tạo lại các checksums.txt (nav/app, ui, lib, nav/lib, từng package)
 #   make clean
 #
 # Layout: cphud/ (C++ .so, AGPL) · jcidbus/ (binding libjcidbus dùng chung .so + navigation_hud_svc) · navigation_hud_svc/ (gửi HUD) · drive_assist_svc/ (tốc độ + làn) · core/ (C99 libc+libm, dùng chung .so và tools/) ·
@@ -416,8 +416,6 @@ UI_FILES := installer_ui ui_index.html ui.css ui.js
 LIB_FILES := $(notdir $(wildcard installer/lib/*.sh))
 # Module riêng của gói nav (installer/packages/nav/lib/*.sh): checksum riêng nav/lib/checksums.txt, xác minh khi mở gói.
 NAVLIB_FILES := $(notdir $(wildcard $(NAV)/lib/*.sh))
-# CMU Service Optimizer (installer/packages/nav/optimizer/): checksum riêng nav/optimizer/checksums.txt.
-OPTIMIZER_FILES := recipe smedit.awk optimizer.sh
 
 .PHONY: radio_hook
 radio_hook:
@@ -447,7 +445,7 @@ payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc favorite_m
 	@$(MAKE) --no-print-directory checksums
 	@cat $(APP)/checksums.txt
 
-# Chỉ tạo lại checksums (nav/app, ui, lib, nav/lib, nav/optimizer, từng package) từ file hiện có, không build.
+# Chỉ tạo lại checksums (nav/app, ui, lib, nav/lib, từng package) từ file hiện có, không build.
 checksums:
 	@md5() { if command -v md5sum >/dev/null 2>&1; then md5sum "$$1" | cut -d' ' -f1; else md5 -q "$$1"; fi; }; \
 	 sums() { d=$$1; shift; K=$$d/checksums.txt; : > $$K; for f in "$$@"; do [ -f "$$d/$$f" ] || continue; echo "$$(md5 "$$d/$$f") $$(wc -c < "$$d/$$f" | tr -d ' ') $$f" >> $$K; done; }; \
@@ -456,7 +454,6 @@ checksums:
 	 sums $(UIP) $(UI_FILES); \
 	 sums installer/lib $(LIB_FILES); \
 	 sums $(NAV)/lib $(NAVLIB_FILES); \
-	 sums $(NAV)/optimizer $(OPTIMIZER_FILES); \
 	 CK=$(APP)/checksums.txt; \
 	 V=$$(awk '$$3=="bin/libpatch-blmjcicarplay.so" {print "build " substr($$1,1,8); exit}' $$CK); \
 	 if [ -n "$$V" ] && [ -f $(NAV)/package.conf ]; then \

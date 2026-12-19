@@ -28,7 +28,7 @@ UIPAY="$MYDIR/ui"   # payload of the full-screen page (installer_ui + ui files +
 # --- Framework modules (lib/ sits next to run.sh on the USB). Fail-closed: every module must exist and match
 # lib/checksums.txt (md5 + size) BEFORE anything is sourced or changed. A package's own modules (packages/<id>/lib,
 # optimizer/) are verified the same way when the package is OPENED (package.sh: pkg_<id>_load). ---
-LIB_MODULES="common ui packages svc preflight"
+LIB_MODULES="common ui packages svc preflight smconf"
 lib_bad() { echo "[hud-installer] installer module problem: $1; nothing changed" >&2; exit 1; }
 lib_check() { # lib_check <dir> <file name> <label>: exists, md5 + size match <dir>/checksums.txt
     _lf="$1/$2"
