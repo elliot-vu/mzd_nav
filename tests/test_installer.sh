@@ -18,7 +18,7 @@ has() { grep -qF -- "$2" "$3" 2>/dev/null && ok || bad "$1: thieu '$2' trong $3"
 hasnt() { grep -qF -- "$2" "$3" 2>/dev/null && bad "$1: con '$2' trong $3" || ok; }
 cnt() { grep -cF -- "$1" "$2" 2>/dev/null; }
 
-LIBSRC="$ROOT/installer/lib"; OPTSRC="$ROOT/installer/optimizer"
+LIBSRC="$ROOT/installer/lib"; OPTSRC="$ROOT/installer/optimizer"; PKGSRC="$ROOT/installer/packages"
 sh -n "$RUN" && ok || bad "sh -n run.sh"
 if command -v dash >/dev/null 2>&1; then dash -n "$RUN" && ok || bad "dash -n run.sh"; fi
 for m in "$LIBSRC"/*.sh; do
@@ -57,6 +57,25 @@ mklib() {
     done
     libsums
     mkopt
+    mkpkg
+}
+pkgsums() { # checksums.txt cua 1 package trong sandbox: md5 size relpath (tru chinh no)
+    d="$USB/packages/$1"; : > "$d/checksums.txt"
+    for f in $(cd "$d" && find . -type f ! -name checksums.txt | sed 's#^\./##' | sort); do
+        printf '%s %s %s\n' "$(md5sum "$d/$f" | awk '{print $1}')" "$(wc -c < "$d/$f" | tr -d ' ')" "$f" >> "$d/checksums.txt"; done
+}
+mkpkg() { # installer/packages/* -> $USB/packages (cung sed duong dan), checksums tinh lai
+    rm -rf "$USB/packages"; mkdir -p "$USB/packages"
+    for pd in "$PKGSRC"/*/; do
+        n=$(basename "$pd"); mkdir -p "$USB/packages/$n"
+        for m in "$pd"*; do
+            [ -f "$m" ] || continue
+            [ "$(basename "$m")" = checksums.txt ] && continue
+            sed -e "s#/data_persist#$DP#g" -e "s#/jci/sm#$JCI/sm#g" -e "s#/jci/gui#$JCI/gui#g" \
+                -e "s#/jci/tools#$JCI/tools#g" -e "s#/etc/devmgr#$ETC/devmgr#g" -e "s#/tmp/#$SB/tmp/#g" "$m" > "$USB/packages/$n/$(basename "$m")"
+        done
+        pkgsums "$n"
+    done
 }
 optsums() { : > "$USB/optimizer/checksums.txt"; for m in recipe smedit.awk optimizer.sh; do
     printf '%s %s %s\n' "$(md5sum "$USB/optimizer/$m" | awk '{print $1}')" "$(wc -c < "$USB/optimizer/$m" | tr -d ' ')" "$m" >> "$USB/optimizer/checksums.txt"; done; }
@@ -388,6 +407,102 @@ eq "vong doi hs x2" "$(cnt '<!--health_svc-->' "$JCI/sm/sm.conf")" 2
 eq "vong doi bs x2" "$(cnt '<!--btle_svc-->' "$JCI/sm/sm.conf")" 2
 eq "vong doi usercfg x2" "$(cnt '<!--usercfg-->' "$JCI/sm/sm.conf")" 2
 
+# =================== 6e. Packages: scan installer/packages/, fake package from _template (sandbox only) ===================
+mkfake() { # $1 = id [$2 = order]: ban sao _template -> $USB/packages/<id> (doi id, ten ham, order), checksums tinh lai
+    mkdir -p "$USB/packages/$1"
+    for m in package.conf package.sh; do
+        sed -e "s#^id=.*#id=$1#" -e "s#pkg__template_#pkg_$1_#g" -e "s#^title=.*#title=Fake $1#" \
+            -e "s#^order=.*#order=${2:-100}#" -e "s#^probe=.*#probe=$SB/probe_$1#" \
+            -e "s#log \"example install\";#log \"example install\"; echo ran > \"$SB/pk_$1.ran\";#" \
+            -e "s#log \"example logs\";#log \"example logs\"; echo ran > \"$SB/pk_$1.logs\";#" \
+            "$PKGSRC/_template/$m" > "$USB/packages/$1/$m"
+    done
+    pkgsums "$1"
+}
+mkpkgs() { mksys; mkpayload; mklib; }
+# 1 package (hud): terminal chay thang vao hud
+mkpkgs; runit 1; eq "6e: 1 package -> install rc" "$?" 0
+[ -f "$HOOK" ] && ok || bad "6e: hud khong cai"
+# 2 package: terminal 1 -> hud -> install; 2 -> fake -> install
+mkpkgs; mkfake fakea; rm -f "$SB/pk_fakea.ran"
+runit "1
+1"; eq "6e: 2 pkg: hud install rc" "$?" 0
+[ -f "$HOOK" ] && [ ! -f "$SB/pk_fakea.ran" ] && ok || bad "6e: hud khong cai / fake chay nham"
+has "6e: danh sach co Mazda HUD" "Mazda HUD" "$SB/stdout.txt"
+has "6e: danh sach co Fake fakea" "Fake fakea" "$SB/stdout.txt"
+mkpkgs; mkfake fakea; rm -f "$SB/pk_fakea.ran"
+runit "2
+1"; eq "6e: fake install rc" "$?" 0
+[ -f "$SB/pk_fakea.ran" ] && ok || bad "6e: fake install khong chay"
+[ ! -f "$HOOK" ] && ok || bad "6e: fake lam cai hud"
+[ -s "$USB/logs/fakea-install.log" ] && ok || bad "6e: thieu logs/fakea-install.log"
+mkpkgs; mkfake fakea; rm -f "$SB/pk_fakea.logs"
+runit "2
+3"; eq "6e: fake logs rc" "$?" 0
+[ -f "$SB/pk_fakea.logs" ] && ok || bad "6e: fake logs khong chay"
+mkpkgs; mkfake fakea; runit 9; eq "6e: chon sai -> thoat rc" "$?" 0
+[ ! -f "$HOOK" ] && ok || bad "6e: chon sai van cai"
+# order: fake order=5 dung truoc hud(10)
+mkpkgs; mkfake fakea 5; rm -f "$SB/pk_fakea.ran"
+runit "1
+1"; eq "6e: order rc" "$?" 0
+[ -f "$SB/pk_fakea.ran" ] && [ ! -f "$HOOK" ] && ok || bad "6e: order=5 phai dung dau"
+# order trung: sap theo id
+mkpkgs; mkfake fakeb 10; rm -f "$SB/pk_fakeb.ran"
+runit "1
+1"; eq "6e: duplicate order rc" "$?" 0
+[ -f "$SB/pk_fakeb.ran" ] && ok || bad "6e: order trung phai theo id (fakeb < hud)"
+# checksum hong -> hang bi vo hieu (khong liet ke trong terminal), hud van cai
+mkpkgs; mkfake fakea; echo "# tamper" >> "$USB/packages/fakea/package.sh"
+runit 1; eq "6e: pkg hong, hud van cai rc" "$?" 0
+[ -f "$HOOK" ] && ok || bad "6e: pkg hong chan hud"
+has "6e: log ghi Checksum mismatch" "Checksum mismatch" "$SB/stdout.txt"
+# id != folder
+mkpkgs; mkfake fakea; sed -i.b 's#^id=.*#id=other#' "$USB/packages/fakea/package.conf"; rm -f "$USB/packages/fakea/package.conf.b"; pkgsums fakea
+runit 1; eq "6e: id != folder, hud cai rc" "$?" 0
+[ -f "$HOOK" ] && has "6e: log id != folder" "fakea" "$SB/stdout.txt" || bad "6e: id != folder"
+# api=2
+mkpkgs; mkfake fakea; sed -i.b 's#^api=.*#api=2#' "$USB/packages/fakea/package.conf"; rm -f "$USB/packages/fakea/package.conf.b"; pkgsums fakea
+runit 1; eq "6e: api=2 rc" "$?" 0
+has "6e: log Needs a newer installer" "Needs a newer installer" "$SB/stdout.txt"
+# dong qua dai / ky tu dieu khien
+mkpkgs; mkfake fakea; { printf 'x_long='; head -c 300 /dev/zero | tr '\0' a; echo; } >> "$USB/packages/fakea/package.conf"; pkgsums fakea
+runit 1; eq "6e: conf dong dai rc" "$?" 0
+has "6e: log dong dai" "fakea" "$SB/stdout.txt"
+mkpkgs; mkfake fakea; printf 'x_bad=a\001b\n' >> "$USB/packages/fakea/package.conf"; pkgsums fakea
+runit 1; eq "6e: conf ky tu la rc" "$?" 0
+has "6e: log ky tu la" "fakea" "$SB/stdout.txt"
+# thieu ham cho action khai bao -> mo that bai, khong doi gi
+mkpkgs; mkfake fakea; grep -v '^pkg_fakea_logs' "$USB/packages/fakea/package.sh" > "$USB/packages/fakea/package.sh.n"; mv "$USB/packages/fakea/package.sh.n" "$USB/packages/fakea/package.sh"; pkgsums fakea
+F1=$(snap); runit "2"; [ "$(snap)" = "$F1" ] && ok || bad "6e: thieu ham -> khong doi gi"
+# > 16 package: chi 16 dau, hud van chay (order 10 dung dau)
+mkpkgs; n=0; while [ $n -lt 17 ]; do n=$((n+1)); mkfake "zk$n" $((200+n)); done
+runit "1
+1"; eq "6e: >16 pkg rc" "$?" 0
+[ -f "$HOOK" ] && ok || bad "6e: >16 pkg lam hud khong cai"
+has "6e: log >16" "more than 16 packages" "$SB/stdout.txt"
+# thu muc _x, .x bi bo qua
+mkpkgs; mkfake fakea; mv "$USB/packages/fakea" "$USB/packages/_x"; mkfake fakeb; mv "$USB/packages/fakeb" "$USB/packages/.x"
+runit 1; eq "6e: _x/.x bo qua -> 1 pkg -> hud rc" "$?" 0
+[ -f "$HOOK" ] && ok || bad "6e: _x/.x lam hong"
+# _template tu no (dang _template) khong duoc quet; khong con package nao -> fail khong doi gi
+mkpkgs; rm -rf "$USB/packages/hud"; F1=$(snap); runit 1; [ "$?" -ne 0 ] && ok || bad "6e: khong co package phai fail"
+[ "$(snap)" = "$F1" ] && ok || bad "6e: khong co package -> doi he thong"
+mkpkgs; rm -rf "$USB/packages"; F1=$(snap); runit 1; [ "$?" -ne 0 ] && ok || bad "6e: thieu packages/ phai fail"
+[ "$(snap)" = "$F1" ] && ok || bad "6e: thieu packages/ -> doi he thong"
+# jci-dialog: [Open][Next][Exit] lap qua tung package
+mkdir -p "$JCI/tools"
+printf '#!/bin/sh\necho "$@" >> "%s/jcid.calls"\nrc=$(head -n 1 "%s/jcid.seq"); tail -n +2 "%s/jcid.seq" > "%s/jcid.seq.n"; mv "%s/jcid.seq.n" "%s/jcid.seq"\nexit ${rc:-2}\n' "$SB" "$SB" "$SB" "$SB" "$SB" "$SB" > "$JCI/tools/jci-dialog"; chmod 755 "$JCI/tools/jci-dialog"
+mkpkgs; mkfake fakea; rm -f "$SB/pk_fakea.ran" "$SB/jcid.calls"; printf '1\n0\n0\n' > "$SB/jcid.seq"
+runit ""; eq "6e: dialog Next -> Open fake rc" "$?" 0
+has "6e: dialog hien Fake fakea" "Fake fakea" "$SB/jcid.calls"
+has "6e: dialog co nut Open" "Open" "$SB/jcid.calls"
+mkpkgs; mkfake fakea; rm -f "$SB/jcid.calls"; printf '2\n' > "$SB/jcid.seq"
+runit ""; eq "6e: dialog Exit rc" "$?" 0
+[ ! -f "$HOOK" ] && ok || bad "6e: dialog Exit van chay"
+rm -f "$JCI/tools/jci-dialog" "$SB/jcid.seq" "$SB/jcid.calls"; rmdir "$JCI/tools" 2>/dev/null
+mkpkgs
+
 # =================== 6. Save Logs ===================
 mksys; mkpayload; runit 1
 mkdir -p "$DP/hudlogs"
@@ -510,14 +625,14 @@ if [ -x "$UIH" ] && command -v curl >/dev/null && command -v python3 >/dev/null;
     MOUNT_DELAY=2 sh "$RUI" </dev/null >"$SB/ui_out1.txt" 2>&1 & APID=$!
     PT=$(uiport); UP=${PT%% *}; UT=${PT##* }
     [ -n "$UP" ] && ok || bad "6c: helper khong len"
-    eq "6c: menu truoc khi bam" "$(uwait '"state":"menu"' 5)" 1
+    eq "6c: home truoc khi bam" "$(uwait '"state":"home"' 5)" 1
     i=0; while [ ! -s "$SB/opera.starts" ] && [ $i -lt 50 ]; do /bin/sleep 0.1; i=$((i+1)); done
     # instance thu 2 (auto-update chay .up 2 lan): thoat im lang, khong dong vao UI/khoa cua instance dau
     sh "$RUI" </dev/null >"$SB/ui_out2.txt" 2>&1; eq "6c: instance 2 rc" "$?" 0
     eq "6c: chi 1 thu muc hudui" "$(ls -d "$SB"/tmp/hudui.* 2>/dev/null | wc -l | tr -d ' ')" 1
     eq "6c: opera chi chay 1 lan" "$(wc -l < "$SB/opera.starts" 2>/dev/null | tr -d ' ')" 1
     [ -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "6c: instance 2 xoa khoa cua instance 1"
-    eq "6c: UI instance 1 con song" "$(uwait '"state":"menu"' 2)" 1
+    eq "6c: UI instance 1 con song" "$(uwait '"state":"home"' 2)" 1
     eq "6c: ready 204" "$(upost ready)" 204
     # surface guard: dbus-monitor shim chay, yeu cau la (CarPlay) -> guard dat lai surface 10
     gmon() { ps ax 2>/dev/null | grep "[m]on.feed" | wc -l | tr -d ' '; }
@@ -546,6 +661,21 @@ if [ -x "$UIH" ] && command -v curl >/dev/null && command -v python3 >/dev/null;
     /bin/sleep 4; printf 'method call sender=:1.9 -> dest=com.jci.nativeguictrl member=SetRequiredSurfaces\n   string "5"\n' >> "$SB/mon.feed"
     /bin/sleep 4; printf 'method call sender=:1.9 -> dest=com.jci.nativeguictrl member=SetRequiredSurfaces\n   string "5"\n' >> "$SB/mon.feed"
     /bin/sleep 2; eq "6c: popup: gioi han 30 s (khong hien lai)" "$(cat "$SB/jcid.calls" 2>/dev/null | wc -l | tr -d ' ')" 1
+    usthas() { ust | grep -qF -- "$3" && ok || bad "$1: thieu $3"; }
+    # home -> open-hud -> menu -> back -> home -> open-hud (sequence wait: req file must be consumed between posts)
+    usthas "6c: home co feature hud" "" '"id":"hud"'
+    usthas "6c: home feature rong" "" '"feature":""'
+    eq "6c: open-BAD 400" "$(upost 'open-BAD!')" 400
+    eq "6c: open-nope 204 (id hop le nhung khong dang ky)" "$(upost open-nope)" 204
+    /bin/sleep 1; eq "6c: id la -> van home" "$(uwait '"state":"home"' 2)" 1
+    eq "6c: open-hud 204" "$(upost open-hud)" 204
+    eq "6c: open-hud -> menu hud" "$(uwait '"state":"menu"' 3)" 1
+    usthas "6c: menu feature hud" "" '"feature":"hud"'
+    eq "6c: back 204" "$(upost back)" 204
+    eq "6c: back -> home" "$(uwait '"state":"home"' 3)" 1
+    usthas "6c: home sau back khong feature" "" '"feature":""'
+    eq "6c: open-hud lan 2 204" "$(upost open-hud)" 204
+    eq "6c: open-hud lan 2 -> menu" "$(uwait '"state":"menu"' 3)" 1
     eq "6c: install 204" "$(upost install)" 204
     # buoc truoc ui_begin cham 2 s (remount) -> status phai la running NGAY (<1.5 s), khong ve menu
     eq "6c: running ngay khi nhan request" "$(uwait '"state":"running"' 1)" 1

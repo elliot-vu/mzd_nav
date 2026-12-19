@@ -62,7 +62,7 @@ MOD_NAME="Mazda HUD (CarPlay + Speed Limit)"
 # --- Full-screen UI / progress state (see "Full-screen UI" section below) ---
 UI_MODE=0; UI_DIR=""; UI_STATUS="${HUD_PROGRESS_FILE:-}"; UI_KEEP="$UI_STATUS"; UI_REQ=""; UI_LOG=""
 UI_OPERA=""; UI_HELPER=""; UI_GUARD=""; UI_PCT=0; UI_STATE=menu; UI_ACTION=""; UI_STEP=""; UI_MSG=""
-UI_STEPS=""; UI_STEPI=0; UI_COUNT=0; UI_INSTALLED=0; UI_VERSION=""
+UI_FEATS=""; UI_STEPS=""; UI_STEPI=0; UI_COUNT=0; UI_INSTALLED=0; UI_VERSION=""
 UI_DONE=0; UI_TOTAL=1; UI_FIX=1
 UI_STARTED=""; UI_TOTALSEC=""; START_UP=""; END_LOGGED=0
 MODE=""
@@ -94,8 +94,8 @@ ui_write() { # atomic status file (tmp + mv); no-op when neither UI nor progress
     [ -n "$UI_STATUS" ] || return 0
     _sup=""
     if [ -n "$STEP_N" ]; then upt; _sup=$((UPT - STEP_T0)); [ "$_sup" -ge 0 ] || _sup=0; fi
-    printf 'state=%s\naction=%s\npct=%s\nstep=%s\nmsg=%s\ninstalled=%s\nversion=%s\nstepi=%s\ncountdown=%s\nsteps=%s\nstarted=%s\ntotal=%s\nstept=%s\nstepup=%s\n' \
-        "$UI_STATE" "$UI_ACTION" "$UI_PCT" "$UI_STEP" "$UI_MSG" "$UI_INSTALLED" "$UI_VERSION" "$UI_STEPI" "$UI_COUNT" "$UI_STEPS" "$UI_STARTED" "$UI_TOTALSEC" "$UI_STEPT" "$_sup" \
+    printf 'state=%s\naction=%s\npct=%s\nstep=%s\nmsg=%s\ninstalled=%s\nversion=%s\nstepi=%s\ncountdown=%s\nsteps=%s\nstarted=%s\ntotal=%s\nstept=%s\nstepup=%s\nfeature=%s\nfeats=%s\n%s' \
+        "$UI_STATE" "$UI_ACTION" "$UI_PCT" "$UI_STEP" "$UI_MSG" "$UI_INSTALLED" "$UI_VERSION" "$UI_STEPI" "$UI_COUNT" "$UI_STEPS" "$UI_STARTED" "$UI_TOTALSEC" "$UI_STEPT" "$_sup" "$FEATURE" "$UI_FEATS" "$FEAT_LINES$PK_LINES" \
         > "$UI_STATUS.tmp" 2>/dev/null && mv -f "$UI_STATUS.tmp" "$UI_STATUS" 2>/dev/null || :
     [ -z "$HUD_PROGRESS_HIST" ] || echo "$UI_PCT" >> "$HUD_PROGRESS_HIST" 2>/dev/null || :
 }

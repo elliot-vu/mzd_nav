@@ -16,7 +16,7 @@ html,body{margin:0;padding:0;width:800px;height:480px;overflow:hidden;background
 .iu-center{position:absolute;left:60px;right:60px;top:0;bottom:0;text-align:center}
 .iu-lead{position:absolute;left:36px;top:26px;font-size:22px;font-weight:300;color:#c9ccd0}
 .iu-card{position:absolute;top:76px;width:232px;height:244px;padding:26px 14px 0;text-align:center;border:2px solid #212326;background:#1a1c1f}
-#c-install{left:36px}#c-uninstall{left:284px}#c-logs{left:532px}
+.iu-card.hide{display:none}
 .iu-card.focus{background:#242628;border-color:#7fb4ff}
 .iu-ic{height:96px;line-height:96px;width:96px;margin:0 auto 14px;background:#1c1e21}
 .iu-ct{font-size:24px;color:#f0f0f0;margin-bottom:10px}
@@ -58,6 +58,18 @@ html,body{margin:0;padding:0;width:800px;height:480px;overflow:hidden;background
 .iu-li.err{color:#ff8a8a}.iu-li.err .m{border:0;background:#3e2225;color:#ff6b6b;font-size:15px}
 .iu-log{position:absolute;left:36px;right:36px;top:274px;height:88px;padding:8px 14px;background:#080a0b;border:2px solid #1c1e21;font-family:monospace;font-size:13px;line-height:18px;color:#7d838a;overflow:hidden;white-space:nowrap}
 .iu-warn{position:absolute;left:0;right:0;bottom:16px;text-align:center;font-size:14px;color:#f0b43c}
+.iu-foot .iu-btn#b-back{right:116px}
+.iu-row{position:absolute;left:36px;width:728px;height:62px;border:2px solid #212326;background:#1a1c1f;overflow:hidden}
+#h-0{top:70px}#h-1{top:138px}#h-2{top:206px}#h-3{top:274px}
+.iu-row.hide{display:none}
+.iu-row.focus{background:#242628;border-color:#7fb4ff}
+.iu-row .rd{position:absolute;left:18px;top:22px;width:12px;height:12px;background:#6b7076}
+.iu-row.on .rd{background:#4cd27a}
+.iu-row .rt{position:absolute;left:48px;top:6px;width:430px;height:28px;line-height:28px;font-size:22px;color:#f0f0f0;white-space:nowrap;overflow:hidden}
+.iu-row .rc{position:absolute;left:48px;top:34px;width:430px;height:20px;line-height:20px;font-size:14px;color:#9aa0a6;white-space:nowrap;overflow:hidden}
+.iu-row .rs{position:absolute;right:16px;top:16px;width:210px;height:24px;line-height:24px;text-align:right;font-size:16px;color:#9aa0a6;white-space:nowrap;overflow:hidden}
+.iu-row.on .rs{color:#4cd27a}
+.iu-row.off .rt{color:#6b7076}.iu-row.off .rs{color:#e0b04a}.iu-row.off .rd{background:#3a3d41}
 
 /*ICONS-BEGIN*/
 .iu-g-install{display:inline-block;width:64px;height:64px;vertical-align:middle;background:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAE00lEQVR42u2azW8bVRTF73nvzYztxB+Ji9PQlopC4qaqKlEhWLJpg4RYED76Z1QCqTvWbAr5Y6iQUIuABUtUsY1BohJV2xClaex67Jl5710WbtwmGccefyRYmtlZ8ozOb+a9e+85Mzj7xps0zYegKT+mHkBN8NogCBARWyLmaQMA2FhTD5lZ5hy4kixPDwDAoZZ5r/JJVWTU05/+Dh43RNaZBAPGX4VAZFjknKXb1wtXT7Pl4GF948u7wT+78CTZ//0mhoBuhuXVtwpXF4PNZvivnzlXXPh8xbQNgGlZQgQFGxpIQUQ2NLLgQYB4SsoogOBJk4gJL36T4SnrA50Cum9jpI0sBUgBUoAUIAVIAVJHNm63NfJ11OhuS7iSh3MqAqxHdW1qDG7rUUPOOJxw3oSEaWmVd0d0bSq527Iy7y3dvla4usiGK5+u1G7d8ze2VcFjbZOoj5xSdunb67NXFoi5snZxONcmErstPyyvXii8sxhs+tF2yynnqt+t5pbLuh5AiQT3vpRdXl+dWXkt2vLDLd87W1z4YsUEiV1b8irEJDKKLUMQXGH8SJUy1fVBGfbU752y24YrIMCGhadAlNS1JQNgyzLr7K17lzVD7RdUDzo2Mv6Q4uCfHUGGhatsK9y6U4MjeLJ9gEm4MnjUqN26p3daMqsGZ4CEbUWH1UNJAv319S+N+49l8k2ceAmxZTnj+BvbG1/d1c/aMQzVsq6HB9YSJIwfOT3V/7zz6wNV8IYox8N0YjasCp5fi2dYXv8wV53Xu20I0d36xtfOXGbpBV6Memcuy0MZf1kozg3TgyzLrBM8atR/fzz/wXmVd21ooWBD6xS84vtnTDOcvVwhY4kICtHT9qmPlvJXTutn7Xj12p5AMgcldD3ILZer66uqlDEtDQU2LFxJTKwNdWoiExxBgA00JMaofoQncORzIGPJEnUrOogMk7EQIDtO9SMD9GIQOBgEgQjjV38kAAgSEOgfSvViOPS3xOoH0NADAGDDphGaloYElOjTIPsyDKN+IA1xAJ15c9atrFWL750JN5t6pwVXDs8wnPrBNByqQqOl+/vrUtY0QwIJVxKQaOUMrkGMN91nbbs9LtppOaeyqpRJpn5v5p2/dqGrwTtXXLhxKVaDGnu6z9qqvOv/ub1x88eFG5eEJ7fu1Br3nzilTIKaw+SUPI5sRwOHFgKxGlSfdJ+HSffZsJpxg4e7D775jUBQQuVdTn6Rbu2BRPDkOVt7uBqpCaX7bBmuUhlFRMw0jGnGkZKO4z0xM5s0F0oBUoAUYBzBVmcqlJjc29IDBhoSNFhApAZRz5HVuwExs+XjAdC7gQ30IPdL9WkiII6se3r21MdLMqvYHssTEKT9KPf2PEf2xTTQu5mqHvMMd/ufbevZy5XCu69P7qOl2HHahsb4USe0e1VSfwBmcsrZl8idJRQEx7MBusMcxEtXzZadchYYbJgjZplTwhGsLb3qg/hYywvbDgexsRCQM85AT6CbflbWLnrnihwamsxnMoPOc8yQwjTDre/jk9OYXAgCphVlzpcWPluRBY8sH+vi2b+QSIADs/VD7fkfm2ImJjntEWwJcKBt25A4Ke374wxHiFx87qt6ntOZ5vnk9ROImXql1upkp/l0FkoBUoBRj/8A++Za1LiszzsAAAAASUVORK5CYII=) no-repeat 0 0}

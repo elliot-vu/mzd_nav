@@ -451,6 +451,16 @@ checksums:
 	 OK=installer/optimizer/checksums.txt; printf '' > $$OK; \
 	 for f in $(OPTIMIZER_FILES); do \
 	   echo "$$(md5 "installer/optimizer/$$f") $$(wc -c < "installer/optimizer/$$f" | tr -d ' ') $$f" >> $$OK; \
+	 done; \
+	 V=$$(awk '$$3=="bin/libpatch-blmjcicarplay.so" {print "build " substr($$1,1,8); exit}' $$CK); \
+	 if [ -n "$$V" ] && [ -f installer/packages/hud/package.conf ]; then \
+	   sed "s/^version=.*/version=$$V/" installer/packages/hud/package.conf > installer/packages/hud/package.conf.tmp && mv installer/packages/hud/package.conf.tmp installer/packages/hud/package.conf; \
+	 fi; \
+	 for d in installer/packages/*/; do \
+	   d=$${d%/}; PK=$$d/checksums.txt; : > $$PK; \
+	   for f in $$(cd $$d && find . -type f ! -name checksums.txt | sed 's#^\./##' | sort); do \
+	     echo "$$(md5 "$$d/$$f") $$(wc -c < "$$d/$$f" | tr -d ' ') $$f" >> $$PK; \
+	   done; \
 	 done
 
 

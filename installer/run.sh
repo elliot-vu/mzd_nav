@@ -26,7 +26,7 @@ LIBDIR="$MYDIR/lib"
 
 # --- Modules (lib/ sits next to run.sh on the USB). Fail-closed: every module must exist and match
 # lib/checksums.txt (md5 + size) BEFORE anything is sourced or changed. ---
-LIB_MODULES="common ui savelogs preflight cphud btle_shim services legacy gui data install uninstall"
+LIB_MODULES="common ui packages savelogs preflight cphud btle_shim services legacy gui data install uninstall"
 # optimizer/ (CMU Service Optimizer: recipe + smedit.awk + optimizer.sh) is verified the same way, against optimizer/checksums.txt.
 OPTDIR="$MYDIR/optimizer"
 OPT_PARTS="recipe smedit.awk optimizer.sh"
@@ -113,59 +113,36 @@ else
 fi
 
 # ==============================================================================
-# Menu: Install/Update | Uninstall | Save Logs (full-screen page, else jci-dialog / terminal)
+# Home (package list scanned from packages/, lib/packages.sh) -> package menu (its declared actions; full-screen page, else jci-dialog / terminal)
 # ==============================================================================
+pkg_scan
+[ "$PKG_VALID" -ge 1 ] || lib_bad "No packages found (packages/ is empty or every package is invalid)"
 if ui_start; then
     log "UI: full-screen installer active"
-    ui_menu
+    ui_home
 fi
-if [ -n "$MODE" ]; then
-    :
-elif [ -x /jci/tools/jci-dialog ]; then
-    killall -q jci-dialog 2>/dev/null || :
-    /jci/tools/jci-dialog --3-button-dialog \
-        --title="$MOD_NAME" \
-        --text="$PROMPT_TXT" \
-        --ok-label="$ACT_LBL" \
-        --cancel-label="Uninstall" \
-        --button3-label="Save Logs"
-    case "$?" in
-        0) MODE="$ACT_MODE" ;;
-        1) MODE=uninstall ;;
-        2) MODE=logs ;;
-        *) exit 0 ;;
-    esac
-else
-    echo "=== $MOD_NAME ==="
-    echo "1) $ACT_LBL   2) Uninstall   3) Save Logs   *) Exit"
-    printf "Select [1-3]: "; read CHOICE
-    case "$CHOICE" in
-        1) MODE="$ACT_MODE" ;;
-        2) MODE=uninstall ;;
-        3) MODE=logs ;;
-        *) exit 0 ;;
-    esac
-fi
+[ -n "$MODE" ] || pkg_classic
 
 # A failing redirect on `exec` kills a non-interactive shell silently (UI would vanish): probe first, fall back to /tmp.
-RUNLOG="$MYDIR/logs/${MODE}.log"
-( : >> "$RUNLOG" ) 2>/dev/null || RUNLOG="/tmp/hud-installer-${MODE}.log"
+# Run log: package "hud" keeps logs/<mode>.log; any other package logs/<id>-<mode>.log.
+if [ "$PKG_ID" = hud ]; then RUNLOG="$MYDIR/logs/${MODE}.log"; else RUNLOG="$MYDIR/logs/${PKG_ID}-${MODE}.log"; fi
+( : >> "$RUNLOG" ) 2>/dev/null || RUNLOG="/tmp/hud-installer-${PKG_ID}-${MODE}.log"
 exec >> "$RUNLOG" 2>&1
 upt; START_UP=$UPT; UI_STARTED=$(date '+%H:%M:%S' 2>/dev/null)
 ts7; log "=== $MODE START $TS7 up=${UPT}s ==="
-log "$MOD_NAME: $MODE"
+log "$MOD_NAME: $MODE (package $PKG_ID)"
 
 # Save Logs (never reaches the common pre-flight)
-[ "$MODE" != logs ] || run_logs
+[ "$MODE" != logs ] || { pkg_run logs; exit 0; }
 
 # ==============================================================================
 # Common pre-flight & rw remount for install / uninstall
 # ==============================================================================
-preflight_common
+pkg_preflight
 
 case "$MODE" in
-    install|update) run_install ;;
-    uninstall)      run_uninstall ;;
+    install|update) pkg_run install ;;
+    uninstall)      pkg_run uninstall ;;
 esac
 
 case "$MODE" in
@@ -181,6 +158,28 @@ run_end ok
 UI_STATE=done; UI_STEPI=9
 UI_MSG=$(ui_clean "${DONE_NOTE} You can remove the USB drive.")
 progress 100 "$DONE_LBL complete"
+if ! pkg_needs_reboot "$MODE"; then
+    # Package declared no reboot for this action: Done page with an Exit button only (no countdown).
+    if [ "$UI_MODE" = 1 ]; then
+        UI_COUNT=0; ui_write
+        _rn=120
+        while [ "$_rn" -gt 0 ]; do
+            if ui_req_take && [ "$REQ" = exit ]; then break; fi
+            kill -0 "$UI_HELPER" 2>/dev/null || break
+            sleep 1
+            _rn=$((_rn - 1))
+        done
+    else
+        message "$DONE_LBL complete!$DONE_NOTE\nYou can remove the USB drive."
+        sleep 3
+        killall -q jci-dialog 2>/dev/null || :
+    fi
+    cleanup
+    ROOT_CHANGED=0
+    LOCKED=0
+    sync
+    exit 0
+fi
 if [ "$UI_MODE" = 1 ]; then
     # Page shows "Rebooting in N s" + Reboot now; the reboot itself is still required.
     _rn=10

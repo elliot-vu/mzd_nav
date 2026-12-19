@@ -36,7 +36,7 @@ ui_popup_text() { # current state from the UI status file -> kind|text (kind: me
     _pa=$(sed -n 's/^action=//p' "$UI_STATUS" 2>/dev/null | head -n 1)
     case "$_pa" in uninstall) _pv=Uninstall ;; logs) _pv="Save Logs" ;; update) _pv=Update ;; *) _pv=Install ;; esac
     case "$_ps" in
-        menu) echo "menu|Installer is waiting for your choice." ;;
+        menu|home) echo "menu|Installer is waiting for your choice." ;;
         running) case "$_pp" in ''|*[!0-9]*) _pp=0 ;; esac
                  echo "run|$_pv: ${_pp}% $_pst" ;;
         done) case "$_pa" in logs) echo "done|Logs saved." ;; *) echo "done|$_pv complete, rebooting..." ;; esac ;;
@@ -145,7 +145,12 @@ ui_stop() {
 ui_req_take() { # consume the request file written by the helper; REQ = its word
     [ -n "$UI_REQ" ] && [ -f "$UI_REQ" ] || return 1
     REQ=$(cat "$UI_REQ" 2>/dev/null); rm -f "$UI_REQ"
-    case "$REQ" in install|update|uninstall|logs|reboot|exit|yes|no) return 0 ;; esac
+    case "$REQ" in
+        install|update|uninstall|logs|reboot|exit|yes|no|back) return 0 ;;
+        open-*) _ri=${REQ#open-}
+                case "$_ri" in ''|*[!a-z0-9]*) return 1 ;; esac
+                [ "${#_ri}" -le 12 ] && return 0 ;;
+    esac
     return 1
 }
 ui_wait_req() { # ui_wait_req <word> <max seconds>: wait for that page request (or the helper dying)
@@ -172,7 +177,7 @@ ui_start() {
         cp "$APP/ui/ui_index.html" "$UI_DIR/www/index.html" && cp "$APP/ui/ui.css" "$APP/ui/ui.js" "$UI_DIR/www/" &&
         cp -R /jci/opera/opera_home "$UI_DIR/opera-home" || { log "UI: cannot stage files"; ui_stop; UI_STATUS=$_uk; return 1; }
     : > "$UI_LOG"
-    UI_STATE=menu; ui_write
+    UI_STATE=home; FEATURE=""; UI_FEATS=$(pkg_ids_joined); pkg_snapshot; ui_write
     "$UI_DIR/installer_ui" --www "$UI_DIR/www" --status "$UI_STATUS" --req "$UI_REQ" --log "$UI_LOG" \
         --port-file "$UI_DIR/port" --idle 900 > "$UI_DIR/helper.log" 2>&1 &
     UI_HELPER=$!
@@ -212,9 +217,10 @@ ui_menu() { # wait for the page's choice -> MODE (or exit); helper/opera death -
     while :; do
         if ui_req_take; then
             case "$REQ" in
-                install|update) MODE=$ACT_MODE ;;
-                uninstall) MODE=uninstall ;;
-                logs) MODE=logs ;;
+                install|update) pkg_action_ok install && MODE=$ACT_MODE ;;
+                uninstall) pkg_action_ok uninstall && MODE=uninstall ;;
+                logs) pkg_action_ok logs && MODE=logs ;;
+                back) log "UI: back to home"; FEATURE=""; return 0 ;;
                 exit) exit 0 ;;
             esac
             if [ -n "$MODE" ]; then

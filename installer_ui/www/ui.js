@@ -6,6 +6,7 @@
     var $ = function (id) { return document.getElementById(id); };
     var screen = '', st = null, pending = 0, pendingAt = 0, fi = 0, items = [], shown = 0, target = 0, lastAct = '';
     var lastStepi = -1, lastStepAct = '', stepSince = 0;
+    var feats = [], hf = 0, hoff = 0, pendTo = '', PAGE = 4, hrow = [];
     var ready = false, errHold = false, started = false, runAt = 0, PEND_MS = 20000;
 
     function esc(t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -22,16 +23,64 @@
     }
     function post(a, cb) { xhr('POST', '/action', 'a=' + a, cb); }
 
-    var SCR = { wait: 's-wait', menu: 's-menu', confirm: 's-confirm', ask: 's-ask', prog: 's-prog', done: 's-done' };
+    var SCR = { wait: 's-wait', home: 's-home', menu: 's-menu', confirm: 's-confirm', ask: 's-ask', prog: 's-prog', done: 's-done' };
     function focusables() {
-        if (screen === 'menu') { return [$('c-install'), $('c-uninstall'), $('c-logs'), $('b-exit')]; }
+        if (screen === 'menu') { return cardEls.concat([$('b-back'), $('b-exit')]); }
         if (screen === 'confirm') { return [$('b-cancel'), $('b-doun')]; }
         if (screen === 'ask') { return [$('b-no'), $('b-yes')]; }
         if (screen === 'done') { var r = [], b = $('b-reboot'), e = $('b-exit2'); if (b.className.indexOf('hide') < 0) { r.push(b); } r.push(e); return r; }
         return [];
     }
+    // Menu cards = the open package's declared actions, in that order.
+    var CARD = { install: 'c-install', uninstall: 'c-uninstall', logs: 'c-logs' }, cardKey = null, cardEls = [];
+    function layoutCards() {
+        var a = (st && st.pkg && st.pkg.actions && st.pkg.actions.length) ? st.pkg.actions : ['install', 'uninstall', 'logs'], k, key = a.join(' '), id, el;
+        if (key === cardKey) { return; }
+        cardKey = key; cardEls = [];
+        for (id in CARD) { if (CARD.hasOwnProperty(id)) { setCls(CARD[id], 'iu-card hide'); } }
+        for (k = 0; k < a.length; k++) {
+            if (!CARD[a[k]]) { continue; }
+            el = $(CARD[a[k]]); el.style.left = (36 + 248 * cardEls.length) + 'px';
+            setCls(CARD[a[k]], 'iu-card'); cardEls.push(el);
+        }
+    }
+    function rebootFor(a) {
+        var r = st && st.pkg && st.pkg.reboot, i;
+        a = (a === 'update') ? 'install' : a;
+        if (!r) { return a === 'install' || a === 'uninstall'; }
+        for (i = 0; i < r.length; i++) { if (r[i] === a) { return true; } }
+        return false;
+    }
+    // Home: PAGE fixed slots; slot k shows feature hoff+k. Only changed slots are rewritten (signature cache).
+    function renderHome() {
+        var k, i, f, on, sig, cls, d = $('h-0');
+        for (k = 0; k < PAGE; k++) {
+            i = hoff + k; f = feats[i];
+            if (!hrow[k]) { hrow[k] = { el: $('h-' + k), sig: null, cls: null }; }
+            sig = f ? f.title + '\u0001' + f.desc + '\u0001' + f.status : '';
+            cls = 'iu-row' + (f ? (f.ok === false ? ' off' : (f.on ? ' on' : '') + (i === hf ? ' focus' : '')) : ' hide');
+            if (hrow[k].sig !== sig) {
+                hrow[k].sig = sig;
+                hrow[k].el.innerHTML = f ? '<span class="rd"></span><span class="rt">' + esc(f.title) + '</span><span class="rc">' + esc(f.desc) + '</span><span class="rs">' + esc(f.status) + '</span>' : '';
+            }
+            if (hrow[k].cls !== cls) { hrow[k].cls = cls; hrow[k].el.className = cls; }
+            if (f) { hrow[k].el.setAttribute('data-i', String(i)); hrow[k].el.setAttribute('data-act', 'open'); }
+        }
+        d = feats.length > PAGE ? ' \u00b7 ' + (hoff + 1) + '-' + Math.min(hoff + PAGE, feats.length) + ' of ' + feats.length : '';
+        setTxt('h-hint', esc('Turn the knob or tap to choose, press to confirm' + d));
+        setCls('b-exit-h', 'iu-btn' + (hf >= feats.length ? ' focus' : ''));
+    }
+    function homeFocus(n) {
+        var cnt = feats.length + 1, d = n >= hf ? 1 : -1, g = 0;
+        n = ((n % cnt) + cnt) % cnt;
+        while (g < cnt && n < feats.length && feats[n].ok === false) { n = (n + d + cnt) % cnt; g++; }   // disabled rows are never focused
+        hf = n; fi = hf;
+        if (hf < feats.length) { hoff = Math.floor(hf / PAGE) * PAGE; }
+        renderHome();
+    }
     function setFocus(n) {
         var i;
+        if (screen === 'home') { homeFocus(n); return; }
         items = focusables();
         if (!items.length) { return; }
         fi = (n + items.length) % items.length;
@@ -47,6 +96,18 @@
     function pill(cls, txt) { setCls('iu-pill', 'iu-pill ' + cls); setTxt('iu-pilltxt', esc(txt)); }
 
     function act(a) {
+        if (a.indexOf('open-') === 0) {
+            pendTo = 'menu'; pendingAt = new Date().getTime();
+            show('menu', 0);
+            post(a);
+            return;
+        }
+        if (a === 'back') {
+            pendTo = 'home'; pendingAt = new Date().getTime();
+            show('home', hf);
+            post('back');
+            return;
+        }
         if (a === 'confirm') { show('confirm', 0); return; }
         if (a === 'cancel') { show('menu', 1); return; }
         if (a === 'install' || a === 'uninstall' || a === 'logs') {
@@ -60,7 +121,10 @@
         if (a === 'yes' || a === 'no') { post(a); return; }
         if (a === 'reboot' || a === 'exit') { post(a); }
     }
-    function pick() { if (items[fi]) { act(items[fi].getAttribute('data-act')); } }
+    function pick() {
+        if (screen === 'home') { if (hf < feats.length) { if (feats[hf].ok !== false) { act('open-' + feats[hf].id); } } else { act('exit'); } return; }
+        if (items[fi]) { act(items[fi].getAttribute('data-act')); }
+    }
 
     function elapsed() {
         var t = Math.floor((new Date().getTime() - runAt) / 1000), m = Math.floor(t / 60), r = t % 60;
@@ -109,7 +173,7 @@
         setCls('p-fill', 'iu-fill' + (s.state === 'error' ? ' err' : ''));
     }
     function renderDone(s) {
-        var ok = s.state === 'done', b = $('b-reboot'), e = $('b-exit2'), rb = ok && (s.action === 'install' || s.action === 'update' || s.action === 'uninstall');
+        var ok = s.state === 'done', b = $('b-reboot'), e = $('b-exit2'), rb = ok && rebootFor(s.action);
         var lbl = { install: 'Install', update: 'Update', uninstall: 'Uninstall', logs: 'Save Logs' }[s.action] || 'Operation';
         $('d-ic').className = 'iu-bigic ' + (ok ? 'ok' : 'err');
         $('d-ic').innerHTML = '<span class="iu-g-' + (ok ? 'ok' : 'err') + '"></span>';
@@ -132,18 +196,41 @@
         renderDone({ state: 'error', action: lastAct, msg: 'The installer did not respond. Check logs/ on the USB drive, then remove and reinsert it to try again.', countdown: 0 });
         return true;
     }
+    function pkTitle(s) { var i, fs = s.features || []; for (i = 0; i < fs.length; i++) { if (fs[i].id === s.feature) { return fs[i].title; } } return ''; }
+    function setHeader(s) {
+        var i, f = null, fs = s.features || [];
+        if (s.state === 'home') { setTxt('iu-name', 'Mazda Installer'); setTxt('iu-sub', 'Features'); return; }
+        for (i = 0; i < fs.length; i++) { if (fs[i].id === s.feature) { f = fs[i]; } }
+        if (f) { setTxt('iu-name', esc(f.title)); setTxt('iu-sub', esc(f.desc)); }
+    }
     function apply(s) {
         st = s; s.rxAt = new Date().getTime();
         if (pendTimeout()) { return; }
+        if (pendTo) {
+            if ((s.state === 'home' || s.state === 'menu') && s.state !== pendTo && new Date().getTime() - pendingAt < PEND_MS) { return; }
+            pendTo = '';
+        }
         if (s.state === 'wait') { if (!pending && !errHold) { show('wait'); pill('', 'Starting'); } return; }
         if (pending && s.state === 'menu') { return; }
-        if ((errHold || started) && s.state === 'menu') { return; }
-        if (s.state !== 'menu') { errHold = false; }
+        if ((errHold || started) && (s.state === 'menu' || s.state === 'home')) { return; }
+        if (s.state !== 'menu' && s.state !== 'home') { errHold = false; }
         if (s.state === 'running') { started = true; }
         pending = 0;
-        $('t-install').innerHTML = s.installed ? 'Update' : 'Install';
-        $('d-install').innerHTML = s.installed ? 'Update to the version on this USB drive' : 'Install the HUD and Speed Limit mod';
-        if (s.state === 'menu') {
+        feats = s.features || [];
+        setHeader(s);
+        layoutCards();
+        var pk = s.pkg || {};
+        setTxt('t-install', s.installed ? 'Update' : 'Install');
+        setTxt('d-install', esc(s.installed ? 'Update to the version on this USB drive' : (pk.install_desc || 'Install this package')));
+        if (pk.uninstall_desc) { setTxt('d-uninstall', esc(pk.uninstall_desc)); }
+        if (pk.logs_desc) { setTxt('d-logs', esc(pk.logs_desc)); }
+        setTxt('cf-h', esc('Uninstall ' + (pkTitle(s) || 'package') + '?'));
+        setTxt('cf-p', esc(pk.confirm || 'This removes everything this package installed.'));
+        if (s.state === 'home') {
+            pill('', feats.length + (feats.length === 1 ? ' feature' : ' features'));
+            if (hf > feats.length) { hf = 0; }
+            if (screen !== 'home') { show('home', screen === '' || screen === 'wait' ? 0 : hf); } else { renderHome(); }
+        } else if (s.state === 'menu') {
             pill(s.installed ? 'green' : '', (s.installed ? 'Installed' : 'Not installed') + (s.version ? ' · ' + s.version : ''));
             if (screen !== 'confirm') { show('menu', screen === '' || screen === 'wait' ? 0 : fi); }
         } else if (s.state === 'ask') {
@@ -190,12 +277,19 @@
         eat(e);
         if (a === 'prev') { setFocus(fi - 1); } else if (a === 'next') { setFocus(fi + 1); } else if (a === 'select') { pick(); }
         else if (a === 'back' && screen === 'confirm') { act('cancel'); }
+        else if (a === 'back' && screen === 'menu') { act('back'); }
     }, true);
     window.addEventListener('keyup', function (e) { if (KEYS[e.keyCode || e.which]) { eat(e); } }, true);
     function onTap(e) {
         var n = e.target, i;
         while (n && n !== root) {
             if (n.getAttribute && n.getAttribute('data-act')) {
+                if (screen === 'home' && n.getAttribute('data-act') === 'open') {
+                    i = parseInt(n.getAttribute('data-i'), 10);
+                    if (feats[i] && feats[i].ok !== false) { homeFocus(i); act('open-' + feats[i].id); }
+                    return;
+                }
+                if (screen === 'home') { homeFocus(feats.length); act(n.getAttribute('data-act')); return; }
                 items = focusables();
                 for (i = 0; i < items.length; i++) { if (items[i] === n) { setFocus(i); } }
                 act(n.getAttribute('data-act'));

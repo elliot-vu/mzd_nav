@@ -61,6 +61,33 @@ rm -f "$D/status"
 J=$(curl -s -m 5 "$B/status?t=$TOKEN")
 has "missing status" "$J" '"state":"wait"'
 
+# home state + features
+printf 'state=home\nfeature=\nfeats=hud|x2|BAD!|toolongidentifier1\nf_hud=Mazda HUD|CarPlay "HUD"|Installed · build abc|1\nf_x2=Second||Not installed|0\nf_BAD!=no|no|no|1\n' > "$D/status"
+J=$(curl -s -m 5 "$B/status?t=$TOKEN")
+has "home state" "$J" '"state":"home"'
+has "feature empty" "$J" '"feature":""'
+has "feature hud" "$J" '"features":[{"id":"hud","title":"Mazda HUD","desc":"CarPlay \"HUD\"","status":"Installed · build abc","on":true,"ok":true,"why":""},{"id":"x2","title":"Second","desc":"","status":"Not installed","on":false,"ok":true,"why":""}]'
+printf 'state=menu\nfeature=hud\nfeats=hud\nf_hud=T|D|S|0\n' > "$D/status"
+J=$(curl -s -m 5 "$B/status?t=$TOKEN")
+has "menu feature" "$J" '"feature":"hud"'
+has "feature off" "$J" '"on":false'
+printf 'state=home\nfeats=a1|b2\nf_a1=A|d|Needs a newer installer|0|0|Needs a newer installer\nf_b2=B|d|ok|0|1|\n' > "$D/status"
+J=$(curl -s -m 5 "$B/status?t=$TOKEN")
+has "disabled row ok false" "$J" '"ok":false,"why":"Needs a newer installer"'
+has "enabled row ok true" "$J" '"id":"b2","title":"B","desc":"d","status":"ok","on":false,"ok":true'
+printf 'state=menu\nfeature=hud\nfeats=hud\nf_hud=T|D|S|0|1|\npk_actions=install bogus logs\npk_reboot=install\npk_install_desc=Do "it"\npk_uninstall_desc=Remove\npk_logs_desc=Logs\npk_uninstall_confirm=Sure?\n' > "$D/status"
+J=$(curl -s -m 5 "$B/status?t=$TOKEN")
+has "pkg actions whitelist" "$J" '"actions":["install","logs"]'
+has "pkg reboot" "$J" '"reboot":["install"]'
+has "pkg install desc escaped" "$J" '"install_desc":"Do \"it\""'
+has "pkg confirm" "$J" '"confirm":"Sure?"'
+printf 'state=menu\nfeature=hud\nfeats=hud\nf_hud=T|D|S|0\n' > "$D/status"
+printf 'state=menu\nfeature=BAD!\nfeats=hud\n' > "$D/status"
+J=$(curl -s -m 5 "$B/status?t=$TOKEN")
+has "bad feature id -> empty" "$J" '"feature":""'
+has "missing f_ line -> no feature" "$J" '"features":[]'
+rm -f "$D/status"
+
 # static files + token substitution; whitelist only
 H=$(curl -s -m 5 "$B/index.html?t=$TOKEN")
 has "index served" "$H" '<html'
@@ -79,6 +106,11 @@ eq "bad key" "$(code -X POST -d 'b=install' "$B/action?t=$TOKEN")" 400
 eq "bad value" "$(code -X POST -d 'a=rm -rf' "$B/action?t=$TOKEN")" 400
 eq "path value" "$(code -X POST -d 'a=install/../x' "$B/action?t=$TOKEN")" 400
 eq "extra field" "$(code -X POST -d 'a=install&b=1' "$B/action?t=$TOKEN")" 400
+eq "open-BAD!" "$(code -X POST -d 'a=open-BAD!' "$B/action?t=$TOKEN")" 400
+eq "open- empty" "$(code -X POST -d 'a=open-' "$B/action?t=$TOKEN")" 400
+eq "open- upper" "$(code -X POST -d 'a=open-HUD' "$B/action?t=$TOKEN")" 400
+eq "open- too long" "$(code -X POST -d 'a=open-abcdefghijklm' "$B/action?t=$TOKEN")" 400
+eq "open- path" "$(code -X POST -d 'a=open-a/../b' "$B/action?t=$TOKEN")" 400
 eq "oversize body" "$(code -X POST -d "a=$(printf 'x%.0s' $(seq 1 100))" "$B/action?t=$TOKEN")" 413
 [ ! -e "$D/req" ] && ok || bad "req file created by a bad request"
 
@@ -88,6 +120,14 @@ eq "ready" "$(code -X POST -d a=ready "$B/action?t=$TOKEN")" 204
 eq "install" "$(code -X POST -d a=install "$B/action?t=$TOKEN")" 204
 eq "req content" "$(cat "$D/req")" install
 eq "second action 409" "$(code -X POST -d a=logs "$B/action?t=$TOKEN")" 409
+rm -f "$D/req"
+eq "open-hud 204" "$(code -X POST -d a=open-hud "$B/action?t=$TOKEN")" 204
+eq "open-hud content" "$(cat "$D/req")" open-hud
+rm -f "$D/req"
+eq "open-12chars" "$(code -X POST -d a=open-abcdefghijkl "$B/action?t=$TOKEN")" 204
+rm -f "$D/req"
+eq "back 204" "$(code -X POST -d a=back "$B/action?t=$TOKEN")" 204
+eq "back content" "$(cat "$D/req")" back
 rm -f "$D/req"
 eq "after consume" "$(code -X POST -d a=reboot "$B/action?t=$TOKEN")" 204
 eq "reboot content" "$(cat "$D/req")" reboot

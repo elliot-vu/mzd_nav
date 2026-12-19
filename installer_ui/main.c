@@ -9,7 +9,8 @@
  * port-file as "PORT TOKEN\n". Endpoints:
  *   GET  /status        JSON built from the key=value status file written atomically by run.sh
  *   GET  /, /index.html, /ui.css, /ui.js    page files from --www (fixed whitelist; "__TOKEN__" replaced)
- *   POST /action        body "a=install|uninstall|logs|reboot|exit|ready"; ready touches <req>.ready,
+ *   POST /action        body "a=install|uninstall|logs|reboot|exit|back|open-<id>|ready" (id = [a-z0-9]{1,12});
+ *                       ready touches <req>.ready,
  *                       the others atomically write <req> (409 while a previous one is unconsumed)
  * Exits on a=exit, after --idle seconds without a request (default 900), or when its parent dies. */
 #define _GNU_SOURCE
@@ -99,7 +100,7 @@ static int kvget(const char *text, const char *key, char *out, size_t cap)
 
 static int is_state(const char *s)
 {
-    static const char *ok[] = { "menu", "running", "ask", "done", "error", NULL };
+    static const char *ok[] = { "home", "menu", "running", "ask", "done", "error", NULL };
     int i;
     for (i = 0; ok[i]; i++) if (s && !strcmp(s, ok[i])) return 1;
     return 0;
@@ -110,6 +111,93 @@ static int is_action(const char *s)
     int i;
     for (i = 0; ok[i]; i++) if (s && !strcmp(s, ok[i])) return 1;
     return 0;
+}
+static int id_ok(const char *s)
+{
+    size_t i, n = s ? strlen(s) : 0;
+    if (n < 1 || n > 12) return 0;
+    for (i = 0; i < n; i++) if (!((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= '0' && s[i] <= '9'))) return 0;
+    return 1;
+}
+/* copy at most max bytes of s, never splitting a UTF-8 sequence */
+static void cut_utf8(char *s, size_t max)
+{
+    size_t n = strlen(s);
+    if (n <= max) return;
+    n = max;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+    s[n] = 0;
+}
+#define MAX_FEATS 16
+/* "features":[{id,title,desc,status,on}] from feats=a|b and f_<id>=title|desc|status|on (empty fields kept) */
+static void build_features(sb_t *o, const char *raw)
+{
+    char fl[512], v[512], key[24], *f[6], *q, *save = NULL;
+    int n = 0, first = 1, k;
+    static const size_t lim[3] = { 40, 120, 80 };
+    sb_s(o, "[");
+    if (kvget(raw, "feats", fl, sizeof fl)) {
+        for (q = strtok_r(fl, "|", &save); q && n < MAX_FEATS; q = strtok_r(NULL, "|", &save)) {
+            char *p;
+            if (!id_ok(q)) continue;
+            snprintf(key, sizeof key, "f_%s", q);
+            if (!kvget(raw, key, v, sizeof v)) continue;
+            for (k = 0; k < 6; k++) f[k] = v + strlen(v);
+            f[0] = v;
+            for (k = 1, p = v; k < 6; k++) {
+                char *bar = strchr(p, '|');
+                if (!bar) break;
+                *bar = 0; p = bar + 1; f[k] = p;
+            }
+            for (k = 0; k < 3; k++) cut_utf8(f[k], lim[k]);
+            cut_utf8(f[5], 60);
+            if (!first) sb_c(o, ',');
+            first = 0; n++;
+            sb_s(o, "{\"id\":"); sb_js(o, q);
+            sb_s(o, ",\"title\":"); sb_js(o, f[0]);
+            sb_s(o, ",\"desc\":"); sb_js(o, f[1]);
+            sb_s(o, ",\"status\":"); sb_js(o, f[2]);
+            sb_s(o, ",\"on\":"); sb_s(o, f[3][0] == '1' ? "true" : "false");
+            sb_s(o, ",\"ok\":"); sb_s(o, f[4][0] == '0' ? "false" : "true");
+            sb_s(o, ",\"why\":"); sb_js(o, f[5]);
+            sb_c(o, '}');
+        }
+    }
+    sb_s(o, "]");
+}
+/* "pkg":{actions,reboot (arrays of install|uninstall|logs only), install_desc, uninstall_desc, logs_desc, confirm}
+   from pk_* lines of the package that is open (empty/absent at home) */
+static void build_words(sb_t *o, const char *raw, const char *key)
+{
+    char v[128], *q, *save = NULL;
+    int first = 1;
+    sb_s(o, "[");
+    if (kvget(raw, key, v, sizeof v)) {
+        for (q = strtok_r(v, " ", &save); q; q = strtok_r(NULL, " ", &save)) {
+            if (strcmp(q, "install") && strcmp(q, "uninstall") && strcmp(q, "logs")) continue;
+            if (!first) sb_c(o, ',');
+            first = 0;
+            sb_js(o, q);
+        }
+    }
+    sb_s(o, "]");
+}
+static void build_pkg(sb_t *o, const char *raw)
+{
+    static const char *keys[4] = { "pk_install_desc", "pk_uninstall_desc", "pk_logs_desc", "pk_uninstall_confirm" };
+    static const char *names[4] = { "install_desc", "uninstall_desc", "logs_desc", "confirm" };
+    static const size_t lim[4] = { 80, 80, 80, 200 };
+    char v[512];
+    int i;
+    sb_s(o, "{\"actions\":"); build_words(o, raw, "pk_actions");
+    sb_s(o, ",\"reboot\":"); build_words(o, raw, "pk_reboot");
+    for (i = 0; i < 4; i++) {
+        v[0] = 0;
+        kvget(raw, keys[i], v, sizeof v);
+        cut_utf8(v, lim[i]);
+        sb_s(o, ",\""); sb_s(o, names[i]); sb_s(o, "\":"); sb_js(o, v);
+    }
+    sb_c(o, '}');
 }
 static long num(const char *s, long lo, long hi)
 {
@@ -203,7 +291,14 @@ static void build_status(sb_t *o)
             sb_js(o, q);
         }
     }
-    sb_s(o, "],\"log_tail\":");
+    sb_s(o, "],\"feature\":");
+    kvget(raw, "feature", v, sizeof v);
+    sb_js(o, id_ok(v) ? v : "");
+    sb_s(o, ",\"features\":");
+    build_features(o, raw);
+    sb_s(o, ",\"pkg\":");
+    build_pkg(o, raw);
+    sb_s(o, ",\"log_tail\":");
     tail_lines(o, 4);
     sb_s(o, "}");
 }
@@ -373,11 +468,12 @@ static int handle(int fd)
             return 0;
         }
         if (strcmp(a, "install") && strcmp(a, "update") && strcmp(a, "uninstall") && strcmp(a, "logs") &&
-            strcmp(a, "reboot") && strcmp(a, "exit") &&
-            strcmp(a, "yes") && strcmp(a, "no")) { reply_err(fd, 400); return 0; }
+            strcmp(a, "reboot") && strcmp(a, "exit") && strcmp(a, "back") &&
+            strcmp(a, "yes") && strcmp(a, "no") &&
+            !(!strncmp(a, "open-", 5) && id_ok(a + 5))) { reply_err(fd, 400); return 0; }
         if (access(g_req, F_OK) == 0) { reply_err(fd, 409); return 0; }
         {
-            char line[32];
+            char line[40];
             snprintf(line, sizeof line, "%s\n", a);
             if (write_atomic(g_req, line) != 0) { reply_err(fd, 400); return 0; }
         }
