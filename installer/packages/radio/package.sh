@@ -1,5 +1,9 @@
 #!/bin/sh
 # Loaded by the package framework. The stock UIA library is only read for verification.
+# The preload patches the UIA in memory only when its code is the stock 74.00.324A build; on any other
+# build it keeps the Last Mode hook alone. The installer just reports which of the two will happen.
+RADIO_STOCK_MD5=cf270e4fdec716e4706211b3b488bf28
+
 radio_paths() {
     RADIO_LIBRARY=/jci/mmui/uia/libjciuiasystem.so
     RADIO_VBS_CLIENT=/jci/lib/libjcivbsamclient.so
@@ -26,6 +30,17 @@ radio_vbs_capable() {
             LC_ALL=C grep -aFq VBS_AM_LastModeStatus_enable "$library" &&
             LC_ALL=C grep -aFq VBS_AM_GetLastMode "$library" || return 1
     done
+}
+
+radio_stock_note() {
+    local sum
+    sum=$(md5sum "$RADIO_LIBRARY" 2>/dev/null) || sum=
+    sum=${sum%% *}
+    if [ "$sum" = "$RADIO_STOCK_MD5" ]; then
+        log "Radio Autoplay: stock MMUI System library recognised, full protection (hook + in-memory patch)"
+    else
+        log "WARNING: Radio Autoplay: MMUI System library md5 ${sum:-unreadable} is not the supported stock build; only the Last Mode hook will be active, radio may still start as a fallback source"
+    fi
 }
 
 radio_edit_conf() {
@@ -144,6 +159,7 @@ radio_write_confs() {
 pkg_radio_install() {
     # Publish the hook before introducing any references to it.
     mkdir -p "$RADIO_DIR" || fail "Cannot create Radio Autoplay directory"
+    radio_stock_note
     install_file "$RADIO_PAYLOAD" "$RADIO_HOOK" ""
     chmod 0644 "$RADIO_HOOK" || fail "Cannot set Radio Autoplay library permissions"
     sync

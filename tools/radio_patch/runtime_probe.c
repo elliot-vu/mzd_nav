@@ -1,13 +1,20 @@
+/* Probe for libno_radio_autoplay.so, run inside the firmware rootfs (see verify_hook.sh).
+ * -DPROVIDER: stand-in for libjcivbsamclient.so.  -DUIA: stand-in for libjciuiasystem.so.
+ * default:    the executable ("hook" = symbol hook cases, "patch" = in-memory patch of a real UIA). */
 #define _GNU_SOURCE
 #include <assert.h>
 #include <dlfcn.h>
+#include <link.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 typedef void (*last_mode_cb)(void *, uint8_t, const char *, const char *, const char *,
                             const char *, uint8_t, uint8_t, uint8_t, void *);
 typedef void (*get_mode_cb)(void *, uint8_t, void *);
+typedef int (*enable_fn)(void *, int, last_mode_cb, void *);
 
 int VBS_AM_LastModeStatus_enable(void *, int, last_mode_cb, void *);
 int VBS_AM_GetLastMode(void *, get_mode_cb, void *);
@@ -83,45 +90,157 @@ static void expect_status(const char *input, const char *output, int valid)
     assert(reports == calls + 1);
 }
 
+/* Every signal is filtered, whatever its position relative to GetLastMode. */
 void probe(const char *source, const char *after)
 {
+    int calls, round;
     assert(VBS_AM_LastModeStatus_enable(&connection, 1, last_mode, &token) == 0);
-    expect_status("FM", "FM", 1);
+    expect_status(source, after, 1);
     fail_request();
     assert(VBS_AM_GetLastMode(&connection, get_mode, &token) == -7 && replies == 0);
-    expect_status("FM", "FM", 1);
-    assert(VBS_AM_GetLastMode(&connection, get_mode, &token) == 0 && replies == 1);
-    expect_status("FM", "FM", 0);
     expect_status(source, after, 1);
-    expect_status("FM", "FM", 1);
+    assert(VBS_AM_GetLastMode(&connection, get_mode, &token) == 0 && replies == 1);
+    expect_status(source, after, 0);
+    for (round = 0; round < 3; ++round) {
+        expect_status(source, after, 1);
+        expect_status("USB", "USB", 1);
+    }
+    assert(VBS_AM_GetLastMode(&connection, get_mode, &token) == 0 && replies == 2);
+    expect_status(source, after, 1);
     assert(VBS_AM_LastModeStatus_enable(&connection, 0, last_mode, &token) == 0);
-    int calls = reports;
-    emit_status("FM", 1);
+    calls = reports;
+    emit_status(source, 1);
     assert(reports == calls);
     assert(VBS_AM_LastModeStatus_enable(&connection, 1, last_mode, &token) == 0);
-    assert(VBS_AM_GetLastMode(&connection, get_mode, &token) == 0 && replies == 2);
-    expect_status("FM", "FM", 1);
+    expect_status(source, after, 1);
 }
 
 #else
-int main(int argc, char **argv)
+struct patch_region {
+    unsigned int offset;
+    size_t length;
+    const char *stock;
+    const char *replacement;
+};
+#include "patch_data.h"
+#define REGION_COUNT (sizeof(patch_regions) / sizeof(patch_regions[0]))
+
+static void check(int condition, const char *description)
 {
-    assert(argc == 4);
-    void *handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+    if (!condition) {
+        fprintf(stderr, "probe: %s\n", description);
+        exit(1);
+    }
+}
+
+/* expect: "stock" | "applied" | "mismatch" (fixture: first byte of the last region flipped). */
+static void check_regions(const unsigned char *base, const char *expect)
+{
+    size_t i;
+    for (i = 0; i < REGION_COUNT; ++i) {
+        const struct patch_region *region = &patch_regions[i];
+        const char *bytes = strcmp(expect, "applied") == 0 ? region->replacement : region->stock;
+        if (strcmp(expect, "mismatch") == 0 && i == REGION_COUNT - 1) {
+            check(base[region->offset] == ((unsigned char)bytes[0] ^ 1), "missing mismatch fixture");
+            check(memcmp(base + region->offset + 1, bytes + 1, region->length - 1) == 0,
+                  "mismatch region unexpectedly modified");
+        } else {
+            check(memcmp(base + region->offset, bytes, region->length) == 0,
+                  "unexpected UIA instruction bytes");
+        }
+    }
+}
+
+static void check_protection(const unsigned char *base)
+{
+    FILE *maps = fopen("/proc/self/maps", "r");
+    char line[512];
+    if (!maps) {
+        fprintf(stderr, "probe: no /proc/self/maps, mapping permissions not checked\n");
+        return;
+    }
+    while (fgets(line, sizeof(line), maps)) {
+        unsigned long start, end;
+        char permissions[5];
+        if (sscanf(line, "%lx-%lx %4s", &start, &end, permissions) != 3)
+            continue;
+        if (strstr(line, "libjciuiasystem.so") &&
+            start <= (unsigned long)(base + patch_regions[0].offset) &&
+            end > (unsigned long)(base + patch_regions[0].offset)) {
+            check(strcmp(permissions, "r-xp") == 0, "UIA code mapping left writable");
+            fclose(maps);
+            printf("mapping permissions r-xp verified\n");
+            return;
+        }
+    }
+    fclose(maps);
+    /* QEMU user mode may expose host mappings under a guest chroot. */
+    fprintf(stderr, "probe: guest UIA mapping not listed, permissions not checked\n");
+}
+
+static int hook_probe(char **argv)
+{
+    void *handle = dlopen(argv[2], RTLD_NOW | RTLD_LOCAL);
+    void (*probe)(const char *, const char *);
     if (!handle) {
         const char *error = dlerror();
-        if (error)
-            write(STDERR_FILENO, error, strlen(error));
+        fprintf(stderr, "probe: %s\n", error ? error : "dlopen failed");
         return 1;
     }
-    // A local dependency is not part of the executable's default lookup scope.
+    /* A local dependency is not part of the executable's default lookup scope. */
     assert(!dlsym(RTLD_DEFAULT, "emit_status"));
-    void (*probe)(const char *, const char *) = dlsym(handle, "probe");
+    probe = (void (*)(const char *, const char *))dlsym(handle, "probe");
     assert(probe);
-    probe(argv[2], argv[3]);
+    probe(argv[3], argv[4]);
     assert(dlclose(handle) == 0);
-    static const char passed[] = "Radio VBS hook probe passed\n";
-    write(STDOUT_FILENO, passed, sizeof(passed) - 1);
+    printf("Radio VBS hook probe passed (%s -> %s)\n", argv[3], argv[4]);
     return 0;
+}
+
+/* patch <uia> <before> <trigger: none|enable|watcher> <after> */
+static int patch_probe(char **argv)
+{
+    static int connection, token;
+    struct link_map *map = NULL;
+    const unsigned char *base;
+    void *handle = dlopen(argv[2], RTLD_LAZY | RTLD_LOCAL);
+    if (!handle) {
+        const char *error = dlerror();
+        fprintf(stderr, "probe: UIA load failed: %s\n", error ? error : "(no loader error)");
+        return 1;
+    }
+    check(dlinfo(handle, RTLD_DI_LINKMAP, &map) == 0 && map, "cannot locate UIA base");
+    base = (const unsigned char *)map->l_addr;
+    check_regions(base, argv[3]);
+    if (strcmp(argv[4], "enable") == 0) {
+        void *provider = dlopen("/jci/lib/libjcivbsamclient.so", RTLD_NOW | RTLD_GLOBAL);
+        enable_fn enable = (enable_fn)dlsym(RTLD_DEFAULT, "VBS_AM_LastModeStatus_enable");
+        /* Any address inside the UIA identifies it as the subscriber; it is never called here. */
+        last_mode_cb inside = (last_mode_cb)(base + patch_regions[0].offset);
+        check(provider != NULL, "VBS provider fixture not loadable");
+        check(enable != NULL, "VBS_AM_LastModeStatus_enable not resolvable");
+        check(enable(&connection, 1, inside, &token) == 0, "enable failed");
+        check_regions(base, argv[5]);
+        check(enable(&connection, 1, inside, &token) == 0, "repeated enable failed");
+        check(enable(&connection, 0, inside, &token) == 0, "disable failed");
+    } else if (strcmp(argv[4], "watcher") == 0) {
+        sleep(4);
+    } else {
+        sleep(1);
+    }
+    check_regions(base, argv[5]);
+    check_protection(base);
+    printf("Radio UIA patch probe passed (%s: %s -> %s)\n", argv[4], argv[3], argv[5]);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc == 5 && strcmp(argv[1], "hook") == 0)
+        return hook_probe(argv);
+    if (argc == 6 && strcmp(argv[1], "patch") == 0)
+        return patch_probe(argv);
+    fprintf(stderr, "usage: probe hook <uia> <source> <after> | patch <uia> <before> <trigger> <after>\n");
+    return 2;
 }
 #endif

@@ -424,6 +424,14 @@ NAVLIB_FILES := $(notdir $(wildcard $(NAV)/lib/*.sh))
 radio_hook:
 	DOCKER="$(DOCKER)" TC_IMAGE="$(TC_IMAGE)" sh tools/radio_patch/build_hook.sh
 
+# Kiểm bản vá RAM (Unicorn) + hook trong chroot firmware thật. Cần clang ARM, python unicorn, image cmu_emu_armv7.
+# make radio_verify RADIO_ROOTFS=/duong/dan/tuyet/doi/rootfs
+.PHONY: radio_verify
+radio_verify: radio_hook
+	@[ -n "$(RADIO_ROOTFS)" ] || { echo "usage: make radio_verify RADIO_ROOTFS=/abs/path/to/extracted/rootfs" >&2; exit 2; }
+	sh tools/radio_patch/verify_patch.sh "$(RADIO_ROOTFS)"
+	TC_IMAGE="$(TC_IMAGE)" sh tools/radio_patch/verify_hook.sh "$(RADIO_ROOTFS)"
+
 CP_TIME_APP := installer/packages/cptime/app
 .PHONY: cptime _cptime_frame
 cptime: $(BUILD)/cptime-observer

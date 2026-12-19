@@ -50,7 +50,9 @@ cp "$RADIO_WCP" "$TESTDIR/wcp.stock"
 radio_paths() { :; }
 radio_prepare_write() { touch "$TESTDIR/remounted"; }
 progress() { :; }
-log() { :; }
+log() { printf '%s\n' "$*" >> "$TESTDIR/log"; }
+STOCK_SUM=cf270e4fdec716e4706211b3b488bf28
+md5sum() { printf '%s  %s\n' "$STOCK_SUM" "$1"; }
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 pkg_check_dir() {
     PKG_ERR="wrong hash"
@@ -112,10 +114,17 @@ cmp "$RADIO_HOOK" "$TESTDIR/hook"
 [ "$(count_hook "$RADIO_NORMAL")" -eq 1 ]
 [ "$(count_hook "$RADIO_WCP")" -eq 1 ]
 cmp "$RADIO_LIBRARY" "$TESTDIR/stock"
+grep -qF 'full protection (hook + in-memory patch)' "$TESTDIR/log"
+! grep -qF WARNING "$TESTDIR/log"
 grep -qF "env_value=\"$RADIO_HOOK /extra.so:$FAVORITE\"" "$RADIO_WCP"
 grep -qF 'env_value="/other.so"' "$RADIO_NORMAL"
+# An unrecognised MMUI System build still installs: the hook alone stays active, with a warning.
+: > "$TESTDIR/log"
+STOCK_SUM=00000000000000000000000000000000
 printf 'old preload' > "$RADIO_HOOK"
 run update
+grep -qF 'WARNING: Radio Autoplay: MMUI System library md5 00000000000000000000000000000000' "$TESTDIR/log"
+STOCK_SUM=cf270e4fdec716e4706211b3b488bf28
 cmp "$RADIO_HOOK" "$TESTDIR/hook"
 [ "$(count_hook "$RADIO_NORMAL")" -eq 1 ]
 [ "$(count_hook "$RADIO_WCP")" -eq 1 ]
