@@ -328,7 +328,7 @@ const char *hl_eval(int idx, const HlFacts *f, char *note, size_t notecap)
     if (idx == HL_SHIM) {
         if (f->flag_off) { snprintf(note, notecap, "disabled (btle_off)"); st = "warn"; }
         else if (f->lib_loaded == 0) { snprintf(note, notecap, "shim not loaded"); st = "warn"; }
-        else if (f->crash >= 2) { snprintf(note, notecap, "crash counter %d", f->crash); st = "warn"; }
+        else if (f->crash >= 1) { snprintf(note, notecap, "crash counter %d", f->crash); st = "warn"; }
     }
     return st;
 }
@@ -631,4 +631,15 @@ int hl_proc_find(const char *procdir, const char *name, int *pid, long *start_ti
         }
     }
     return count;
+}
+
+int hl_shim_crashes(int raw, int running, int lib_loaded, long bds_uptime_s, int *starting)
+{
+    if (starting) *starting = 0;
+    if (raw < 0) return raw;
+    if (running && lib_loaded == 1 && bds_uptime_s >= 0 && bds_uptime_s < HL_SHIM_HEALTHY_S && raw >= 1) {
+        if (starting) *starting = 1;
+        return raw - 1;
+    }
+    return raw;
 }

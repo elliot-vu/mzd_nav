@@ -188,7 +188,7 @@
         } else if (n === 'btle_shim') {
             o.icon = 'chip'; up = num(s.lib_loaded);
             o.vis = rr(H, icon('chip', 82 * k, up ? '#3fb950' : '#f85149', 1.7));
-            o.num = String(num(s.crash)); o.unit = num(s.crash) === 1 ? 'crash' : 'crashes'; o.status = up ? 'Loaded' : 'Not loaded'; o.sub = up ? 'Preload in bds' : (s.note || ''); o.keep = 1;
+            o.num = String(num(s.crash)); o.unit = num(s.crash) === 1 ? 'crash' : 'crashes'; o.status = up ? 'Loaded' : 'Not loaded'; o.sub = up ? (num((s.mode || {}).shim_starting) ? 'Starting (health check)' : 'Preload in bds') : (s.note || ''); o.keep = 1;
         } else {
             o.icon = 'heart'; o.vis = rr(H, icon('heart', 110 * k, c, 1.8)); o.num = fmtUp(s.uptime_s); o.status = 'Healthy'; o.sub = 'Uptime';
         }
@@ -335,6 +335,7 @@
             row('ack', 'Alert demo', num(m.alertdemo) ? chip('On', 'green') : chip('Off', ''), ['alertdemo']);
         } else if (n === 'btle_shim') {
             row('chip', 'Preload in bds', num(s.lib_loaded) ? chip('Loaded', 'green') : chip('Not loaded', 'red'));
+            if (num(m.shim_starting)) { row('restart', 'Health check', chip('Starting', '')); }
             row('restart', 'Crashes', num(s.crash) ? chip(String(num(s.crash)), 'yellow') : chip('0', 'green'));
             if (def('btle_off')) { row('sw', 'Kill switch', chip(num(m.btle_off) ? 'Off (disabled)' : 'Armed', num(m.btle_off) ? 'yellow' : ''), ['btle_off']); }
         } else { row('heart', 'Health', chip('Running', 'green')); }
@@ -667,5 +668,5 @@
         if (root.parentNode) { root.parentNode.removeChild(root); }
         root = null; showLog = false;
     }
-    window.SysHealth = { open: open, close: close, _errs: ERRS, _t: { alertLabel: alertLabel, navDist: navDist, cpDist: cpDist, setActive: setActive, fail: function (n) { failName = n; },  laneGlyph: laneGlyph, sign: sign, layout: layout, clampPx: clampPx, reveal: reveal, key: key, pStart: pStart, pMove: pMove, pEnd: pEnd, st: function () { return { view: view, focus: focus, off: off, drow: drow, dpx: dpx, dzone: dzone, dfocus: dfocus, total: D ? D.total : 0 }; } } };
+    window.SysHealth = { open: open, close: close, _errs: ERRS, _t: { model: model, alertLabel: alertLabel, navDist: navDist, cpDist: cpDist, setActive: setActive, fail: function (n) { failName = n; },  laneGlyph: laneGlyph, sign: sign, layout: layout, clampPx: clampPx, reveal: reveal, key: key, pStart: pStart, pMove: pMove, pEnd: pEnd, st: function () { return { view: view, focus: focus, off: off, drow: drow, dpx: dpx, dzone: dzone, dfocus: dfocus, total: D ? D.total : 0 }; } } };
 }());

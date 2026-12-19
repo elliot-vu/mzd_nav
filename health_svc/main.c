@@ -221,8 +221,11 @@ static void collect(void)
             snprintf(path, sizeof path, "%s/btle_shim/btle_off", g_persist);
             f.flag_off = access(path, F_OK) == 0;
             snprintf(path, sizeof path, "%s/btle_shim/btle_crash", g_persist);
-            f.crash = hl_read_file(path, cb, sizeof cb) > 0 ? hl_parse_counter(cb) : 0;
-            snprintf(f.kv, sizeof f.kv, "btle_off=%d;crash=%d", f.flag_off, f.crash);
+            {
+                int raw = hl_read_file(path, cb, sizeof cb) > 0 ? hl_parse_counter(cb) : 0, starting = 0;
+                f.crash = hl_shim_crashes(raw, f.running, f.lib_loaded, f.uptime_s, &starting);
+                snprintf(f.kv, sizeof f.kv, "btle_off=%d;crash=%d;crash_raw=%d;shim_starting=%d", f.flag_off, f.crash, raw, starting);
+            }
             if (btle_kv[0]) {     /* BLE link as seen by btle_svc (shim -> UDP -> btle_svc) */
                 static const char *keys[] = { "link", "ble_age_s", "vietmap_active", "source" };
                 size_t k;

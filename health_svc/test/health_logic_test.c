@@ -184,6 +184,14 @@ int main(void)
         CK(hl_parse_counter("3\n") == 3 && hl_parse_counter("x") == -1 && hl_parse_counter("99999") == 1000);
     }
 
+    { int st = -1;
+      CK(hl_shim_crashes(1, 1, 1, 30, &st) == 0 && st == 1);
+      CK(hl_shim_crashes(2, 1, 1, 30, &st) == 1 && st == 1);
+      CK(hl_shim_crashes(1, 1, 1, 200, &st) == 1 && st == 0);
+      CK(hl_shim_crashes(0, 1, 1, 30, &st) == 0 && st == 0);
+      CK(hl_shim_crashes(1, 0, 1, 30, &st) == 1 && st == 0);
+      CK(hl_shim_crashes(-1, 1, 1, 30, &st) == -1 && st == 0); }
+
     /* restart gate */
     CK(hl_restart_gate(1000, 0, 0) == 0);
     CK(hl_restart_gate(1000, 1, 0) == 409);

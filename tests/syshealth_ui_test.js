@@ -72,6 +72,13 @@ ck(T.clampPx(-5, lay.total) === 0 && T.clampPx(9999, lay.total) === lay.total - 
 ck(T.reveal(0, lay.tops[12], 48, lay.total) === lay.tops[12] + 48 - 338, 'reveal down');
 ck(T.reveal(400, 30, 48, lay.total) === 30, 'reveal up');
 
+(function () {
+    var m0 = T.model({ name: 'btle_shim', running: true, lib_loaded: 1, crash: 0, mode: { shim_starting: 1 }, color: 'green' }, false);
+    var m1 = T.model({ name: 'btle_shim', running: true, lib_loaded: 1, crash: 0, mode: { shim_starting: 0 }, color: 'green' }, false);
+    var m2 = T.model({ name: 'btle_shim', running: true, lib_loaded: 1, crash: 1, mode: { shim_starting: 0 }, color: 'yellow' }, false);
+    ck(m0.num === '0' && m0.sub === 'Starting (health check)', 'shim card: starting shows 0 crashes + Starting text');
+    ck(m1.sub === 'Preload in bds' && m2.num === '1' && m2.unit === 'crash', 'shim card: normal / real crash');
+})();
 ctx.SysHealth.open();
 var root = doc.body.childNodes[0], body = root.childNodes[1];
 var cards = body.getElementsByClassName('sh-card');
