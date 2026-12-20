@@ -41,8 +41,8 @@ var MSGS = [   // DONE_NOTE of each package + the run.sh suffix, as the page rec
     cut(' CarPlay HUD and speed limit were removed. Mazda alert settings could not be restored. Check Settings. Saved logs were kept in /data_persist/hudlogs. Changes take effect only after a reboot.') + TOOK,
     cut(' 14 unused services disabled at startup. A reboot is required. Changes take effect only after a reboot.') + TOOK,
     cut(' All services run again. Service Optimizer was turned off (all services run again). Changes take effect only after a reboot.') + TOOK,
-    cut(' CarPlay Boot Timing will record the next boot. Changes take effect only after a reboot.') + TOOK,
-    cut('CarPlay startup timings saved to logs/cptime-20261219-235959/ on the USB drive.') + TOOK,
+    cut(' Sample service will start at the next boot. Changes take effect only after a reboot.') + TOOK,
+    cut('Sample service logs saved to logs/sample-20261219-235959/ on the USB drive.') + TOOK,
     cut('Logs saved to logs/ on the USB drive. Collected logs were deleted from the car. You can remove it now (no reboot needed).') + TOOK,
     'The installer did not respond. Check logs/ on the USB drive, then remove and reinsert it to try again.',
     cut(LONG) + TOOK, LONG, new Array(400).join('W')
@@ -58,7 +58,7 @@ else {
         'out.push(tag+" "+ids[k]+" "+Math.round(r.top)+" "+Math.round(r.bottom)+" "+Math.round(r.left)+" "+Math.round(r.right)+" "+(function(){var t=document.elementFromPoint((r.left+r.right)/2,r.bottom-3);return t===e&&window.innerHeight>=480&&window.innerWidth===800?1:(t?(t.id||t.className||t.tagName):"null")+"@"+window.innerWidth+"x"+window.innerHeight;}()));}}' +
         'var i;for(i=0;i<M.length;i++){scr("done");$("d-ic").className="iu-bigic ok";$("d-h").innerHTML=i%2?"Uninstall complete":"Save Logs failed";$("d-p").innerHTML=M[i];' +
         '$("d-cd").innerHTML="Changes take effect only after a reboot.";$("b-exit2").innerHTML="Reboot later";chk("done"+i,["b-reboot","b-exit2"]);}' +
-        'for(i=0;i<C.length;i++){scr("confirm");$("cf-h").innerHTML=i===3?"Uninstall "+L+"?":"Uninstall CarPlay Boot Timing?";$("cf-p").innerHTML=C[i];chk("confirm"+i,["b-cancel","b-doun"]);}' +
+        'for(i=0;i<C.length;i++){scr("confirm");$("cf-h").innerHTML=i===3?"Uninstall "+L+"?":"Uninstall Sample Service Package?";$("cf-p").innerHTML=C[i];chk("confirm"+i,["b-cancel","b-doun"]);}' +
         'for(i=0;i<M.length;i++){scr("ask");$("ask-h").innerHTML=i>8?L:"Delete logs from the car?";$("ask-p").innerHTML=M[i];$("b-yes").innerHTML="Yes, delete";chk("ask"+i,["b-no","b-yes"]);}' +
         'scr("home");$("b-reboot-h").className="iu-btn ok";$("h-hint").innerHTML=L;chk("home",["b-reboot-h","b-exit-h"]);scr("home");$("b-logs-h").className="iu-btn";$("b-reboot-h").className="iu-btn ok r2";$("h-hint").innerHTML="Reboot required to apply changes";chk("homeall",["b-logs-h","b-reboot-h","b-exit-h","h-hint"]);' +
         'scr("menu");$("d-install").innerHTML=L;$("d-logs").innerHTML=L;chk("menu",["b-back","b-exit"]);' +

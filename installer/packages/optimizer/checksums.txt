@@ -1,6 +1,6 @@
 3bb19399083c2be419e58dc86badd7f5 522 layer.sh
 bd2d7b1f107ef2a9d29d2d9ef14d4b9c 15637 optimizer.sh
-5f68e7d5c9fa4953a2e6ade660f1828c 528 package.conf
+d01676306def33ce4e97faa9dfb845f8 543 package.conf
 4d2c7d8c9f32113e3aebc0f55a132a84 4064 package.sh
 aff1612bd6c696b08ef0b5b88d6152c7 296 recipe
 ffc885bd45b593a9cfbade45db3be45b 8918 smedit.awk

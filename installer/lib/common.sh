@@ -139,7 +139,9 @@ cleanup() {
         sync
         mount -o remount,ro / 2>/dev/null || :
     fi
+    ROOT_CHANGED=0   # safe to call twice (Reboot now cleans up, then the EXIT trap runs it again)
     if [ "$LOCKED" = 1 ]; then rm -f "$LOCK/pid" 2>/dev/null; rmdir "$LOCK" 2>/dev/null || :; fi
+    LOCKED=0
     :
 }
 fail() {
@@ -151,4 +153,24 @@ fail() {
     [ "$UI_MODE" != 1 ] || ui_wait_req exit 120
     sync
     exit 1
+}
+reboot_now() { # THE "Reboot now" path (Done page and home question). With the page up it shows "Rebooting" at once and keeps it
+    # up through cleanup + reboot (the Mazda screen never appears with nothing happening). A failed reboot -> error page. If reboot
+    # returns OK we wait up to ~30 s to be killed by the shutdown, then give the GUI back: the page can never stay stuck forever.
+    log "Reboot now"
+    if [ "$UI_MODE" = 1 ]; then
+        UI_STATE=rebooting; UI_ACTION=""; UI_ASKH=""; UI_ASKY=""; UI_ASKN=""; UI_COUNT=0
+        UI_MSG="Please wait, the screen will restart."; ui_write
+        KEEP_UI=1
+    fi
+    cleanup
+    sync
+    if ! reboot; then KEEP_UI=0; fail "Reboot failed"; fi
+    rm -f "$RB_FLAG" 2>/dev/null
+    if [ "$UI_MODE" = 1 ]; then
+        _rw=0
+        while [ "$_rw" -lt "${HUD_REBOOT_WAIT:-30}" ]; do sleep 1; _rw=$((_rw + 1)); done   # a TERM ends the loop within a second (trap -> exit)
+        KEEP_UI=0
+    fi
+    exit 0
 }

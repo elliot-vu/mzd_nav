@@ -168,9 +168,12 @@ fi
 # ==============================================================================
 pkg_preflight
 
+# Installed-version record (framework-owned): dropped BEFORE the action so a failure or power loss midway never leaves a false
+# "up to date"; written after a successful install/update (before the Done status); absent after uninstall.
+pkg_rec_clear "$PKG_ID"
 case "$MODE" in
-    install|update) pkg_run install ;;
-    uninstall)      pkg_run uninstall ;;
+    install|update) pkg_run install; pkg_rec_write "$PKG_ID" ;;
+    uninstall)      pkg_run uninstall; pkg_rec_clear "$PKG_ID" 1 ;;
 esac
 
 case "$MODE" in
@@ -190,12 +193,12 @@ if ! pkg_needs_reboot "$MODE"; then
     # Package declared no reboot for this action: Done page with an Exit button only.
     if [ "$UI_MODE" = 1 ]; then
         UI_COUNT=0; ui_write
-        _rn=120
-        while [ "$_rn" -gt 0 ]; do
+        _rn0=$(date +%s)
+        while :; do
             if ui_req_take && [ "$REQ" = exit ]; then break; fi
             kill -0 "$UI_HELPER" 2>/dev/null || break
-            sleep 1
-            _rn=$((_rn - 1))
+            [ $(( $(date +%s) - _rn0 )) -lt 120 ] || break   # ui_wait returns early: the ~120 s limit is time based
+            ui_wait
         done
     else
         message "$DONE_LBL complete!$DONE_NOTE\nYou can remove the USB drive."
@@ -221,7 +224,7 @@ if [ "$UI_MODE" = 1 ]; then
             [ "$REQ" != exit ] || { LATER=1; break; }
         fi
         kill -0 "$UI_HELPER" 2>/dev/null || { LATER=2; break; }
-        sleep 1
+        ui_wait
     done
 else
     message "$DONE_LBL complete!$DONE_NOTE\nYou can remove the USB drive.\nRebooting in 5 seconds..."
@@ -232,6 +235,8 @@ if [ "$LATER" = 1 ] && [ "$REQ" = later ]; then
     # Reboot later: finish ALL cleanup of this action (sync, remount ro, lock release, log END already written), then
     # start a FRESH run.sh (same pid, same UI) at the home page, so the next action runs with clean state.
     log "Reboot later chosen (reboot pending flag kept)"
+    # Answer the page FIRST (home with the fresh installed state), then do the slow cleanup/exec/scan: the page is usable at once.
+    FEATURE=""; PK_LINES=""; pkg_snapshot; UI_STATE=home; UI_ACTION=""; UI_MSG=""; UI_ASKH=""; UI_ASKY=""; UI_ASKN=""; ui_write
     KEEP_UI=1; cleanup; ROOT_CHANGED=0; LOCKED=0; sync
     HUD_UI_RESUME=1; HUD_UI_DIR=$UI_DIR; HUD_UI_HELPER=$UI_HELPER; HUD_UI_OPERA=$UI_OPERA; HUD_UI_GUARD=$UI_GUARD
     export HUD_UI_RESUME HUD_UI_DIR HUD_UI_HELPER HUD_UI_OPERA HUD_UI_GUARD
@@ -243,10 +248,4 @@ if [ "$LATER" != 0 ]; then
     cleanup; ROOT_CHANGED=0; LOCKED=0; sync
     exit 0
 fi
-cleanup
-ROOT_CHANGED=0
-LOCKED=0
-sync
-rm -f "$RB_FLAG" 2>/dev/null
-reboot || fail "Reboot failed"
-exit 0
+reboot_now

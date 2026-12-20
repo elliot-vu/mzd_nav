@@ -29,9 +29,11 @@ function run(opts) {
                 else if (a.indexOf('open-') === 0) { shell.got.push(a); shell.state = 'menu'; shell.feature = a.substr(5); }
                 else { shell.dropped.push(a); }
             } else if (shell.state === 'ask') {
-                shell.got.push(a); shell.state = 'home';
+                shell.got.push(a); shell.state = (a === 'yes' && !shell.opts.neverReboot) ? 'rebooting' : 'home';
             } else if (shell.state === 'done') {
-                if (a === 'later') { shell.got.push(a); shell.busyUntil = now + 2500; shell.state = 'cleanup'; }
+                // "Reboot later": home is written FIRST (fresh reboot_pending), the slow cleanup/exec follows (later requests wait)
+                if (a === 'later') { shell.got.push(a); shell.busyUntil = now + 2500; shell.state = 'home'; shell.rbp = 1; shell.laterAt = now; }
+                else if (a === 'reboot' && !shell.opts.neverReboot) { shell.got.push(a); shell.state = 'rebooting'; }
                 else { shell.dropped.push(a); }
             } else if (shell.state === 'home' && false) {
             } else if (shell.state === 'menu') {
@@ -41,14 +43,14 @@ function run(opts) {
             }
         }
     }
-    function tick() { if (shell.state === 'cleanup' && now >= shell.busyUntil) { shell.state = 'home'; shell.rbp = 1; } }
+    function tick() {}
     function status() {
         tick();
-        var s = { state: shell.state, feature: shell.feature, features: [{ id: 'nav', title: 'HUD', desc: 'd', status: 's', on: shell.opts.on ? 1 : 0, ok: !shell.refused, why: shell.refused ? 'bad' : '',
+        var s = { state: shell.state, feature: shell.feature, features: [{ id: 'nav', title: 'HUD', desc: 'd', status: shell.opts.status || 's', upd: shell.opts.upd || '', iver: shell.opts.iver || '', on: shell.opts.on ? 1 : 0, ok: !shell.refused, why: shell.refused ? 'bad' : '',
                 actions: ['install', 'logs'], reboot: ['install'], version: '9.9', install_desc: 'Install HUD', uninstall_desc: 'Remove HUD', logs_desc: 'Save HUD logs', confirm: 'Really?' }],
             pkg: { actions: ['install', 'logs'], install_desc: 'Install HUD', logs_desc: 'Save HUD logs' }, installed: shell.opts.on ? 1 : 0, version: '9.9', pct: 0, step: '', msg: '', steps: [], stepi: 0, log_tail: [] };
         if (shell.state === 'running') { s.action = 'install'; }
-        if (shell.state === 'cleanup') { s.state = 'done'; s.action = 'install'; }
+        if (shell.opts.stale && shell.laterAt && now < shell.laterAt + 1500 && shell.state === 'home') { s.state = 'done'; s.action = 'install'; }
         if (shell.state === 'done') { s.action = 'install'; }
         s.reboot_pending = shell.rbp ? 1 : 0;
         s.logs_all = shell.opts.logsAll ? 1 : 0;
@@ -148,10 +150,10 @@ ok(r.screen() === 's-done', 'done screen, got ' + r.screen());
 ok(!/hide/.test(r.$('b-reboot').className), 'Reboot now visible');
 ok(r.$('b-exit2').innerHTML === 'Reboot later' && r.$('b-exit2').attrs['data-act'] === 'later', 'Reboot later button');
 ok(/after a reboot/.test(r.$('d-cd').innerHTML), 'reboot text');
-r.click('b-exit2'); r.adv(1500);
-ok(r.screen() === 's-done', 'stays on done during cleanup, got ' + r.screen());
+r.click('b-exit2');
+ok(r.screen() === 's-home', 'home drawn synchronously on click, got ' + r.screen());
 r.adv(5000);
-ok(r.screen() === 's-home', 'home after cleanup, got ' + r.screen());
+ok(r.screen() === 's-home', 'home stays, got ' + r.screen());
 ok(!/hide/.test(r.$('b-reboot-h').className), 'home Reboot now button follows reboot_pending');
 ok(/Reboot required/.test(r.$('iu-pilltxt').innerHTML), 'Reboot required pill');
 r.click('b-reboot-h', 'reboot'); r.adv(3000);
@@ -238,8 +240,6 @@ r.shell.state = 'home'; r.adv(1500);
 ok(r.screen() === 's-home', 'loading -> home automatically, got ' + r.screen());
 r.shell.state = 'loading'; r.adv(1500);
 ok(r.screen() === 's-home', 'a stale loading status never replaces a later screen, got ' + r.screen());
-console.log(fails ? 'installer_ui_flow_test: ' + fails + ' FAIL' : 'installer_ui_flow_test: all ok');
-process.exit(fails ? 1 : 0);
 
 // 12) home "Save Logs" (all packages): shown only with logs_all; touch -> request logs-all at once -> progress screen
 r = run({ openMs: 100 }); r.adv(2500);
@@ -262,3 +262,78 @@ ok(r.shell.got.join() === 'logs-all', 'commander select on Save Logs sent logs-a
 r = run({ openMs: 100 }); r.adv(2500); r.$('b-logs-h').attrs['data-act'] = 'logs-all'; r.shell.opts.logsAll = 0;
 r.click('b-logs-h', 'logs-all'); r.adv(1500);
 ok(r.shell.dropped.join() === 'logs-all' || r.shell.got.length === 0, 'logs-all without logs_all is dropped by the shell');
+
+// 15) Reboot later: home at once; a stale Done status does not bounce it; an early open-<id> and a double tap still work
+r = run({ openMs: 100, reboot: 1, stale: 1 });
+r.adv(2500); r.shell.state = 'done'; r.adv(2500);
+r.click('b-exit2'); r.click('b-exit2');
+ok(r.screen() === 's-home', 'later: home on the click, got ' + r.screen());
+ok(/Reboot required/.test(r.$('iu-pilltxt').innerHTML), 'later: Reboot required pill at once');
+var sc = ''; for (t = 0; t < 30; t++) { r.adv(100); if (r.screen() !== 's-home') { sc = r.screen(); } }
+ok(sc === '', 'later: stale done never bounced the screen (saw ' + sc + ')');
+ok(r.shell.got.join() === 'later', 'later: sent once: ' + r.shell.got.join());
+r.click('h-0', 'open'); r.adv(4000);
+ok(r.screen() === 's-menu' && r.shell.got.join() === 'later,open-nav', 'early open-<id> after later works: ' + r.screen() + ' ' + r.shell.got.join());
+// 16) Reboot now on Done: wait screen "Rebooting" synchronously; stale done ignored; double tap sends once; rebooting kept even when polls fail
+r = run({ openMs: 100, reboot: 1 });
+r.adv(2500); r.shell.state = 'done'; r.adv(2500);
+r.click('b-reboot', 'reboot'); r.click('b-reboot', 'reboot');
+ok(r.screen() === 's-wait' && /Rebooting/.test(r.$('wait-h').innerHTML), 'reboot: wait screen at once, got ' + r.screen());
+r.adv(3000);
+ok(r.screen() === 's-wait' && r.shell.got.join() === 'reboot', 'reboot: stays and sent once: ' + r.screen() + ' ' + r.shell.got.join());
+r.shell.opts.dead = 1; r.adv(60000);
+ok(r.screen() === 's-wait' && /Rebooting/.test(r.$('wait-h').innerHTML), 'reboot: kept while polls fail, got ' + r.screen());
+// 17) the shell never reaches "rebooting": back to what it says after PEND_MS so the user can retry
+r = run({ openMs: 100, reboot: 1, neverReboot: 1 });
+r.adv(2500); r.shell.state = 'done'; r.adv(2500);
+r.click('b-reboot', 'reboot'); r.adv(5000);
+ok(r.screen() === 's-wait', 'reboot timeout: still waiting at 5 s, got ' + r.screen());
+r.adv(25000);
+ok(r.screen() === 's-done', 'reboot timeout: back to Done, got ' + r.screen());
+// 18) home reboot question: drawn at once with the shell texts; stale home ignored; yes -> Rebooting; no -> home at once
+r = run({ openMs: 100, reboot: 1 });
+r.adv(2500); r.shell.rbp = 1; r.adv(2500);
+r.click('b-reboot-h', 'reboot');
+ok(r.screen() === 's-ask' && r.$('ask-h').innerHTML === 'Reboot now?' && r.$('b-no').innerHTML === 'Not now', 'ask drawn at once, got ' + r.screen());
+r.adv(3000);
+ok(r.screen() === 's-ask', 'ask stays, got ' + r.screen());
+r.click('b-yes', 'yes');
+ok(r.screen() === 's-wait' && /Rebooting/.test(r.$('wait-h').innerHTML), 'yes -> Rebooting at once, got ' + r.screen());
+r.adv(2000);
+ok(r.screen() === 's-wait' && r.shell.got.join() === 'reboot,yes', 'yes sent once: ' + r.shell.got.join());
+r = run({ openMs: 100, reboot: 1 });
+r.adv(2500); r.shell.rbp = 1; r.adv(2500);
+r.click('b-reboot-h', 'reboot'); r.adv(1000); r.click('b-no', 'no');
+ok(r.screen() === 's-home', 'no -> home at once, got ' + r.screen());
+sc = ''; for (t = 0; t < 30; t++) { r.adv(100); if (r.screen() !== 's-home') { sc = r.screen(); } }
+ok(sc === '', 'no: stale ask does not bounce (saw ' + sc + ')');
+// 16) version / update markers: row class + status, home pill, menu texts (instant menu from the row == shell-confirmed menu)
+function upd(upd, iver, status, on) { return run({ openMs: 600, on: on === 0 ? 0 : 1, upd: upd, iver: iver, status: status }); }
+r = upd('update', '3.2', 'Update \u00b7 3.2 \u2192 3.3'); r.adv(2500);
+ok(/u-update/.test(r.$('h-0').className) && /on/.test(r.$('h-0').className), 'update row marker: ' + r.$('h-0').className);
+ok(/Update/.test(r.$('h-0').innerHTML) && /3\.2/.test(r.$('h-0').innerHTML), 'update row status text');
+ok(/yellow/.test(r.$('iu-pill').className) && r.$('iu-pilltxt').innerHTML === '1 update available', 'home pill: ' + r.$('iu-pilltxt').innerHTML);
+r.click('h-0', 'open');
+ok(r.$('t-install').innerHTML === 'Update' && r.$('d-install').innerHTML === 'Update 3.2 \u2192 9.9', 'instant update menu: ' + r.$('d-install').innerHTML);
+ok(/yellow/.test(r.$('iu-pill').className) && /3\.2/.test(r.$('iu-pilltxt').innerHTML), 'menu pill: ' + r.$('iu-pilltxt').innerHTML);
+r.adv(3000);
+ok(r.$('t-install').innerHTML === 'Update' && r.$('d-install').innerHTML === 'Update 3.2 \u2192 9.9', 'shell menu keeps the same text: ' + r.$('d-install').innerHTML);
+r = upd('update', '9.9', 'Update \u00b7 9.9 (new build)'); r.adv(2500); r.click('h-0', 'open');
+ok(r.$('d-install').innerHTML === 'Update 9.9 (new build)', 'new build text: ' + r.$('d-install').innerHTML);
+r = upd('update', '', 'Update \u00b7 9.9'); r.adv(2500); r.click('h-0', 'open');
+ok(r.$('d-install').innerHTML === 'Update to 9.9', 'unknown installed version text: ' + r.$('d-install').innerHTML);
+r = upd('current', '9.9', 'Up to date \u00b7 9.9'); r.adv(2500);
+ok(/u-current/.test(r.$('h-0').className) && /green/.test(r.$('iu-pill').className) && r.$('iu-pilltxt').innerHTML === 'All up to date', 'current row + All up to date pill: ' + r.$('iu-pilltxt').innerHTML);
+r.click('h-0', 'open'); r.adv(3000);
+ok(r.$('t-install').innerHTML === 'Reinstall' && r.$('d-install').innerHTML === 'Already up to date (9.9)' && /green/.test(r.$('iu-pill').className), 'current menu: ' + r.$('t-install').innerHTML + ' / ' + r.$('d-install').innerHTML);
+r = upd('older', '10.0', 'Newer installed \u00b7 10.0'); r.adv(2500);
+ok(/u-older/.test(r.$('h-0').className), 'older row marker');
+r.click('h-0', 'open');
+ok(r.$('t-install').innerHTML === 'Install older' && r.$('d-install').innerHTML === 'Replace 10.0 with older 9.9', 'older menu: ' + r.$('d-install').innerHTML);
+r = upd('', '', 'Not installed \u00b7 9.9', 0); r.adv(2500);
+ok(r.$('iu-pilltxt').innerHTML === '1 feature' && !/ u-/.test(r.$('h-0').className), 'not installed: plain count pill, no marker');
+r.click('h-0', 'open');
+ok(r.$('t-install').innerHTML === 'Install', 'not installed: Install');
+
+console.log(fails ? 'installer_ui_flow_test: ' + fails + ' FAIL' : 'installer_ui_flow_test: all ok');
+process.exit(fails ? 1 : 0);

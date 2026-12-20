@@ -281,7 +281,7 @@ static int kvget(const char *text, const char *key, char *out, size_t cap)
 
 static int is_state(const char *s)
 {
-    static const char *ok[] = { "loading", "home", "menu", "running", "ask", "done", "error", NULL };
+    static const char *ok[] = { "loading", "home", "menu", "running", "ask", "done", "error", "rebooting", NULL };
     int i;
     for (i = 0; ok[i]; i++) if (s && !strcmp(s, ok[i])) return 1;
     return 0;
@@ -337,8 +337,9 @@ static void split_bar(char *v, char **f, int n)
         *bar = 0; p = bar + 1; f[k] = p;
     }
 }
-/* "features":[{id,title,desc,status,on,ok,why, actions,reboot,version,install_desc,uninstall_desc,logs_desc,confirm}]
-   from feats=a|b, f_<id>=title|desc|status|on|ok|why and (optional) the package's menu data
+/* "features":[{id,title,desc,status,on,ok,why,upd,iver, actions,reboot,version,install_desc,uninstall_desc,logs_desc,confirm}]
+   from feats=a|b, f_<id>=title|desc|status|on|ok|why[|upd|iver] (upd: ''|current|update|older; the two trailing
+   fields are optional, older status files have 6) and (optional) the package's menu data
    m_<id>=actions|reboot|version|install_desc|uninstall_desc|logs_desc|confirm, so the page can draw a package's
    menu the moment it is chosen (empty fields kept; a missing m_ line = empty menu data) */
 static void build_features(sb_t *o, const char *raw)
@@ -347,7 +348,7 @@ static void build_features(sb_t *o, const char *raw)
     static const char *mname[4] = { "install_desc", "uninstall_desc", "logs_desc", "confirm" };
     static const size_t mlim[4] = { 80, 80, 80, 200 };
     char *m[7];
-    char fl[512], v[512], key[24], *f[6], *q, *save = NULL;
+    char fl[512], v[512], key[24], *f[8], *q, *save = NULL;
     int n = 0, first = 1, k;
     static const size_t lim[3] = { 40, 120, 80 };
     sb_s(o, "[");
@@ -357,15 +358,17 @@ static void build_features(sb_t *o, const char *raw)
             if (!id_ok(q)) continue;
             snprintf(key, sizeof key, "f_%s", q);
             if (!kvget(raw, key, v, sizeof v)) continue;
-            for (k = 0; k < 6; k++) f[k] = v + strlen(v);
+            for (k = 0; k < 8; k++) f[k] = v + strlen(v);
             f[0] = v;
-            for (k = 1, p = v; k < 6; k++) {
+            for (k = 1, p = v; k < 8; k++) {
                 char *bar = strchr(p, '|');
                 if (!bar) break;
                 *bar = 0; p = bar + 1; f[k] = p;
             }
             for (k = 0; k < 3; k++) cut_utf8(f[k], lim[k]);
             cut_utf8(f[5], 60);
+            cut_utf8(f[7], 40);
+            if (strcmp(f[6], "current") && strcmp(f[6], "update") && strcmp(f[6], "older")) f[6] = f[7] + strlen(f[7]);
             if (!first) sb_c(o, ',');
             first = 0; n++;
             sb_s(o, "{\"id\":"); sb_js(o, q);
@@ -375,6 +378,8 @@ static void build_features(sb_t *o, const char *raw)
             sb_s(o, ",\"on\":"); sb_s(o, f[3][0] == '1' ? "true" : "false");
             sb_s(o, ",\"ok\":"); sb_s(o, f[4][0] == '0' ? "false" : "true");
             sb_s(o, ",\"why\":"); sb_js(o, f[5]);
+            sb_s(o, ",\"upd\":"); sb_js(o, f[6]);
+            sb_s(o, ",\"iver\":"); sb_js(o, f[7]);
             snprintf(key, sizeof key, "m_%s", q);
             kvget(raw, key, mv, sizeof mv);
             split_bar(mv, m, 7);

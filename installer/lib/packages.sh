@@ -3,7 +3,7 @@
 # effects at load time). Do not run directly.
 #
 # Packages live in installer/packages/<id>/ (next to run.sh on the USB):
-#   package.conf   manifest = DATA (parsed with `read`, never sourced): api=1 id= title= desc= [version= order=
+#   package.conf   manifest = DATA (parsed with `read`, never sourced): api=1 id= title= desc= [version= build= order=
 #                  actions= probe= firmware= reboot= install_desc= uninstall_desc= logs_desc= uninstall_confirm=]
 #   package.sh     code: defines pkg_<id>_install / _uninstall / _logs (per `actions`) and optional pkg_<id>_preflight.
 #                  Sourced ONLY when the package is opened (PKG_ID / PKG_DIR are set first). After the open sets APP
@@ -13,9 +13,15 @@
 # To add a package: copy installer/packages/_template, edit package.conf, write the functions, `make checksums`.
 # Directories starting with `_` or `.` are ignored. Max 16 packages. A broken package (missing file, checksum
 # mismatch, bad conf, id != dir name, api != 1, wrong firmware) still gets a row but DISABLED with a short reason.
+# Versions: `version=` is hand-maintained (dotted numeric, 1-4 parts; bump it when the package changes), `build=` is
+# written by `make checksums` (hash of the package content without package.conf; a change with a forgotten version bump
+# still shows as an update). On a successful install the framework records "version|build" in
+# $PKG_STATE_DIR/<id> (removed after preflight and on uninstall); the home row compares it with the USB package:
+# upd = "" (not installed) | current | update | older. Pure builtins, no spawn.
 # The scan spawns only ONE md5sum + ONE awk for all packages (each spawn costs ~0.3 s on the car); the status
 # ("Installed") comes from `probe=` paths via the `[ -e ]` builtin; a package's payload is verified by the package.
 PKGDIR="$MYDIR/packages"
+PKG_STATE_DIR=/data_persist/installer-state; PKG_STATES_LOGGED=0
 PKG_MAX=16
 PKG_IDS=""; PKG_N=0; PKG_VALID=0
 FEAT_LINES=""; FEATURE=""
@@ -59,7 +65,7 @@ pkg_parse() { # pkg_parse <dir id>: fill P_<id>_* from package.conf and validate
         _pk=${_line%%=*}; _pv=${_line#*=}
         case "$_pk" in
             probe) pkg_get "$1" probe; pkg_set "$1" probe "${PG:+$PG }$_pv" ;;   # may repeat (lines are capped at 256)
-            api|id|title|desc|version|order|actions|probe|firmware|reboot|install_desc|uninstall_desc|logs_desc|uninstall_confirm)
+            api|id|title|desc|version|build|order|actions|probe|firmware|reboot|install_desc|uninstall_desc|logs_desc|uninstall_confirm)
                 pkg_set "$1" "$_pk" "$_pv" ;;
         esac
     done < "$_pf/package.conf"
@@ -141,23 +147,102 @@ pkg_on() { # installed? = any probe path exists (builtin test only)
 }
 pkg_first() { for _pf1 in $PKG_IDS; do pkg_valid "$_pf1" && { PG=$_pf1; return 0; }; done; PG=""; return 1; }
 pkg_ids_joined() { _pj=""; for _pi in $PKG_IDS; do _pj="${_pj:+$_pj|}$_pi"; done; printf '%s' "$_pj"; }
+pkg_ver_ok() { # dotted numeric, 1..4 parts of 1..9 digits (builtins only)
+    case "$1" in ''|.*|*.|*..*|*[!0-9.]*) return 1 ;; esac
+    _vr=$1; _vn=0
+    while :; do
+        _vp=${_vr%%.*}; [ "${#_vp}" -le 9 ] || return 1
+        _vn=$((_vn + 1))
+        case "$_vr" in *.*) _vr=${_vr#*.} ;; *) break ;; esac
+    done
+    [ "$_vn" -le 4 ]
+}
+pkg_ver_cmp() { # VC := -1|0|1 comparing dotted numeric $1 with $2 (3.10 > 3.9, 1.0 == 1; zeros stripped, never octal)
+    _va=$1; _vb=$2; VC=0
+    while [ -n "$_va" ] || [ -n "$_vb" ]; do
+        case "$_va" in *.*) _vx=${_va%%.*}; _va=${_va#*.} ;; *) _vx=$_va; _va="" ;; esac
+        case "$_vb" in *.*) _vy=${_vb%%.*}; _vb=${_vb#*.} ;; *) _vy=$_vb; _vb="" ;; esac
+        while [ "${#_vx}" -gt 1 ] && [ "${_vx#0}" != "$_vx" ]; do _vx=${_vx#0}; done
+        while [ "${#_vy}" -gt 1 ] && [ "${_vy#0}" != "$_vy" ]; do _vy=${_vy#0}; done
+        [ -n "$_vx" ] || _vx=0
+        [ -n "$_vy" ] || _vy=0
+        if [ "$_vx" -lt "$_vy" ]; then VC=-1; return 0; fi
+        if [ "$_vx" -gt "$_vy" ]; then VC=1; return 0; fi
+    done
+    return 0
+}
+pkg_rec_read() { # RV / RB := installed version / build from $PKG_STATE_DIR/<id> ("version|build"); junk = no record
+    RV=""; RB=""
+    [ -f "$PKG_STATE_DIR/$1" ] || return 1
+    _rl=""; read -r _rl < "$PKG_STATE_DIR/$1" 2>/dev/null || :
+    case "$_rl" in *'|'*) ;; *) return 1 ;; esac
+    _rv=${_rl%%|*}; _rb=${_rl#*|}
+    case "$_rv" in ''|*[!A-Za-z0-9._-]*) return 1 ;; esac
+    [ "${#_rv}" -le 40 ] || return 1
+    case "$_rb" in *[!0-9a-f]*) return 1 ;; esac
+    [ "${#_rb}" -le 16 ] || return 1
+    RV=$_rv; RB=$_rb
+    return 0
+}
+pkg_state_calc() { # pkg_state_calc <id>: P_<id>_upd ("" | current | update | older), P_<id>_iver; PG := row status text
+    _sv=""; _sb=""; _su=""; _si=""
+    pkg_get "$1" version; _sv=$PG
+    pkg_get "$1" build; _sb=$PG
+    if ! pkg_on "$1"; then
+        pkg_set "$1" upd ""; pkg_set "$1" iver ""
+        PG="Not installed${_sv:+ · $_sv}"; return 0
+    fi
+    if pkg_rec_read "$1"; then
+        _si=$RV
+        if [ "$_si" = "$_sv" ]; then VC=0
+        elif pkg_ver_ok "$_si" && pkg_ver_ok "$_sv"; then pkg_ver_cmp "$_sv" "$_si"
+        else VC=2; fi   # non-numeric on either side: different strings = update (fail soft)
+        case "$VC" in
+            0) if [ -z "$_sb" ] || [ "$RB" = "$_sb" ]; then _su=current; PG="Up to date · $_sv"
+               else _su=update; PG="Update · $_sv (new build)"; fi ;;
+            -1) _su=older; PG="Newer installed · $_si" ;;
+            *) _su=update; PG="Update · $_si → $_sv" ;;
+        esac
+    else
+        _su=update; PG="Update${_sv:+ · $_sv}"
+    fi
+    pkg_set "$1" upd "$_su"; pkg_set "$1" iver "$_si"
+}
 pkg_status_text() { # PG := short status for the row
     pkg_get "$1" ok
     if [ "$PG" != 1 ]; then pkg_get "$1" why; return 0; fi
-    if pkg_on "$1"; then pkg_get "$1" version; PG="Installed${PG:+ · $PG}"; else PG="Not installed"; fi
+    pkg_state_calc "$1"
 }
-pkg_snapshot() { # f_<id>=title|desc|status|on|ok|why per package, once (the status file carries it); usable packages also
+pkg_rec_clear() { # pkg_rec_clear <id> [rmdir]: drop the installed record (failure/power loss midway must not leave "up to date")
+    rm -f "$PKG_STATE_DIR/$1" 2>/dev/null || :
+    [ -z "${2:-}" ] || rmdir "$PKG_STATE_DIR" 2>/dev/null || :
+}
+pkg_rec_write() { # pkg_rec_write <id>: atomically record the USB package's version|build as installed; failure is only logged
+    pkg_get "$1" version; _wv=$PG; pkg_get "$1" build; _wb=$PG
+    if mkdir -p "$PKG_STATE_DIR" 2>/dev/null && printf '%s|%s\n' "$_wv" "$_wb" > "$PKG_STATE_DIR/$1.tmp" 2>/dev/null && mv -f "$PKG_STATE_DIR/$1.tmp" "$PKG_STATE_DIR/$1" 2>/dev/null; then
+        log "packages: recorded $1 $_wv|$_wb as installed"
+    else
+        rm -f "$PKG_STATE_DIR/$1.tmp" 2>/dev/null || :
+        log "packages: WARNING could not record installed version of $1"
+    fi
+}
+pkg_snapshot() { # f_<id>=title|desc|status|on|ok|why|upd|iver per package, once (the status file carries it); usable packages also
     # get m_<id>=actions|reboot|version|install_desc|uninstall_desc|logs_desc|confirm (all from package.conf, no spawn)
     # so the page can draw the package menu the moment a row is chosen, before pkg_open has finished
     FEAT_LINES=""; LA_IDS=""; UI_LOGSALL=0   # LA_IDS = usable packages declaring `logs`, in order: the home page's "Save Logs"
+    _plog=""
     for _ps in $PKG_IDS; do
         pkg_get "$_ps" title; pkg_flat "$PG"; _pt=$PG
         pkg_get "$_ps" desc; pkg_flat "$PG"; _pd2=$PG
         pkg_status_text "$_ps"; pkg_flat "$PG"; _pst=$PG
         pkg_get "$_ps" ok; _pok=$PG; pkg_get "$_ps" why; pkg_flat "$PG"
         if [ "$_pok" = 1 ] && pkg_on "$_ps"; then _pon=1; else _pon=0; fi
-        FEAT_LINES="${FEAT_LINES}f_${_ps}=${_pt}|${_pd2}|${_pst}|${_pon}|${_pok}|${PG}
+        _pw=$PG; _pu=""; _piv=""
+        if [ "$_pok" = 1 ]; then pkg_get "$_ps" upd; _pu=$PG; pkg_get "$_ps" iver; _piv=$PG; fi
+        FEAT_LINES="${FEAT_LINES}f_${_ps}=${_pt}|${_pd2}|${_pst}|${_pon}|${_pok}|${_pw}|${_pu}|${_piv}
 "
+        pkg_get "$_ps" version
+        _plog="${_plog:+$_plog, }$_ps ${PG:-?}:${_pu:-none}${_piv:+ (installed $_piv)}"
         [ "$_pok" = 1 ] || continue
         pkg_get "$_ps" actions; _pm=$PG
         case " $_pm " in *" logs "*) LA_IDS="${LA_IDS:+$LA_IDS }$_ps" ;; esac
@@ -169,6 +254,7 @@ pkg_snapshot() { # f_<id>=title|desc|status|on|ok|why per package, once (the sta
 "
     done
     [ -z "$LA_IDS" ] || UI_LOGSALL=1
+    [ "$PKG_STATES_LOGGED" = 1 ] || { PKG_STATES_LOGGED=1; log "packages: versions: ${_plog:-none}"; }
 }
 
 pkg_check_dir() { # pkg_check_dir <dir> <file...>: each file present, md5 + size match <dir>/checksums.txt (ONE md5sum + ONE ls + ONE awk).
@@ -218,7 +304,10 @@ pkg_open() {
     pkg_get "$1" version; [ -z "$PG" ] || UI_VERSION=$PG
     if pkg_on "$1"; then ALREADY_PKG=1; else ALREADY_PKG=0; fi
     UI_INSTALLED=$ALREADY_PKG
-    if [ "$ALREADY_PKG" = 1 ]; then ACT_LBL="Update"; ACT_MODE="update"; PROMPT_TXT="Already installed. What would you like to do?"
+    pkg_state_calc "$1"; pkg_get "$1" upd; _pu=$PG
+    if [ "$ALREADY_PKG" = 1 ]; then
+        case "$_pu" in current) ACT_LBL="Reinstall" ;; older) ACT_LBL="Install older" ;; *) ACT_LBL="Update" ;; esac
+        ACT_MODE="update"; PROMPT_TXT="Already installed. What would you like to do?"
     else ACT_LBL="Install"; ACT_MODE="install"; PROMPT_TXT="What would you like to do?"; fi
     PK_LINES="pk_actions=${PK_ACTIONS}
 pk_reboot=${PK_REBOOT}
@@ -284,9 +373,7 @@ ui_home() { # pkg_snapshot already ran in ui_start
                             UI_MSG="The car restarts and the installed changes take effect. Save anything you need first."; ui_write
                             if ui_ask_wait; then
                                 log "UI: reboot now confirmed at home"
-                                cleanup; sync; rm -f "$RB_FLAG" 2>/dev/null
-                                reboot || fail "Reboot failed"
-                                exit 0
+                                reboot_now
                             fi
                             UI_ASKH=""; UI_ASKY=""; UI_ASKN=""; UI_MSG=""
                             [ "$UI_MODE" = 1 ] || return 0

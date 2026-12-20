@@ -10,6 +10,7 @@
     var lastStepi = -1, lastStepAct = '', stepSince = 0;
     var feats = [], hf = 0, hoff = 0, pendTo = '', PAGE = 4, hrow = [];
     var ready = false, errHold = false, started = false, runAt = 0, PEND_MS = 20000;
+    var rbAt = 0, rbSeen = 0, laterAt = 0, askKind = '', noUntil = 0, guardAt = 0;   // reboot-wait / stale-done / reboot-ask / tap guard
     var rbp = 0, lg = 0, sel = '', held = '', outq = [], sending = false, sendAt = 0, md = null, pgen = 0, pbusy = false;
 
     function esc(t) { return String(t === undefined || t === null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -66,24 +67,42 @@
     function featBy(id) { var i; for (i = 0; i < feats.length; i++) { if (feats[i].id === id) { return feats[i]; } } return null; }
     function menuOf(f, pk, inst, ver) {
         f = f || {}; pk = pk || f;
-        return { title: f.title || '', desc: f.desc || '', installed: inst ? 1 : 0, version: ver || '', actions: pk.actions || [],
+        return { title: f.title || '', desc: f.desc || '', installed: inst ? 1 : 0, version: ver || '', upd: f.upd || '', iver: f.iver || '', status: f.status || '', actions: pk.actions || [],
             install_desc: pk.install_desc || '', uninstall_desc: pk.uninstall_desc || '', logs_desc: pk.logs_desc || '', confirm: pk.confirm || '' };
     }
     function drawMenu(m) {
         md = m;
         if (m.title) { setTxt('iu-name', esc(m.title)); setTxt('iu-sub', esc(m.desc)); }
         if (layoutCards() && screen === 'menu') { setFocus(fi); }
-        setTxt('t-install', m.installed ? 'Update' : 'Install');
-        setTxt('d-install', esc(m.installed ? 'Update to the version on this USB drive' : (m.install_desc || 'Install this package')));
+        setTxt('t-install', updTitle(m));
+        setTxt('d-install', esc(updDesc(m)));
         setTxt('d-uninstall', esc(m.uninstall_desc || 'Remove everything this package installed'));
         setTxt('d-logs', esc(m.logs_desc || 'Copy diagnostics to the USB drive'));
         setTxt('cf-h', esc('Uninstall ' + (m.title || 'package') + '?'));
         setTxt('cf-p', esc(m.confirm || 'This removes everything this package installed.'));
-        pill(m.installed ? 'green' : '', (m.installed ? 'Installed' : 'Not installed') + (m.version ? ' \u00b7 ' + m.version : ''));
+        if (m.installed && m.upd && m.status) { pill(UPD_PILL[m.upd], m.status); }
+        else { pill(m.installed ? 'green' : '', (m.installed ? 'Installed' : 'Not installed') + (m.version ? ' \u00b7 ' + m.version : '')); }
+    }
+    // Update markers (f.upd from the shell: '' not installed | update | current | older; f.iver = installed version, m.version = USB version).
+    var UPD_PILL = { update: 'yellow', current: 'green', older: '' };
+    function updTitle(m) {
+        return m.upd === 'current' ? 'Reinstall' : (m.upd === 'older' ? 'Install older' : (m.installed ? 'Update' : 'Install'));
+    }
+    function updDesc(m) {
+        var v = m.version, iv = m.iver;
+        if (m.upd === 'update') { return !iv ? 'Update to ' + (v || 'the version on this USB drive') : (iv === v ? 'Update ' + v + ' (new build)' : 'Update ' + iv + ' \u2192 ' + v); }
+        if (m.upd === 'current') { return 'Already up to date' + (v ? ' (' + v + ')' : ''); }
+        if (m.upd === 'older') { return 'Replace ' + iv + ' with older ' + v; }
+        return m.installed ? 'Update to the version on this USB drive' : (m.install_desc || 'Install this package');
     }
     function drawHome() {
         setTxt('iu-name', 'Mazda Installer'); setTxt('iu-sub', 'Features');
-        if (rbp) { pill('yellow', 'Reboot required'); } else { pill('', feats.length + (feats.length === 1 ? ' feature' : ' features')); }
+        var i, nu = 0, ni = 0;
+        for (i = 0; i < feats.length; i++) { if (feats[i].ok !== false && feats[i].on) { ni++; if (feats[i].upd === 'update') { nu++; } } }
+        if (rbp) { pill('yellow', 'Reboot required'); }
+        else if (nu) { pill('yellow', nu + (nu === 1 ? ' update available' : ' updates available')); }
+        else if (ni) { pill('green', 'All up to date'); }
+        else { pill('', feats.length + (feats.length === 1 ? ' feature' : ' features')); }
     }
     function rebootFor(a) {
         var r = st && st.pkg && st.pkg.reboot, i;
@@ -99,7 +118,7 @@
             i = hoff + k; f = feats[i];
             if (!hrow[k]) { hrow[k] = { el: $('h-' + k), sig: null, cls: null }; }
             sig = f ? f.title + '\u0001' + f.desc + '\u0001' + f.status : '';
-            cls = 'iu-row' + (f ? (f.ok === false ? ' off' : (f.on ? ' on' : '') + (i === hf ? ' focus' : '')) : ' hide');
+            cls = 'iu-row' + (f ? (f.ok === false ? ' off' : (f.on ? ' on' : '') + (f.on && f.upd ? ' u-' + f.upd : '') + (i === hf ? ' focus' : '')) : ' hide');
             if (hrow[k].sig !== sig) {
                 hrow[k].sig = sig;
                 hrow[k].el.innerHTML = f ? '<span class="rd"></span><span class="rt">' + esc(f.title) + '</span><span class="rc">' + esc(f.desc) + '</span><span class="rs">' + esc(f.status) + '</span>' : '';
@@ -182,13 +201,56 @@
             return;
         }
         if (a === 'later') {
-            // "Reboot later": the shell finishes its cleanup (a few seconds) and starts a fresh run at home; keep the Done page until then
-            pendTo = 'home'; pendingAt = new Date().getTime(); pending = 0; errHold = false; started = false; held = '';
+            // "Reboot later": the shell answers with home at once (before its slow cleanup); draw home NOW from the last status
+            // and ignore the stale Done status until home arrives. One request only.
+            if (laterAt && new Date().getTime() - laterAt < PEND_MS) { return; }
+            laterAt = new Date().getTime(); guardAt = laterAt;
+            pendTo = 'home'; pendingAt = laterAt; pending = 0; errHold = false; started = false; held = '';
+            if (st) { feats = st.features || feats; lg = st.logs_all ? 1 : 0; }
+            rbp = 1; hf = 0;
+            drawHome(); setHeader({ state: 'home' });
+            show('home', 0); renderHome();
             send('later'); kick();
             return;
         }
+        if (a === 'yes' && screen === 'ask' && askKind === 'reboot') { startReboot('yes'); return; }
+        if (a === 'no' && screen === 'ask' && askKind === 'reboot') {
+            // declined at the local reboot question: straight back to home, ignore the stale ask status for a moment
+            if (guardAt && new Date().getTime() - guardAt < 400) { return; }
+            guardAt = new Date().getTime(); noUntil = guardAt + 4000; askKind = '';
+            pendTo = 'home'; pendingAt = guardAt;
+            drawHome(); show('home', hf); renderHome();
+            send('no'); kick();
+            return;
+        }
         if (a === 'yes' || a === 'no') { send(a); kick(); return; }
+        if (a === 'reboot' && screen === 'done') { startReboot(); return; }
+        if (a === 'reboot' && screen === 'home') {
+            // same question the shell asks, drawn at once; the shell's own ask status then replaces it with identical text
+            if (guardAt && new Date().getTime() - guardAt < 400) { return; }
+            guardAt = new Date().getTime();
+            askKind = 'reboot'; noUntil = 0;
+            pill('yellow', 'Question'); setTxt('ask-p', esc(ASK_MSG)); setTxt('ask-h', 'Reboot now?'); setTxt('b-yes', 'Reboot'); setTxt('b-no', 'Not now');
+            pendTo = 'ask'; pendingAt = guardAt;
+            show('ask', 0);
+            send('reboot'); kick();
+            return;
+        }
         if (a === 'reboot' || a === 'exit') { send(a); kick(); }
+    }
+    var ASK_MSG = 'The car restarts and the installed changes take effect. Save anything you need first.';
+    // "Reboot now" (Done page, or yes at the reboot question): the wait screen at once; the shell answers with state=rebooting
+    // and keeps that page up until the car goes down. A double tap sends nothing twice.
+    function drawRebooting() {
+        pending = 0; pendTo = ''; held = ''; errHold = false;
+        setTxt('wait-h', 'Rebooting&hellip;'); setTxt('wait-sub', 'Please wait, the screen will restart.');
+        pill('yellow', 'Rebooting'); show('wait');
+    }
+    function startReboot(req) {
+        if (rbAt) { return; }
+        rbAt = new Date().getTime(); rbSeen = 0;
+        drawRebooting();
+        send(req || 'reboot'); kick();
     }
     function pick() {
         if (screen === 'home') { if (hf < feats.length) { if (feats[hf].ok !== false) { act('open-' + feats[hf].id); } } else if (lg && hf === feats.length) { act('logs-all'); } else if (hf === feats.length + lg) { act('exit'); } else { act('reboot'); } return; }
@@ -287,7 +349,18 @@
     }
     function apply(s) {
         var f0, i0;
-        st = s; s.rxAt = new Date().getTime();
+        var nowT = new Date().getTime();
+        st = s; s.rxAt = nowT;
+        if (s.state === 'rebooting') { rbAt = rbAt || nowT; rbSeen = 1; drawRebooting(); return; }   // stays until the car goes down, polls failing or not
+        if (rbAt) {
+            if (rbSeen || s.state === 'error' || nowT - rbAt >= PEND_MS) { rbAt = 0; rbSeen = 0; }   // never reached "rebooting": show what the shell says, the user can retry
+            else { return; }   // stale done/ask/home/menu before the shell got there
+        }
+        if (laterAt) {
+            if (s.state === 'done' && nowT - laterAt < PEND_MS) { return; }   // stale Done of the finished action
+            laterAt = 0;
+        }
+        if (noUntil) { if (s.state === 'ask' && nowT < noUntil) { return; } if (s.state !== 'ask') { noUntil = 0; } }
         if (pendTimeout()) { return; }
         if (pendTo === 'menu' && s.state === 'home') {
             // the shell refused to open the package (it is back at home with the row disabled): do not wait PEND_MS
@@ -297,7 +370,7 @@
         }
         if (pendTo) {
             if ((s.state === 'home' || s.state === 'menu') && s.state !== pendTo && new Date().getTime() - pendingAt < PEND_MS) { return; }
-            if (pendTo === 'home' && s.state === 'done' && screen === 'done' && new Date().getTime() - pendingAt < PEND_MS) { return; }
+            if (pendTo === 'home' && s.state === 'done' && screen === 'done' && nowT - pendingAt < PEND_MS) { return; }
             pendTo = '';
         }
         if (s.state === 'wait') { if (!pending && !errHold) { setTxt('wait-h', 'Starting installer&hellip;'); setTxt('wait-sub', ''); show('wait'); pill('', 'Starting'); } return; }
@@ -327,6 +400,7 @@
             drawMenu(menuOf(featBy(s.feature) || { title: pkTitle(s) }, s.pkg || {}, s.installed, s.version));   // the shell's word is final
             if (screen !== 'confirm') { show('menu', screen === '' || screen === 'wait' ? 0 : fi); }
         } else if (s.state === 'ask') {
+            askKind = s.ask_h === 'Reboot now?' ? 'reboot' : '';
             pill('yellow', 'Question'); setTxt('ask-p', esc(s.msg || '')); setTxt('ask-h', esc(s.ask_h || 'Delete logs from the car?')); setTxt('b-yes', esc(s.ask_yes || 'Yes, delete')); setTxt('b-no', esc(s.ask_no || 'No, keep')); show('ask', 0);
         } else if (s.state === 'running') {
             pill('yellow', TITLES[s.action] || 'Working');
@@ -339,7 +413,7 @@
         }
     }
     // /status: 200 ms while something is in flight (a request queued/held, a screen change awaited), 1 s when idle.
-    function busy() { return pendTo || pending || held || outq.length; }
+    function busy() { return pendTo || pending || held || outq.length || (rbAt && !rbSeen); }
     function pollAt(ms) { var g = ++pgen; setTimeout(function () { if (g === pgen) { poll(); } }, ms); }
     function kick() { if (!pbusy) { pollAt(60); } }   // right after a click: do not wait out the idle second
     function poll() {
@@ -410,6 +484,7 @@
     window.addEventListener('keyup', function (e) { if (KEYS[e.keyCode || e.which]) { eat(e); } }, true);
     function onTap(e) {
         var n = e.target, i;
+        if (guardAt && new Date().getTime() - guardAt < 400) { return; }   // double tap: the 2nd tap would land on whatever the redraw put under the finger
         while (n && n !== root) {
             if (n.getAttribute && n.getAttribute('data-act')) {
                 if (screen === 'home' && n.getAttribute('data-act') === 'open') {

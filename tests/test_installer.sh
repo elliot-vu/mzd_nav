@@ -9,6 +9,7 @@ RUN="$ROOT/installer/run.sh"
 SETROW="$ROOT/scripts/settings-row.sh"
 SB=$(mktemp -d "${TMPDIR:-/tmp}/instest.XXXXXX") || exit 1
 SB=$(cd "$SB" && pwd -P)
+HUD_REBOOT_WAIT=2; export HUD_REBOOT_WAIT   # reboot_now waits this long (default 30 s) for the shutdown to kill it
 trap 'rm -rf "$SB"' EXIT INT TERM
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); }
@@ -141,8 +142,8 @@ runit() { # $1 = lua chon menu; tra ve rc; log: $USB/logs/<mode>.log
     printf '%s\n' "$1" | sh "$USB/run.sh" >"$SB/stdout.txt" 2>"$SB/stderr.txt" </dev/stdin; return $?
 }
 snap() { # snapshot trang thai he thong (noi dung + cay thu muc)
-    { find "$DP" "$JCI" "$ETC" -type d | sort
-      find "$DP" "$JCI" "$ETC" -type f | sort | while read -r f; do cksum "$f"; done; } 2>/dev/null
+    { find "$DP" "$JCI" "$ETC" -type d ! -path "*/installer-state*" | sort   # installer-state = framework version record (cleared before the action runs)
+      find "$DP" "$JCI" "$ETC" -type f ! -path "*/installer-state*" | sort | while read -r f; do cksum "$f"; done; } 2>/dev/null
 }
 orig_conf() { mkconf "$SB/orig.conf"; }
 orig_conf
@@ -236,7 +237,7 @@ sm_inst=$(cat "$JCI/sm/sm.conf")
 printf 'enabled=0\nsource=hkt\nlanes=2\nautostreet=1\n' > "$DP/usercfg/config"
 rm -f "$SB/reboots"
 runit 1; eq "reinstall rc" "$?" 0
-has "menu Update" "Update" "$SB/stdout.txt"
+has "menu Reinstall (cung version+build)" "Reinstall" "$SB/stdout.txt"
 eq "reinstall: sm.conf giu nguyen" "$(cat "$JCI/sm/sm.conf")" "$sm_inst"
 eq "reinstall: hook x1" "$(cnt "$HOOK" "$JCI/sm/sm.conf")" 1
 eq "reinstall: bds x1" "$(cnt '<!--btle_shim-->' "$JCI/sm/sm_WCP.conf")" 1
@@ -735,6 +736,11 @@ EOF
     for c in sm.conf sm_WCP.conf; do eq "6d: $c hook x1 sau install A" "$(cnt "$HOOK" "$JCI/sm/$c")" 1; done
     eq "6d: later 204" "$(upost later)" 204
     eq "6d: later -> home" "$(uwait '"state":"home"' 15)" 1
+    # home is written by the OLD process BEFORE the slow cleanup/exec, and the request file is not deleted by the resume
+    grep -q "Reboot later chosen" "$SB"/tmp/hudui.*/tail.log 2>/dev/null || :
+    ! grep -B3 'ST_RESUME=1' "$PWD/installer/lib/ui.sh" | grep -q 'rm -f "$UI_REQ"' && ok || bad "6d: resume xoa UI_REQ"
+    awk '/Reboot later chosen/{f=1} f&&/pkg_snapshot; UI_STATE=home/{h=1} f&&/KEEP_UI=1; cleanup/{ if(h) print "ok"; exit }' "$PWD/installer/run.sh" | grep -q ok && ok || bad "6d: later phai ghi home truoc cleanup"
+    grep -n 'KEEP_UI=0; fail "Reboot failed"' "$PWD/installer/lib/common.sh" >/dev/null && ok || bad "6d: reboot loi phai hien trang loi (KEEP_UI=0 + fail)"
     usthas "6d: home reboot_pending 1" "" '"reboot_pending":1'
     [ ! -f "$SB/reboots" ] && ok || bad "6d: reboot khi chon later"
     [ -d "$SB/tmp/mazda-hud-installer.lock" ] && [ "$(cat "$SB/tmp/mazda-hud-installer.lock/pid")" = "$APID" ] && ok || bad "6d: process home moi phai giu khoa (cung pid)"
@@ -748,6 +754,9 @@ EOF
     for c in sm.conf sm_WCP.conf; do eq "6d: $c hook x0 sau uninstall B" "$(cnt "$HOOK" "$JCI/sm/$c")" 0; done
     [ ! -f "$SB/reboots" ] && ok || bad "6d: reboot truoc khi bam Reboot now"
     eq "6d: reboot 204" "$(upost reboot)" 204
+    # UI stays up showing "rebooting" through cleanup + reboot (no blank/stuck screen), then exits after the wait
+    eq "6d: rebooting trong status" "$(uwait '"state":"rebooting"' 5)" 1
+    kill -0 $APID 2>/dev/null && ok || bad "6d: process thoat truoc khi UI kip hien rebooting"
     wait $APID; eq "6d: rc" "$?" 0
     eq "6d: reboot dung 1 lan" "$(wc -l < "$SB/reboots" 2>/dev/null | tr -d ' ')" 1
     [ ! -f "$SB/tmp/hud-installer-reboot-pending" ] && ok || bad "6d: co pending con sot sau reboot"
@@ -1200,6 +1209,33 @@ awk -v MODE=check -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$SB/u.patc
 awk -v MODE=check -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$SB/u.conf" >/dev/null 2>&1; [ "$?" -ne 0 ] && ok || bad "9 smedit: check chua va phai fail"
 sed 's#<service type="process" name="needstv" path="/jci/bin/needstv" autorun="yes">#&\n        <dependency type="service" value="jcitv"/>#' "$SB/u.patched" > "$SB/u.bad"
 awk -v MODE=check -v RECIPE="$OPTSRC/recipe" -f "$OPTSRC/smedit.awk" "$SB/u.bad" >/dev/null 2>&1; [ "$?" -ne 0 ] && ok || bad "9 smedit: dep con lai phai fail"
+
+# =================== 6g. Version + dau update: ban ghi installed-state, so sanh version/build ===================
+RECD="$DP/installer-state"
+fakev() { # $1 = version, $2 = build: chi con fakea (1 package -> terminal vao thang), probe co san
+    mkpkgs; rm -rf "$USB/packages"; mkfake fakea
+    sed -i.b -e "s#^version=.*#version=$1#" "$USB/packages/fakea/package.conf"; echo "build=$2" >> "$USB/packages/fakea/package.conf"
+    rm -f "$USB/packages/fakea/package.conf.b"; pkgsums fakea; : > "$SB/probe_fakea"; rm -rf "$RECD"
+}
+fakeset() { mkdir -p "$RECD"; printf '%s\n' "$1" > "$RECD/fakea"; }
+fakev 3.9 aaaaaaaa; runit 1; eq "6g: khong ban ghi -> install rc" "$?" 0
+has "6g: khong ban ghi -> update" "fakea 3.9:update" "$SB/stdout.txt"
+eq "6g: install ghi ban ghi" "$(cat "$RECD/fakea" 2>/dev/null)" "3.9|aaaaaaaa"
+runit 1; has "6g: cung version+build -> current" "fakea 3.9:current" "$SB/stdout.txt"
+fakev 3.9 bbbbbbbb; fakeset "3.9|aaaaaaaa"; runit 1; has "6g: cung version khac build -> update" "fakea 3.9:update (installed 3.9)" "$SB/stdout.txt"
+eq "6g: ban ghi cap nhat build" "$(cat "$RECD/fakea" 2>/dev/null)" "3.9|bbbbbbbb"
+fakev 3.10 cccccccc; fakeset "3.9|aaaaaaaa"; runit 1; has "6g: 3.10 > 3.9 -> update" "fakea 3.10:update (installed 3.9)" "$SB/stdout.txt"
+fakev 3.9 cccccccc; fakeset "3.10|cccccccc"; runit 1; has "6g: 3.9 < 3.10 -> older" "fakea 3.9:older (installed 3.10)" "$SB/stdout.txt"
+eq "6g: install older ghi 3.9" "$(cat "$RECD/fakea" 2>/dev/null)" "3.9|cccccccc"
+fakev 1.0 aaaaaaaa; fakeset "1|aaaaaaaa"; runit 1; has "6g: 1 == 1.0 -> current" "fakea 1.0:current" "$SB/stdout.txt"
+fakev 1.0 aaaaaaaa; fakeset "junk"; runit 1; has "6g: ban ghi rac -> update" "fakea 1.0:update" "$SB/stdout.txt"
+fakev 1.0 aaaaaaaa; fakeset "0.07|aaaaaaaa"; runit 1; has "6g: 0.07 (khong octal) < 1.0 -> update" "fakea 1.0:update (installed 0.07)" "$SB/stdout.txt"
+fakev 1.0 aaaaaaaa; rm -f "$SB/probe_fakea"; fakeset "1.0|aaaaaaaa"; runit 1; has "6g: chua cai bo qua ban ghi" "fakea 1.0:none" "$SB/stdout.txt"
+fakev 2.0 aaaaaaaa; fakeset "1.0|aaaaaaaa"; echo 'pkg_fakea_install() { fail "boom"; }' >> "$USB/packages/fakea/package.sh"; pkgsums fakea
+runit 1; [ "$?" -ne 0 ] && ok || bad "6g: install loi phai fail rc"
+[ ! -e "$RECD/fakea" ] && ok || bad "6g: install loi con ban ghi"
+fakev 2.0 aaaaaaaa; fakeset "2.0|aaaaaaaa"; runit 2; eq "6g: uninstall rc" "$?" 0
+[ ! -e "$RECD" ] && ok || bad "6g: uninstall con ban ghi/thu muc"
 
 echo "installer: $PASS pass, $FAIL fail"
 [ "$FAIL" -eq 0 ]

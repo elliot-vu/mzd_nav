@@ -171,12 +171,13 @@ ui_launch() {
     _uk=$UI_STATUS
     [ "${HUD_NO_UI:-0}" != 1 ] || return 1
     # Hand-over from the previous action ("Reboot later"): the same page/helper/opera keep running, this fresh process
-    # (clean globals) just adopts them (the page keeps its Done screen until ui_finish writes home). Anything dead -> normal start below.
+    # (clean globals) just adopts them (the old process already wrote home before handing over). Anything dead -> normal start below.
     if [ "${HUD_UI_RESUME:-}" = 1 ] && [ -n "${HUD_UI_DIR:-}" ] && [ -d "$HUD_UI_DIR" ] && kill -0 "${HUD_UI_HELPER:-0}" 2>/dev/null && kill -0 "${HUD_UI_OPERA:-0}" 2>/dev/null; then
         UI_DIR=$HUD_UI_DIR; UI_STATUS="$UI_DIR/status"; UI_REQ="$UI_DIR/req"; UI_LOG="$UI_DIR/tail.log"
         UI_HELPER=$HUD_UI_HELPER; UI_OPERA=$HUD_UI_OPERA; UI_GUARD=${HUD_UI_GUARD:-}; UI_MODE=1
         HUD_UI_RESUME=""; unset HUD_UI_RESUME HUD_UI_DIR HUD_UI_HELPER HUD_UI_OPERA HUD_UI_GUARD
-        rm -f "$UI_REQ" 2>/dev/null
+        # NOT deleting $UI_REQ: the previous process already showed home, so a request pressed meanwhile (open-<id>, Reboot now ...)
+        # is picked up by ui_home. Nothing between here and ui_home writes a state or takes a request.
         ST_RESUME=1; UI_LAUNCHED=1
         return 0
     fi

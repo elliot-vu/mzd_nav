@@ -74,10 +74,12 @@ html,body{margin:0;padding:0;width:800px;height:480px;overflow:hidden;background
 .iu-row.focus{background:#242628;border-color:#7fb4ff}
 .iu-row .rd{position:absolute;left:18px;top:22px;width:12px;height:12px;background:#6b7076}
 .iu-row.on .rd{background:#4cd27a}
-.iu-row .rt{position:absolute;left:48px;top:6px;width:430px;height:28px;line-height:28px;font-size:22px;color:#f0f0f0;white-space:nowrap;overflow:hidden}
-.iu-row .rc{position:absolute;left:48px;top:34px;width:430px;height:20px;line-height:20px;font-size:14px;color:#9aa0a6;white-space:nowrap;overflow:hidden}
-.iu-row .rs{position:absolute;right:16px;top:16px;width:210px;height:24px;line-height:24px;text-align:right;font-size:16px;color:#9aa0a6;white-space:nowrap;overflow:hidden}
+.iu-row .rt{position:absolute;left:48px;top:6px;width:400px;height:28px;line-height:28px;font-size:22px;color:#f0f0f0;white-space:nowrap;overflow:hidden}
+.iu-row .rc{position:absolute;left:48px;top:34px;width:400px;height:20px;line-height:20px;font-size:14px;color:#9aa0a6;white-space:nowrap;overflow:hidden}
+.iu-row .rs{position:absolute;right:16px;top:16px;width:260px;height:24px;line-height:24px;text-align:right;font-size:16px;color:#9aa0a6;white-space:nowrap;overflow:hidden}
 .iu-row.on .rs{color:#4cd27a}
+.iu-row.on.u-update .rd{background:#f0b43c}.iu-row.on.u-update .rs{color:#f0b43c}
+.iu-row.on.u-older .rd{background:#7fb4ff}.iu-row.on.u-older .rs{color:#7fb4ff}
 .iu-row.off .rt{color:#6b7076}.iu-row.off .rs{color:#e0b04a}.iu-row.off .rd{background:#3a3d41}
 
 /*ICONS-BEGIN*/

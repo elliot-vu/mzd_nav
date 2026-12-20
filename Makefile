@@ -433,24 +433,7 @@ radio_verify: radio_hook
 	sh tools/radio_patch/verify_patch.sh "$(RADIO_ROOTFS)"
 	TC_IMAGE="$(TC_IMAGE)" sh tools/radio_patch/verify_hook.sh "$(RADIO_ROOTFS)"
 
-CP_TIME_APP := installer/packages/cptime/app
-.PHONY: cptime _cptime_frame
-cptime: $(BUILD)/cptime-observer
-	$(DRUN) $(TC_IMAGE) make -f Makefile _cptime_frame
-	@mkdir -p $(CP_TIME_APP)/bin $(CP_TIME_APP)/lib
-	cp $(BUILD)/cptime-observer $(CP_TIME_APP)/bin/
-	cp $(BUILD)/libcptime-frame.so $(CP_TIME_APP)/lib/
-
-$(BUILD)/cptime-observer: src/cptime/boot_timing.c
-	@mkdir -p $(@D)
-	$(DRUN) $(MUSL_IMAGE) sh -c 'cc -std=c99 -O2 -Wall -Wextra -Werror -march=armv7-a -mtune=cortex-a9 -mfpu=neon -static -s -o $@ $<'
-
-_cptime_frame: $(BUILD)/libcptime-frame.so
-$(BUILD)/libcptime-frame.so: src/cptime/first_frame.c
-	@mkdir -p $(@D)
-	$(CC_ARM) $(CFLAGS_SO) -shared -Wl,--no-undefined,-s -o $@ $< -ldl
-
-payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc favorite_mmui installer_ui radio_hook cptime
+payload: so btle_shim usercfg navhud drive_assist btle_svc health_svc favorite_mmui installer_ui radio_hook
 	@mkdir -p $(APP)/bin $(APP)/scripts $(APP)/data $(APP)/syshealth $(UIP)
 	cp $(SODIR)/libpatch-blmjcicarplay.so $(APP)/bin/libpatch-blmjcicarplay.so
 	cp $(BTLE_OBJ)/libbtle_shim.so $(APP)/bin/libbtle_shim.so
@@ -480,17 +463,20 @@ checksums:
 	 sums() { d=$$1; shift; K=$$d/checksums.txt; : > $$K; for f in "$$@"; do [ -f "$$d/$$f" ] || continue; echo "$$(md5 "$$d/$$f") $$(wc -c < "$$d/$$f" | tr -d ' ') $$f" >> $$K; done; }; \
 	 sums $(APP) $(CKSUM_FILES); \
 	 sums installer/packages/radio/app lib/libno_radio_autoplay.so; \
-	 sums $(CP_TIME_APP) bin/cptime-observer lib/libcptime-frame.so; \
 	 sums $(UIP) $(UI_FILES); \
 	 sums installer/lib $(LIB_FILES); \
 	 sums $(NAV)/lib $(NAVLIB_FILES); \
-	 CK=$(APP)/checksums.txt; \
-	 V=$$(awk '$$3=="bin/libpatch-blmjcicarplay.so" {print "build " substr($$1,1,8); exit}' $$CK); \
-	 if [ -n "$$V" ] && [ -f $(NAV)/package.conf ]; then \
-	   sed "s/^version=.*/version=$$V/" $(NAV)/package.conf > $(NAV)/package.conf.tmp && mv $(NAV)/package.conf.tmp $(NAV)/package.conf; \
-	 fi; \
+	 md5s() { if command -v md5sum >/dev/null 2>&1; then md5sum | cut -d' ' -f1; else md5 -q; fi; }; \
 	 for d in installer/packages/*/; do \
-	   d=$${d%/}; PK=$$d/checksums.txt; : > $$PK; \
+	   d=$${d%/}; n=$${d##*/}; PK=$$d/checksums.txt; \
+	   case $$n in _*) ;; *) \
+	     v=$$(sed -n 's/^version=//p' $$d/package.conf | head -1); \
+	     if ! printf '%s\n' "$$v" | grep -Eq '^[0-9]+(\.[0-9]+){0,3}$$'; then echo "checksums: $$d/package.conf: version= missing or not dotted numeric (got '$$v'); set e.g. version=1.0" >&2; exit 1; fi; \
+	     B=$$( { for f in $$(cd $$d && find . -maxdepth 1 -type f ! -name package.conf ! -name checksums.txt | sed 's#^\./##' | sort) app/checksums.txt lib/checksums.txt; do if [ -f "$$d/$$f" ]; then echo "$$(md5 "$$d/$$f") $$f"; fi; done; } | md5s | cut -c1-8 ); \
+	     awk -v b="$$B" '/^build=/{next} {print} /^version=/{print "build=" b}' $$d/package.conf > $$d/package.conf.tmp; \
+	     if cmp -s $$d/package.conf.tmp $$d/package.conf; then rm -f $$d/package.conf.tmp; else mv $$d/package.conf.tmp $$d/package.conf; fi ;; \
+	   esac; \
+	   : > $$PK; \
 	   for f in $$(cd $$d && find . -maxdepth 1 -type f ! -name checksums.txt | sed 's#^\./##' | sort); do \
 	     echo "$$(md5 "$$d/$$f") $$(wc -c < "$$d/$$f" | tr -d ' ') $$f" >> $$PK; \
 	   done; \
