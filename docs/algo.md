@@ -89,6 +89,10 @@ Bảo vệ đường song song: lúc lookup thành công engine nhớ các way c
 Replay: `python3 -I tools/lane_loss_to_nmea.py <log> --event N` in `$GPRMC` (giá trị raw, giờ RMC = ms) cho `splimd_host <speed.idx> --lanes-track <lanes.idx> --stdin` (thêm `--nofilter` để so sánh).
 
 
+## Cự ly dẫn làn
+
+`lane_lookahead_m` = clamp(tốc độ m/s × 22 s, 400, 600) m (không có tốc độ → 400). `LANE_IDLE_MAX_M` (trần hiển thị khung idle, cũng dùng cho Auto Street) = 600 ≥ lookahead tối đa; `lane_hold` giữ nút đã khoá tới `DROP_DIST_M` = 650 m (lookahead tối đa + 50 m).
+
 ## Ngưỡng gần nút (LANE_EXACT_M / LANE_PASS_M)
 
 Trong `src/core/lane_index.h`: khoảng cách tới nút làn <10 m (`LANE_EXACT_M`) hiện số mét thật trên HUD (unit 1, dec = m*10), ≥10 m làm tròn 10 m. Nút còn <5 m (`LANE_PASS_M`) coi là đã tới/qua: `lane_lookup*`/`lane_lookup_chain` bỏ nút (không bắt lại → không nhấp nháy, nút kế tiếp được chọn), `lane_hold` trả 0, `lane_idle_frame` trả 0 nên HUD gửi 0 làn và xoá khung như khi mất hint. Lý do mất làn ghi `passed` (`lane_node_passed`) trong lane_loss, phân biệt với `chain`/`none`.

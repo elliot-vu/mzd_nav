@@ -31,7 +31,7 @@ Mọi service (trừ .so/shim) chạy sớm qua `/jci/sm/sm.conf` + `sm_WCP.conf
 ## navigation_hud_svc
 - API: `POST /hud/active|/hud/deactive source=carplay|vietmap|lane|splim`; `PUT /hud/data` (409 chưa active, 400 field sai nguồn; nav: turn_event/side/angle/number/dist/unit/street; `limit`; `h50_lanes`; lane: `lane_count`/`lane_dirs`/`node_dist`; `clear=nav|limit|lanes`); `GET /hud/snapshot` (`dist` ×10), `GET /hud/sources`.
 - Ưu tiên: nav carplay > vietmap > lane; limit vietmap > splim (chỉ nguồn active **đã ghi `limit` ≠ 0**; vietmap limit 0 = không có dữ liệu → dùng splim); lanes vietmap H50 > lane. Nguồn ≠ carplay tự deactive sau 10 s không request (client heartbeat ≤2 s).
-- Quyết định làn (`hud_logic.*`, `nh_merge.cpp`): drive_assist chỉ gửi hint THÔ (cũ >3 s bỏ); có nav dẫn đường → `lane_marks_for` (nút ±40 m → làn rẽ, nút trước manoeuvre → làn thẳng, rẽ trước nút → 0 làn); không dẫn đường → khung idle (nút ≤300 m). Lý do lộ trong snapshot (`lane_reason`).
+- Quyết định làn (`hud_logic.*`, `nh_merge.cpp`): drive_assist chỉ gửi hint THÔ (cũ >3 s bỏ); có nav dẫn đường → `lane_marks_for` (nút ±40 m → làn rẽ, nút trước manoeuvre → làn thẳng, rẽ trước nút → 0 làn); không dẫn đường → khung idle (nút trong 400..600 m theo tốc độ: clamp(v*22 s, 400, 600); hold giữ nút tới 650 m). Lý do lộ trong snapshot (`lane_reason`).
 - Full clear đúng 1 lần mỗi sự kiện (khởi động, HUD absent|unknown→present). `GetHUDStatus` hỏi mỗi 5 s; reply 0 chỉ thành absent khi uptime ≥60 s.
 - `src/core/ld_reexec.h`: các service glibc tự `setenv LD_LIBRARY_PATH=/jci/lib:/usr/lib` + re-exec 1 lần (sm.conf không có biến này).
 

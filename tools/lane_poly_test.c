@@ -123,9 +123,10 @@ int main(void){
         q.distance_m = 12;  CHECK(lane_idle_frame(&q, &f) == 1 && f.distance_dec == 100, "idle_frame: 12 -> 10 m (rounded)");
         q.distance_m = 15;  CHECK(lane_idle_frame(&q, &f) == 1 && f.distance_dec == 200, "idle_frame: 15 -> 20 m");
         q.distance_m = 296; CHECK(lane_idle_frame(&q, &f) == 1 && f.distance_dec == 3000 && f.distance_unit == 1, "idle_frame: 296 -> 300 m");
-        q.distance_m = 300; CHECK(lane_idle_frame(&q, &f) == 1, "idle_frame: 300 ve");
-        q.distance_m = 301; f.man = 99;
-        CHECK(lane_idle_frame(&q, &f) == 0 && f.man == 0 && f.marks == 0 && f.turn_event == 0 && f.distance_dec == 0, "idle_frame: 301 -> 0 va out zero");
+        q.distance_m = 450; CHECK(lane_idle_frame(&q, &f) == 1 && f.distance_dec == 4500, "idle_frame: 450 ve");
+        q.distance_m = 600; CHECK(lane_idle_frame(&q, &f) == 1, "idle_frame: 600 ve");
+        q.distance_m = 601; f.man = 99;
+        CHECK(lane_idle_frame(&q, &f) == 0 && f.man == 0 && f.marks == 0 && f.turn_event == 0 && f.distance_dec == 0, "idle_frame: 601 -> 0 va out zero");
         q.distance_m = -1;  CHECK(lane_idle_frame(&q, &f) == 0, "idle_frame: am -> 0");
         CHECK(lane_idle_frame(NULL, &f) == 0, "idle_frame: NULL -> 0");
 

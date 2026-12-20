@@ -251,7 +251,7 @@ static void test_chain(void){
           "cum 400 > lookahead 300 -> khong");
     CHECK(lane_lookup_chain(&ix, ways, elat, elon, cum, 1, 1, 550, &st, &h, &ow) == 1 && ow == 23 && h.distance_m == 400,
           "lookahead 550 -> nhan cum 400");
-    CHECK(lane_lookup_chain(&ix, ways, elat, elon, cum, 1, 1, 0, &st, &h, &ow) == 0, "lookahead <= 0 -> san 300 -> khong thay 400");
+    CHECK(lane_lookup_chain(&ix, ways, elat, elon, cum, 1, 1, 0, &st, &h, &ow) == 1, "lookahead <= 0 -> san 400 -> thay 400");
     cum[0] = 0;
     CHECK(lane_lookup_chain(&ix, ways, elat, elon, cum, 1, 1, 550, &st, &h, &ow) == 0, "cum = 0 bi loai");
     cum[0] = 4;
@@ -279,14 +279,14 @@ static void test_chain(void){
 
 static void test_lookahead(void){
     printf("[lane_lookahead_m]\n");
-    CHECK(lane_lookahead_m(30, 0) == 300.0, "have_speed=0 -> 300");
-    CHECK(lane_lookahead_m(0, 1) == 300.0, "toc do 0 -> 300");
-    CHECK(lane_lookahead_m(-5, 1) == 300.0, "toc do am -> 300");
-    CHECK(lane_lookahead_m(NAN, 1) == 300.0, "NaN -> 300");
-    CHECK(lane_lookahead_m(10, 1) == 300.0, "10 m/s * 22 = 220 -> nang len san 300");
+    CHECK(lane_lookahead_m(30, 0) == 400.0, "have_speed=0 -> 400");
+    CHECK(lane_lookahead_m(0, 1) == 400.0, "toc do 0 -> 400");
+    CHECK(lane_lookahead_m(-5, 1) == 400.0, "toc do am -> 400");
+    CHECK(lane_lookahead_m(NAN, 1) == 400.0, "NaN -> 400");
+    CHECK(lane_lookahead_m(10, 1) == 400.0, "10 m/s * 22 = 220 -> nang len san 400");
     CHECK(near(lane_lookahead_m(20, 1), 440.0, 1e-9), "20 m/s -> 440 (khong cat)");
-    CHECK(lane_lookahead_m(30, 1) == 550.0, "30 m/s = 660 -> tran 550");
-    CHECK(lane_lookahead_m(1e9, 1) == 550.0, "toc do rat lon -> 550");
+    CHECK(lane_lookahead_m(30, 1) == 600.0, "30 m/s = 660 -> tran 600");
+    CHECK(lane_lookahead_m(1e9, 1) == 600.0, "toc do rat lon -> 600");
 }
 
 static void test_hold(void){
@@ -311,8 +311,8 @@ static void test_hold(void){
           "lane_node_passed: <5 m va sau nut -> 1");
     CHECK(lane_node_passed(&ix, 0, LAT(50), LON(0)) == 0 && lane_node_passed(&ix, 5, LAT(0), LON(0)) == 0,
           "lane_node_passed: con xa -> 0; node sai -> 0");
-    CHECK(lane_hold(&ix, 0, LAT(-260), LON(0), 0, 1, &h) == 0, "xa 360 m (> 350) -> bo");
-    CHECK(lane_hold(&ix, 0, LAT(-240), LON(0), 0, 1, &h) == 1, "xa 340 m (<= 350) -> giu");
+    CHECK(lane_hold(&ix, 0, LAT(-660), LON(0), 0, 1, &h) == 0, "xa 760 m (> 650) -> bo");
+    CHECK(lane_hold(&ix, 0, LAT(-540), LON(0), 0, 1, &h) == 1, "xa 640 m (<= 650) -> giu");
     CHECK(lane_hold(&ix, 0, LAT(0), LON(45), 0, 1, &h) == 0, "lech ngang 45 m (> 40) -> bo");
     CHECK(lane_hold(&ix, 0, LAT(0), LON(35), 0, 1, &h) == 1, "lech ngang 35 m (<= 40) -> giu");
     CHECK(lane_hold(&ix, 0, LAT(0), LON(0), 70, 1, &h) == 0, "lech huong 70 (> 60) -> bo");

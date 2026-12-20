@@ -36,10 +36,10 @@ extern "C" {
 #define LANE_MAN_SLIGHT_RIGHT 4
 #define LANE_MAN_UTURN        5
 
-/* Cự ly dẫn làn theo tốc độ: clamp(spd_mps * SEC, MIN, MAX); have_speed=0 -> MIN (sàn 300 m). */
+/* Cự ly dẫn làn theo tốc độ: clamp(spd_mps * SEC, MIN, MAX); have_speed=0 -> MIN (sàn 400 m, trần 600 m). */
 #define LANE_LOOKAHEAD_SEC   22.0
-#define LANE_LOOKAHEAD_MIN_M 300.0
-#define LANE_LOOKAHEAD_MAX_M 550.0
+#define LANE_LOOKAHEAD_MIN_M 400.0
+#define LANE_LOOKAHEAD_MAX_M 600.0
 double lane_lookahead_m(double speed_mps, int have_speed);
 
 typedef struct {
@@ -161,7 +161,8 @@ int lane_hud_bytes(int count, unsigned marks, uint8_t out[8]);
 
 /* Khung "làn rảnh" (không dẫn đường): logic thuần cho hud_send. Chỉ vẽ khi nút làn trong
  * LANE_IDLE_MAX_M phía trước, có hướng mũi tên (lane_idle_man >= 0) và lane_select != 0. */
-#define LANE_IDLE_MAX_M 300
+/* Phải >= LANE_LOOKAHEAD_MAX_M: cự ly hiển thị do lookahead theo tốc độ quyết định; khoảng cách xe làm tròn và lane_hold tính đường thẳng nên 600 là đủ. */
+#define LANE_IDLE_MAX_M 600
 typedef struct {
     int      man;            /* LANE_MAN_* (lane_idle_man) */
     uint32_t turn_event;     /* mã sự kiện rẽ HUD: thẳng 14, trái/phải 4, chếch 3, quay đầu 6 */

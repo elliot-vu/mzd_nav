@@ -12,7 +12,7 @@
 #define WAY_SZ 12u
 #define REC_SZ 28u
 
-#define LOOKAHEAD_M     300.0   /* bắt đầu hiện hint khi còn <= 300 m */
+#define LOOKAHEAD_M     300.0   /* CHỈ cho lane_lookup* cũ (engine không dùng; engine dùng lane_lookahead_m) */
 #define HEADING_TOL     35.0    /* |heading - bearing nút| */
 #define BEARING_TOL     30.0    /* hướng xe->nút so với heading */
 #define BEARING_RELAX_M 30.0    /* gần hơn thì bỏ kiểm tra này */
@@ -21,7 +21,7 @@
 #define LANE_POLY_DIR_TOL 55.0
 #define LANE_POLY_END_TOL 20.0   /* nut phai o/qua mut cuoi way match (noi tiep phia truoc); xa hon vao than = duong song song ke ben -> loai */
 #define DIVERGE_DEG     60.0
-#define DROP_DIST_M     350.0
+#define DROP_DIST_M     650.0   /* = LANE_LOOKAHEAD_MAX_M + 50 (lane_hold giữ nút khoá ở 400..600 m) */
 #define CROSS_DROP_M    40.0
 #define STOP_HOLD_MS    60000L
 
