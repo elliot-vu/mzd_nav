@@ -11,8 +11,8 @@
 /* ------------------------------------------------------------ settings line */
 int uc_format(char *out, size_t cap, const UcSettings *s)
 {
-    int n = snprintf(out, cap, "enabled=%d;source=%s;lanes=%d;autostreet=%d;alertdemo=%d",
-                     s->cfg.enabled ? 1 : 0, splim_source_name(s->cfg.source), s->cfg.lanes,
+    int n = snprintf(out, cap, "source=%s;fallback=%d;autostreet=%d;alertdemo=%d",
+                     splim_source_name(s->cfg.source), s->cfg.fallback ? 1 : 0,
                      s->cfg.autostreet, s->alertdemo ? 1 : 0);
     return (n < 0 || (size_t)n >= cap) ? -1 : n;
 }
@@ -31,7 +31,7 @@ static int parse_int(const char *v, int lo, int hi, int *out)
 int uc_parse(const char *body, UcSettings *out)
 {
     UcSettings t;
-    int have = 0;   /* bit: enabled, source, lanes, autostreet */
+    int have = 0;   /* bit: source, autostreet, fallback */
     char buf[256], *save, *tok;
     memset(&t, 0, sizeof t);
     if (!body || strlen(body) >= sizeof buf) return 0;
@@ -43,18 +43,17 @@ int uc_parse(const char *body, UcSettings *out)
         eq = strchr(tok, '=');
         if (!eq) { if (*tok) return 0; continue; }
         *eq++ = 0;
-        if (!strcmp(tok, "enabled")) { if (!parse_int(eq, 0, 1, &t.cfg.enabled)) return 0; have |= 1; }
-        else if (!strcmp(tok, "source")) {
+        if (!strcmp(tok, "source")) {
             int i, ok = 0;
             for (i = 0; i < SPLIM_NSOURCES; i++) if (!strcmp(eq, splim_source_name(i))) { t.cfg.source = i; ok = 1; }
             if (!ok) return 0;
             have |= 2;
         }
-        else if (!strcmp(tok, "lanes")) { if (!parse_int(eq, 0, 2, &t.cfg.lanes)) return 0; if (t.cfg.lanes == 2) t.cfg.lanes = 1; have |= 4; }
         else if (!strcmp(tok, "autostreet")) { if (!parse_int(eq, 0, 2, &t.cfg.autostreet)) return 0; have |= 8; }
+        else if (!strcmp(tok, "fallback")) { if (!parse_int(eq, 0, 1, &t.cfg.fallback)) return 0; have |= 16; }
         else if (!strcmp(tok, "alertdemo")) { if (!parse_int(eq, 0, 1, &t.alertdemo)) return 0; }
     }
-    if (have != 15) return 0;
+    if (have != 26) return 0;
     *out = t;
     return 1;
 }
@@ -69,8 +68,8 @@ int uc_apply_update(const char *form, const UcSettings *cur, UcSettings *out)
         const char *p = form;
         while (p && *p) {
             if (!strncmp(p, "alert", 5)) return -1;   /* alert / alertdemo: không thuộc /settings */
-            if (!strncmp(p, "lanes=", 6) && !((p[6] == '0' || p[6] == '1') && (p[7] == 0 || p[7] == '&')))
-                return -1;                            /* lanes chỉ 0|1 (demo đã bỏ) */
+            if (!strncmp(p, "fallback=", 9) && !((p[9] == '0' || p[9] == '1') && (p[10] == 0 || p[10] == '&')))
+                return -1;                            /* fallback chỉ 0|1 */
             p = strchr(p, '&');
             if (p) p++;
         }
@@ -78,8 +77,8 @@ int uc_apply_update(const char *form, const UcSettings *cur, UcSettings *out)
     q[0] = '?';
     strcpy(q + 1, form);
     if (!splim_config_apply_query(q, &n.cfg)) return 0;
-    if (n.cfg.enabled == cur->cfg.enabled && n.cfg.source == cur->cfg.source &&
-        n.cfg.lanes == cur->cfg.lanes && n.cfg.autostreet == cur->cfg.autostreet)
+    if (n.cfg.source == cur->cfg.source &&
+        n.cfg.fallback == cur->cfg.fallback && n.cfg.autostreet == cur->cfg.autostreet)
         return 0;
     *out = n;
     return 1;

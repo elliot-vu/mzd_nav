@@ -40,18 +40,18 @@ void *client_main(void *)
         try {  // [STABILITY] no exception may escape this thread
             const long long now = splim_now_ms();
             // NAV (icon/turn/dist/street) is published whenever the BLE link is up, independent of the speed
-            // source (also Off). The LIMIT only while enabled && source=vietmap (alertdemo -> 10 km/h); otherwise
-            // clear=limit so the splim limit of drive_assist_svc shows.
-            const bool gate = settings_vietmap_active();
+            // source. The LIMIT is sent whenever it is non-zero and fresh (alertdemo -> 10 km/h), regardless of
+            // the secondary-source settings; limit 0/stale -> clear=limit (never limit=0)
+            // so navigation_hud_svc falls back to the splim limit.
             vmhud_rx_tick(true);   // always receive: link/health state must not depend on the speed source
             VmhudNav vn = {};
             NaviSnapshot vs = {};
             const bool received = vmhud_rx_get_nav(&vn);
             const bool nav = received && vm_build_snap(vn, &vs);
             const uint8_t empty_lanes[sizeof vn.lanes] = {};
-            const bool have_lanes = received && settings_lanes_enabled() &&
+            const bool have_lanes = received &&
                                     memcmp(vn.lanes, empty_lanes, sizeof vn.lanes) != 0;
-            const VmPlan plan = vm_plan(nav, gate, settings_alertdemo(), gate ? vmhud_rx_limit() : 0);
+            const VmPlan plan = vm_plan(nav, settings_alertdemo(), vmhud_rx_limit());
             std::string vb;
             const bool want = plan.want || have_lanes;
             if (want) {
@@ -67,6 +67,7 @@ void *client_main(void *)
                     vb += "&clear=lanes";
                 }
             }
+            settings_set_vm_active(want);
             nh_source_sync(vm, want, vb, now);
         } catch (...) {
             LOGE("navhud client: exception swallowed");

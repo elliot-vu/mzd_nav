@@ -80,8 +80,8 @@ int main(void)
     hl_buf_jstr(&b, "a\"b\\c\n\x01\xc3\xa9\xff");
     CKS(big, "\"a\\\"b\\\\c\\n\\u0001\xc3\xa9?\"");
     hl_buf_init(&b, big, sizeof big);
-    hl_buf_kv_json(&b, "enabled=1;source=hkt;lanes=0116160000000000;x=-2.5;bad key=1;n=007;e=", NULL);
-    CKS(big, "{\"enabled\":1,\"source\":\"hkt\",\"lanes\":\"0116160000000000\",\"x\":-2.5,\"n\":\"007\",\"e\":\"\"}");
+    hl_buf_kv_json(&b, "source=hkt;fallback=1;lanes=0116160000000000;x=-2.5;bad key=1;n=007;e=", NULL);
+    CKS(big, "{\"source\":\"hkt\",\"fallback\":1,\"lanes\":\"0116160000000000\",\"x\":-2.5,\"n\":\"007\",\"e\":\"\"}");
     hl_buf_init(&b, big, sizeof big);
     hl_buf_kv_json(&b, "a=1\nb=2\nc=3\n", "a,c");
     CKS(big, "{\"a\":1,\"c\":3}");
@@ -99,10 +99,8 @@ int main(void)
     f.probed = 1; f.count = 2;
     CKS(hl_eval(HL_USERCFG, &f, note, sizeof note), "warn");
     f.count = 1;
-    snprintf(f.kv, sizeof f.kv, "enabled=1;speed_idx=0;lane_idx=0");
+    snprintf(f.kv, sizeof f.kv, "source=hkt;speed_idx=0;lane_idx=0");
     CKS(hl_eval(HL_DRIVE, &f, note, sizeof note), "warn"); CKS(note, "speed index missing");
-    snprintf(f.kv, sizeof f.kv, "enabled=0;speed_idx=0");
-    CKS(hl_eval(HL_DRIVE, &f, note, sizeof note), "ok");
     f.probed = 0; f.lib_loaded = 0;
     CKS(hl_eval(HL_CARPLAY, &f, note, sizeof note), "warn"); CKS(note, "mod not loaded");
     f.lib_loaded = 1;
@@ -164,15 +162,19 @@ int main(void)
         g.hold = 0; snprintf(g.kv, sizeof g.kv, "alertfailed=1");
         CKS(hl_eval(HL_USERCFG, &g, note, sizeof note), "warn");
         g.kv[0] = 0; CKS(hl_eval(HL_USERCFG, &g, note, sizeof note), "ok");
-        { char av[16]; snprintf(g.kv, sizeof g.kv, "enabled=1;source=hkt;alertdemo=0;alert=3;alertfailed=0");
+        { char av[16]; snprintf(g.kv, sizeof g.kv, "source=hkt;fallback=1;alertdemo=0;alert=3;alertfailed=0");
           CK(hl_kv_get(g.kv, "alert", av, sizeof av) && !strcmp(av, "3"));   /* alert key not shadowed by alertdemo/alertfailed */
           CKS(hl_eval(HL_USERCFG, &g, note, sizeof note), "ok"); }
         snprintf(g.kv, sizeof g.kv, "snapshot_ok=0");
         CKS(hl_eval(HL_NAVHUD, &g, note, sizeof note), "warn");
-        snprintf(g.kv, sizeof g.kv, "enabled=1;speed_idx=1;fix_age_s=30");
+        snprintf(g.kv, sizeof g.kv, "source=hkt;speed_idx=1;fix_age_s=30");
         CKS(hl_eval(HL_DRIVE, &g, note, sizeof note), "warn"); CK(strstr(note, "no GPS fix"));
         snprintf(g.kv, sizeof g.kv, "vietmap_active=1;link=1;ble_age_s=9");
         CKS(hl_eval(HL_BTLE, &g, note, sizeof note), "warn");
+        snprintf(g.kv, sizeof g.kv, "vietmap_active=0;link=1;ble_age_s=9");   /* warning does not depend on vietmap_active */
+        CKS(hl_eval(HL_BTLE, &g, note, sizeof note), "warn");
+        snprintf(g.kv, sizeof g.kv, "fallback=0;speed_idx=0");   /* fallback=0 still detects: index warning applies */
+        CKS(hl_eval(HL_DRIVE, &g, note, sizeof note), "warn");
         snprintf(g.kv, sizeof g.kv, "vietmap_active=1;link=1;ble_age_s=1");
         CKS(hl_eval(HL_BTLE, &g, note, sizeof note), "ok");
         g.lib_loaded = 1; g.crash = 3; g.kv[0] = 0;

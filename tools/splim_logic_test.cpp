@@ -70,13 +70,12 @@ static void test_engine()
     CHECK("ext 256 -> 0", splim_clamp_external(256) == 0);
 
     // present / disabled
-    CHECK("present idx", splim_present(true, false, 0));
-    CHECK("present vietmap enabled w/o idx", splim_present(false, true, SPLIM_SRC_VIETMAP));
-    CHECK("not present vietmap disabled", !splim_present(false, false, SPLIM_SRC_VIETMAP));
-    CHECK("not present waze w/o idx", !splim_present(false, true, 0));
-    CHECK("fully disabled", splim_fully_disabled(false, 0));
-    CHECK("lanes keep engine alive", !splim_fully_disabled(false, 1));
-    CHECK("enabled keeps engine alive", !splim_fully_disabled(true, 0));
+    // da_client gate: activate `splim` when limit != 0 && (fallback || alertdemo)
+    CHECK("activate fallback on, limit", splim_activate_splim(60, true, false));
+    CHECK("activate fallback off -> no", !splim_activate_splim(60, false, false));
+    CHECK("activate fallback off + demo -> yes", splim_activate_splim(10, false, true));
+    CHECK("activate limit 0 -> no", !splim_activate_splim(0, true, false));
+    CHECK("activate limit 0 + demo -> no", !splim_activate_splim(0, false, true));
 
     // blink alternation: 5 s on / 1 s off
     CHECK("blink NONE -> 0", splim_blink_out(SPLIM_MODE_NONE, 50, 0) == 0);
@@ -94,29 +93,19 @@ static void test_engine()
     CHECK("fix 5.001 s lost", splim_fix_lost(true, 15001, 10000));
 
     // source -> idx selection
-    CHECK("gate waze", splim_gate_src(0) == 0);
-    CHECK("gate hkt", splim_gate_src(SPLIM_SRC_HKT) == SPLIM_SRC_HKT);
-    CHECK("gate vietmap -> hkt", splim_gate_src(SPLIM_SRC_VIETMAP) == SPLIM_SRC_HKT);
     CHECK("speed path waze", ends_with(splim_speed_idx_path(0), "/vn_speed_waze.idx"));
     CHECK("speed path hkt", ends_with(splim_speed_idx_path(SPLIM_SRC_HKT), "/vn_speed_hkt.idx"));
-    CHECK("speed path vietmap uses hkt", ends_with(splim_speed_idx_path(SPLIM_SRC_VIETMAP), "/vn_speed_hkt.idx"));
     CHECK("lane path waze", ends_with(splim_lane_idx_path(0), "/vn_lanes_waze.idx"));
     CHECK("lane path hkt", ends_with(splim_lane_idx_path(SPLIM_SRC_HKT), "/vn_lanes_hkt.idx"));
-    CHECK("lane path vietmap uses hkt", ends_with(splim_lane_idx_path(SPLIM_SRC_VIETMAP), "/vn_lanes_hkt.idx"));
     CHECK("idx paths under /data_persist/splimd", strncmp(splim_speed_idx_path(0), "/data_persist/splimd/", 21) == 0);
 
     // matcher publish decision
     int pv = -1;
-    CHECK("pub waze steady", splim_publish_decision(0, true, true, 40, &pv) == 1 && pv == 40);
-    CHECK("pub waze blink-off 0", splim_publish_decision(0, true, true, 0, &pv) == 1 && pv == 0);
-    CHECK("pub hkt", splim_publish_decision(SPLIM_SRC_HKT, true, true, 60, &pv) == 1 && pv == 60);
+    CHECK("pub waze steady", splim_publish_decision(true, 40, &pv) == 1 && pv == 40);
+    CHECK("pub waze blink-off 0", splim_publish_decision(true, 0, &pv) == 1 && pv == 0);
+    CHECK("pub hkt", splim_publish_decision(true, 60, &pv) == 1 && pv == 60);
     pv = -1;
-    CHECK("pub waze disabled -> 0", splim_publish_decision(0, false, true, 40, &pv) == 1 && pv == 0);
-    pv = -1;
-    CHECK("pub waze no idx -> none", splim_publish_decision(0, true, false, 40, &pv) == 0 && pv == -1);
-    CHECK("pub vietmap enabled never publishes matcher speed", splim_publish_decision(SPLIM_SRC_VIETMAP, true, true, 40, &pv) == 0 && pv == -1);
-    CHECK("pub vietmap enabled no idx none", splim_publish_decision(SPLIM_SRC_VIETMAP, true, false, 40, &pv) == 0);
-    CHECK("pub vietmap disabled -> 0 (even w/o idx)", splim_publish_decision(SPLIM_SRC_VIETMAP, false, false, 40, &pv) == 1 && pv == 0);
+    CHECK("pub waze no idx -> none", splim_publish_decision(false, 40, &pv) == 0 && pv == -1);
 
     // lane hint staleness
     const long L = 50000;
@@ -154,7 +143,7 @@ static void test_hudnav()
     CHECK("want sanitize", hudnav_sanitize_want(-1) == 0 && hudnav_sanitize_want(0) == 0 && hudnav_sanitize_want(1) == 1 &&
           hudnav_sanitize_want(2) == 2 && hudnav_sanitize_want(3) == 0);
     CHECK("active needs feature", !hudnav_active(0, 1, 2));
-    CHECK("active needs lanes", !hudnav_active(2, 0, 2));
+    CHECK("active needs lanes pushed (fallback)", !hudnav_active(2, 0, 2));
     CHECK("active method mismatch (still switched by other method)", !hudnav_active(1, 1, 2));
     CHECK("active match", hudnav_active(1, 1, 1));
     CHECK("dormant uptime < 30 s", hudnav_dormant(29999, 0));

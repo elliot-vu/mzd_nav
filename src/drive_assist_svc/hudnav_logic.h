@@ -20,8 +20,8 @@ bool hudnav_getter_value_ok(int value);
 int  hudnav_fresh_cur(int cur, long cur_ms, long now_ms);
 // Config value clamp (autostreet 0..2, anything else -> 0).
 int  hudnav_sanitize_want(int want);
-// Worker is active: feature on, lanes not off, and the method in use (st_mode) matches the wanted one.
-bool hudnav_active(int want, int lanes_mode, int st_mode);
+// Worker is active: feature on, lane hints really pushed (fallback=1), and the method in use (st_mode) matches the wanted one.
+bool hudnav_active(int want, int lanes_pushed, int st_mode);
 // Dormant while the system has not settled.
 bool hudnav_dormant(long now_ms, long thread_start_ms);
 // Method 1 ExtSet callback status: ok iff done and either arg is 100 or 236.

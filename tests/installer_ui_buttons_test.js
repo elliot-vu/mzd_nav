@@ -34,7 +34,7 @@ var CAND = [process.env.CHROME_BIN, '/Applications/Google Chrome.app/Contents/Ma
     '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'], bin = null, i;
 for (i = 0; i < CAND.length; i++) { if (CAND[i] && fs.existsSync(CAND[i])) { bin = CAND[i]; break; } }
 var LONG = new Array(60).join('A very long message that keeps going and going. ');
-var TOOK = '  Started 23:59 \u00b7 took 12:34';
+var TOOK = '  Started 23:59 - took 12:34';
 function cut(s) { return s.substr(0, 200); }   // ui_clean cuts at 200
 var MSGS = [   // DONE_NOTE of each package + the run.sh suffix, as the page receives them
     cut(' A reboot is required to load the new HUD library. Set Mazda Speed Limit Alert to Audio & Visual and Alert Threshold to +0 if needed. Service Optimizer was re-applied to the new configuration. Changes take effect only after a reboot.') + TOOK,

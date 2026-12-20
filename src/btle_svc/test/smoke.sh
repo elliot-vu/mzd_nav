@@ -1,7 +1,7 @@
 #!/bin/sh
 # Smoke test btle_svc (ban host): chay that voi navigation_hud_svc host (D-Bus gia) + usercfg host (D-Bus gia).
 # UDP gia (thay libbtle_shim.so) -> btle_svc -> HTTP that toi navhud host. Kiem: activate/PUT limit + nav (/hud/snapshot,
-# limit_owner=vietmap), link=0 -> deactive, callback settings (source/enabled/alertdemo), nav/limit kem street,
+# limit_owner=vietmap), link=0 -> deactive, callback settings (alertdemo; source/fallback khong anh huong Vietmap), nav/limit kem street,
 # tai kich hoat sau khi navhud khoi dong lai, UDP sai bi bo.
 # Dung: smoke.sh <build/btle_svc_host> <build/navhud_host> <build/usercfg_host>
 export HUDLOG_FLUSH_MS=100   # hudlog host tests: flush quickly
@@ -26,17 +26,15 @@ sleep 1
 "$BT" --log "$T/bt.log" & PIDS="$PIDS $!"
 sleep 1
 
-# source mac dinh != vietmap -> bt khong bind, khong activate
+# mac dinh (source=hkt, fallback=1) -> Vietmap luon uu tien: limit BLE duoc day
 udp "VMHUD1 link=1 lim=50"; sleep 1
-ck "default source: vietmap inactive" "$(snap limit_owner)" none
-# /health bao link that du source != vietmap (System Health khong duoc hien BLE down khi source=waze)
 hl() { curl -s http://127.0.0.1:47701/health | tr ';' '\n' | grep "^$1=" | cut -d= -f2-; }
-ck "health link=1 with source!=vietmap" "$(hl link)" 1
-ck "health vietmap_active=0" "$(hl vietmap_active)" 0
+ck "default: vietmap limit owner" "$(wait_snap limit_owner vietmap 6)" vietmap
+ck "health link=1" "$(hl link)" 1
+ck "health vietmap_active=1" "$(hl vietmap_active)" 1
+ck "health fallback=1" "$(hl fallback)" 1
 ck "health limit=50 (System Health reads key limit)" "$(hl limit)" 50
 
-curl -s -o /dev/null -X PUT -d 'source=vietmap' http://127.0.0.1:$UCP/settings
-sleep 1.5
 udp_for "VMHUD1 link=1 lim=50 cam=100000 spd=0 icon=254 ndist=300 st=Nguyen Trai" 6
 ck "limit via vietmap" "$(wait_snap limit 50 6)" 50
 ck "limit owner vietmap" "$(snap limit_owner)" vietmap
@@ -100,37 +98,44 @@ udp_for "VMHUD1 link=1 lim=40" 12
 ck "re-activated after navhud restart" "$(wait_snap limit 40 8)" 40
 ck "owner vietmap after restart" "$(snap limit_owner)" vietmap
 
-# tat enabled -> deactive; bat lai -> hoat dong
-curl -s -o /dev/null -X PUT -d 'enabled=0' http://127.0.0.1:$UCP/settings
-ck "disabled -> owner none" "$(wait_snap limit_owner none 8)" none
-curl -s -o /dev/null -X PUT -d 'enabled=1' http://127.0.0.1:$UCP/settings
+# Vietmap khong co limit va khong ai day splim -> khong hien gi
+udp_for "VMHUD1 link=1 lim=0" 8
+ck "no Vietmap limit, no splim -> owner none" "$(wait_snap limit_owner none 8)" none
+ck "no Vietmap limit, no splim -> limit 0" "$(snap limit)" 0
 udp_for "VMHUD1 link=1 lim=70" 8
-ck "re-enabled -> limit 70" "$(wait_snap limit 70 6)" 70
+ck "Vietmap limit back -> 70" "$(wait_snap limit 70 6)" 70
 
-# doi sang source khac (hkt): NAV van duoc day, LIMIT thi khong (khong che limit splim)
-curl -s -o /dev/null -X PUT -d 'source=hkt' http://127.0.0.1:$UCP/settings
+# source=hkt va fallback=0: Vietmap van uu tien cao nhat (limit BLE van duoc day)
+curl -s -o /dev/null -X PUT -d 'source=hkt&fallback=0' http://127.0.0.1:$UCP/settings
 udp_for "VMHUD1 link=1 lim=70 cam=100000 spd=0 icon=254 ndist=300 st=Le Loi" 8
-ck "source=hkt -> limit owner none" "$(wait_snap limit_owner none 8)" none
+ck "source=hkt -> limit owner vietmap" "$(wait_snap limit_owner vietmap 8)" vietmap
+ck "source=hkt -> limit 70" "$(snap limit)" 70
 ck "source=hkt -> nav owner vietmap" "$(wait_snap nav_owner vietmap 8)" vietmap
 ck "source=hkt -> street" "$(snap street)" "Le Loi"
-ck "source=hkt -> vietmap limit not published" "$(snap limit)" 0
-# splim (drive_assist gia) dat limit 55: hien, nav van la vietmap
+ck "health fallback=0" "$(hl fallback)" 0
+# splim (drive_assist gia) dat limit 55: Vietmap 70 van thang
 curl -s -o /dev/null -X POST -d 'source=splim' http://127.0.0.1:$NHP/hud/active
 curl -s -o /dev/null -X PUT -d 'source=splim&limit=55' http://127.0.0.1:$NHP/hud/data
 udp_for "VMHUD1 link=1 lim=70 cam=100000 spd=0 icon=254 ndist=300 st=Le Loi" 4
-ck "hkt: splim limit shown" "$(wait_snap limit 55 4)" 55
-ck "hkt: limit owner splim" "$(snap limit_owner)" splim
-ck "hkt: nav owner still vietmap" "$(snap nav_owner)" vietmap
-# demo khong ap dung khi source != vietmap
+ck "vietmap 70 beats splim 55" "$(snap limit)" 70
+ck "limit owner stays vietmap" "$(snap limit_owner)" vietmap
+# Vietmap khong con limit (lim=0 -> clear=limit, khong publish limit=0) -> splim 55 hien, nav van vietmap
+udp_for "VMHUD1 link=1 lim=0 cam=100000 spd=0 icon=254 ndist=300 st=Le Loi" 8
+ck "vietmap lim=0 -> splim limit shown" "$(wait_snap limit 55 6)" 55
+ck "vietmap lim=0 -> limit owner splim" "$(snap limit_owner)" splim
+ck "vietmap lim=0 -> nav owner still vietmap" "$(snap nav_owner)" vietmap
+# Vietmap co lai limit -> thang lai
+udp_for "VMHUD1 link=1 lim=65 cam=100000 spd=0 icon=254 ndist=300 st=Le Loi" 6
+ck "vietmap 65 back on top" "$(wait_snap limit 65 6)" 65
+# demo ap dung bat ke source
 curl -s -o /dev/null -X PUT -d 'alert=4' http://127.0.0.1:$UCP/speedalert
-udp_for "VMHUD1 link=1 lim=70 st=Le Loi" 4
-ck "hkt + demo: limit stays splim 55" "$(snap limit)" 55
+udp_for "VMHUD1 link=1 lim=70 st=Le Loi" 6
+ck "hkt + demo: limit 10" "$(wait_snap limit 10 6)" 10
 curl -s -o /dev/null -X PUT -d 'alert=1' http://127.0.0.1:$UCP/speedalert
-# Speed data = Off (enabled=0): nav van hien
-curl -s -o /dev/null -X PUT -d 'enabled=0' http://127.0.0.1:$UCP/settings
-udp_for "VMHUD1 link=1 lim=70 icon=254 ndist=300 st=Le Loi" 6
-ck "enabled=0 -> nav owner vietmap" "$(wait_snap nav_owner vietmap 6)" vietmap
-curl -s -o /dev/null -X PUT -d 'enabled=1' http://127.0.0.1:$UCP/settings
+curl -s -o /dev/null -X PUT -d 'fallback=1' http://127.0.0.1:$UCP/settings
+# H50 lanes cua Vietmap luon duoc day (khong cong nao)
+udp_for "VMHUD1 link=1 lim=70 icon=32 ndist=300 lanes=00000606050a000000 st=Le Loi" 6
+ck "H50 lanes owner vietmap" "$(wait_snap lanes_owner vietmap 6)" vietmap
 # link=0 -> nav ve none
 udp_for "VMHUD1 link=0 lim=0" 6
 ck "link=0 -> nav owner none" "$(wait_snap nav_owner none 6)" none

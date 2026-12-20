@@ -11,7 +11,7 @@ extern "C" {
 
 typedef struct {
     long        epoch;       /* time(NULL) giây */
-    const char *src;         /* "waze"/"hkt"/"vietmap" */
+    const char *src;         /* "waze"/"hkt" */
     double      lat, lon;    /* vị trí hiện tại (độ) */
     int         hdg;         /* hướng đi (độ), -1 nếu không tin cậy */
     unsigned    seg;         /* gid speed segment đang match (0 = không) */

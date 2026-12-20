@@ -59,7 +59,7 @@ struct State {
 };
 
 void init(State *st, long long lease_ms);
-// Uu tien: nav carplay>vietmap>lane (chu phai ACTIVE va co nav), limit vietmap>splim (ACTIVE va da ghi limit),
+// Uu tien: nav carplay>vietmap>lane (chu phai ACTIVE va co nav), limit vietmap>splim (ACTIVE va limit != 0; limit 0 = khong co du lieu, nguon ke tiep duoc dung),
 // lanes: vietmap H50 > lane (raw hint + decision here). Decision: winning nav carplay/vietmap with an icon = guidance
 // -> lane_marks_for(man, mdist); else idle rule (+ lane source idle nav frame when no carplay/vietmap nav).
 void resolve(const State &st, Frame *f);

@@ -14,8 +14,7 @@
 // Spawn the engine thread. Never blocks (all I/O happens on the thread). Idempotent.
 void splim_engine_start(void);
 
-// True once a valid speed index was opened (engine owns the sign from then on), or when
-// enabled && source=vietmap. False -> engine idle, no limit shown.
+// True once a valid speed index was opened. False -> engine idle, no splim limit.
 bool splim_engine_present(void);
 
 // Current limit to paint in km/h: 0 if disabled / no fix / stale (> 8 s) / outside 5..200.
@@ -23,16 +22,14 @@ bool splim_engine_present(void);
 uint16_t splim_engine_limit(void);
 
 // Lane hint published by the engine (node ahead with lane data, matching heading).
-// Returns true (and fills *out) only if fresh (<= 3 s), the "lanes" setting is on and the idx loaded.
+// Returns true (and fills *out) only if fresh (<= 3 s), and the lane idx loaded (the fallback gate is in da_client).
 bool lane_engine_get(LaneHint *out);
 
-// Settings (atomics): autostreet 0|1|2, lanes 0|1.
+// Settings (atomics): autostreet 0|1|2.
 int splim_engine_autostreet(void);
-int splim_engine_lanes_mode(void);
-// Speed source (SPLIM_SRC_*): vietmap = the .so owns the limit, drive_assist must not activate `splim`.
-int splim_engine_source(void);
-// Settings: enabled flag.
-int splim_engine_enabled(void);
+// Settings: speed fallback (1 = splim limit shown when Vietmap has none) and the Demo 10 km/h flag.
+int splim_engine_fallback(void);
+bool splim_engine_alertdemo(void);
 
 // Health text for GET /health (k=v;k=v, NUL-terminated, <= cap-1 bytes).
 void splim_engine_health(char *buf, size_t cap);

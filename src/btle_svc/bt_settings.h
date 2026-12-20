@@ -10,10 +10,9 @@
 // Idempotent, never blocks (spawns threads).
 void settings_client_start(void);
 
-// enabled && source==vietmap
-bool settings_vietmap_active(void);
+// Vietmap really is the active HUD source right now (nav or limit or lanes being pushed); shown as /health vietmap_active.
+void settings_set_vm_active(bool on);
 // usercfg `alertdemo` (HUD speed-alert demo: 10 km/h)
 bool settings_alertdemo(void);
-bool settings_lanes_enabled(void);
 
 #endif

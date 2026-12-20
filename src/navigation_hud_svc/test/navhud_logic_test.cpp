@@ -66,6 +66,32 @@ static void test_vietmap_nav_only()
     CK(f.limit_owner == nh::S_SPLIM && f.limit == 50);
 }
 
+static void test_limit_priority()
+{
+    // limit: vietmap > splim; limit 0 = no data (does not own the limit); vietmap gone -> splim; none -> 0
+    nh::State s; nh::init(&s, 10000);
+    nh::Frame f;
+    CK(call(&s, "POST", "/hud/active", "source=splim", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=splim&limit=60", 0) == 200);
+    CK(call(&s, "POST", "/hud/active", "source=vietmap", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&limit=40", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.limit_owner == nh::S_VIETMAP && f.limit == 40);              // vietmap 40 beats splim 60
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&limit=0", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.limit_owner == nh::S_SPLIM && f.limit == 60);                // vietmap 0 -> splim 60
+    CK(call(&s, "POST", "/hud/deactive", "source=vietmap", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.limit_owner == nh::S_SPLIM && f.limit == 60);                // vietmap gone -> splim
+    CK(call(&s, "PUT", "/hud/data", "source=splim&limit=0", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.limit_owner == nh::S_NONE && f.limit == 0);                  // both none -> 0, nobody owns it
+    CK(call(&s, "POST", "/hud/active", "source=vietmap", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&limit=0", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.limit_owner == nh::S_NONE && f.limit == 0);                  // vietmap 0 + splim 0
+}
+
 static void test_merge()
 {
     nh::State s; nh::init(&s, 10000);
@@ -463,7 +489,7 @@ static void test_lane_h50()
 
 int main()
 {
-    test_http(); test_merge(); test_vietmap_nav_only(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status(); test_lane_decide(); test_lane_resolve(); test_lane_h50();
+    test_http(); test_merge(); test_vietmap_nav_only(); test_limit_priority(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status(); test_lane_decide(); test_lane_resolve(); test_lane_h50();
     printf("navhud_logic_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

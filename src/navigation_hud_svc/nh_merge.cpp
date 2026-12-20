@@ -96,7 +96,7 @@ void resolve(const State &st, Frame *f)
     static const int limp[2] = { S_VIETMAP, S_SPLIM };
     for (int i = 0; i < 2; i++) {
         const SrcData &d = st.s[limp[i]];
-        if (d.active && d.has_limit) { f->limit = d.limit; f->limit_owner = limp[i]; break; }
+        if (d.active && d.has_limit && d.limit != 0) { f->limit = d.limit; f->limit_owner = limp[i]; break; }
     }
     const SrcData &vm = st.s[S_VIETMAP];
     if (vm.active && h50_lanes(vm, guide, f)) {

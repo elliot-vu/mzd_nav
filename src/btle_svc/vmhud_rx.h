@@ -4,7 +4,7 @@
 // one-line UDP datagrams to 127.0.0.1:47654:
 //   VMHUD1 link=1 lim=50 cam=100000 spd=0 icon=254 ndist=300 lanes=00000606050a000000 st=<street>
 //   VMHUD1 link=0 lim=0
-// btle_svc always binds the port (link state for /health); only publishes to the HUD while enabled && source=vietmap.
+// btle_svc always binds the port (link state for /health); the limit/lanes/nav are always published to the HUD (independent of the secondary-source settings).
 
 #ifndef BTLE_VMHUD_RX_H
 #define BTLE_VMHUD_RX_H

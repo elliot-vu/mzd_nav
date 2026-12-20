@@ -17,14 +17,14 @@ namespace hudlogic {
 void vm_map_h50_icon(int icon, uint32_t *ev, uint32_t *side, int32_t *angle);
 bool vm_build_snap(const VmhudNav &vn, NaviSnapshot *out);
 
-// Push plan for source `vietmap`: NAV is independent of the speed source; the LIMIT only when limit_gate
-// (enabled && source=vietmap). demo (alertdemo) overrides the BLE limit only when limit_gate.
+// Push plan for source `vietmap`: NAV and the LIMIT are independent of the settings (the secondary-source settings only concern splim/lane).
+// demo (alertdemo) overrides the BLE limit with 10. A limit of 0 (none/stale) is never published (clear=limit).
 struct VmPlan {
-    bool     want;        // source must be active (nav present, or gated limit != 0)
-    bool     send_limit;  // true -> "&limit=N"; false -> "&clear=limit" (never publish an empty limit: it would hide splim)
+    bool     want;        // source must be active (nav present, or limit != 0)
+    bool     send_limit;  // true -> "&limit=N" (N > 0); false -> "&clear=limit" (never publish limit=0)
     unsigned limit;
 };
-VmPlan vm_plan(bool nav_ok, bool limit_gate, bool demo, int ble_limit);
+VmPlan vm_plan(bool nav_ok, bool demo, int ble_limit);
 std::string vm_limit_part(const VmPlan &p);
 
 } // namespace hudlogic

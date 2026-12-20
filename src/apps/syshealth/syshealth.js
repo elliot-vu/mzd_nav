@@ -180,11 +180,11 @@
             o.status = num(m.so_session) ? 'Session on' : (num(m.so_up) ? 'Idle' : 'Not loaded');
             o.sub = (m.so_road || '') || (has(m.so_nav_age_ms) ? 'Data ' + fmtMs(m.so_nav_age_ms) : '');
         } else if (n === 'usercfg') {
-            o.icon = 'gear'; var src = num(m.enabled) ? String(m.source || '-').toLowerCase() : 'off', bc = { waze: ['#5ac8fa', '#17323d'], vietmap: ['#6ea8ff', '#1b2a42'], hkt: ['#b39ddb', '#2a2438'], off: ['#9aa0a6', '#25282c'] };
-            o.vis = rr(H * 0.4, '<span class="sh-badge" style="background:' + (bc[src] || bc.off)[1] + ';color:' + (bc[src] || bc.off)[0] + ';font-size:' + (src === 'vietmap' ? 20 * k : 26 * k) + 'px;height:' + (44 * k) + 'px;line-height:' + (44 * k) + 'px">' + esc(src.toUpperCase()) + '</span>')
-                + rr(H * 0.2, '<span class="sh-chip' + (num(m.lanes) ? ' on' : '') + '">' + chipIcon('road', num(m.lanes)) + 'Lanes</span>')
+            o.icon = 'gear'; var src = String(m.source || '-').toLowerCase(), bc = { waze: ['#5ac8fa', '#17323d'], hkt: ['#b39ddb', '#2a2438'] }, bs = bc[src] || ['#9aa0a6', '#25282c'];
+            o.vis = rr(H * 0.4, '<span class="sh-badge" style="background:' + bs[1] + ';color:' + bs[0] + ';font-size:' + (26 * k) + 'px;height:' + (44 * k) + 'px;line-height:' + (44 * k) + 'px">' + esc(src.toUpperCase()) + '</span>')
+                + rr(H * 0.2, '<span class="sh-chip' + (num(m.fallback) ? ' on' : '') + '">' + chipIcon('road', num(m.fallback)) + 'Secondary: ' + yn(m.fallback) + '</span>')
                 + rr(H * 0.2, '<span class="sh-chip' + (num(m.alert) > 1 ? ' on' : '') + '">' + chipIcon('ack', num(m.alert) > 1) + 'Alert: ' + esc(alertLabel(m)) + (num(m.alertfailed) ? ' (unchanged)' : '') + '</span>');
-            o.num = num(m.enabled) ? 'ON' : 'OFF'; o.status = 'Speed data'; o.sub = num(m.autostreet) ? 'Auto street ' + m.autostreet : 'Auto street off';
+            o.num = srcName(m.source).toUpperCase(); o.status = 'Secondary source'; o.sub = num(m.autostreet) ? 'Auto street ' + m.autostreet : 'Auto street off';
         } else if (n === 'btle_shim') {
             o.icon = 'chip'; up = num(s.lib_loaded);
             o.vis = rr(H, icon('chip', 82 * k, up ? '#3fb950' : '#f85149', 1.7));
@@ -265,8 +265,18 @@
         return L[a] || '\u2014';
     }
     function chip(t, tone) { return '<span class="sh-cp ' + (tone || '') + '">' + esc(t) + '</span>'; }
-    function srcName(v) { var t = String(v || '').toLowerCase(); return t === 'hkt' ? 'HKT' : t === 'waze' ? 'Waze' : t === 'vietmap' ? 'Vietmap' : t ? t.charAt(0).toUpperCase() + t.substr(1) : '-'; }
+    function srcName(v) { var t = String(v || '').toLowerCase(); return t === 'hkt' ? 'HKT' : t === 'waze' ? 'Waze' : t ? t.charAt(0).toUpperCase() + t.substr(1) : '-'; }
     function ownerName(v) { return v ? srcName(v) : 'None'; }
+    /* Secondary (splim) limit: matched value is always live; shown only when navhud picked it */
+    function secState(m) {
+        var l = services(), i, ow = '';
+        for (i = 0; i < l.length; i++) { if (l[i].name === 'navigation_hud_svc' && l[i].mode) { ow = String(l[i].mode.limit_owner || ''); } }
+        if (!(num(has(m.limit) ? m.limit : m.match_val) > 0)) { return 'no data'; }
+        if (has(m.fallback) && !num(m.fallback)) { return 'secondary source disabled'; }
+        if (ow === 'vietmap') { return 'hidden by Vietmap'; }
+        if (ow === 'splim') { return 'shown'; }
+        return 'no data';
+    }
     function ago(ms) { var t = fmtMs(ms); return t === '-' ? '-' : t + ' ago'; }
     function agoS(v) { var t = fmtS(v); return t === '-' ? '-' : t + ' ago'; }
     function rowsFor(s) {
@@ -294,6 +304,8 @@
             if (def('lane_age_ms')) { row('clock', 'Lane guide', esc(ago(m.lane_age_ms)), ['lane_age_ms']); }
         } else if (n === 'drive_assist_svc') {
             row('car', 'Matched limit', function () { return sign(has(m.limit) ? m.limit : m.match_val, 32); }, ['limit', 'match_val']);
+            row('sw', 'Secondary limit', esc(secState(m)), []);
+            if (def('way') && num(m.way) > 0) { row('road', 'Matched way', esc(String(m.way)), ['way']); }
             if (def('speed_kmh')) { row('car', 'Speed', esc(m.speed_kmh + ' km/h'), ['speed_kmh']); }
             if (def('heading')) { row('nav', 'Heading', esc(m.heading + '\u00b0'), ['heading']); }
             row('gps', 'GPS fix', num(m.fix_age_s) < 3 && num(m.fix_age_s) >= 0 ? chip('Fix ' + m.fix_age_s + ' s', 'green') : chip(num(m.fix_age_s) < 0 ? 'No fix' : 'Stale ' + m.fix_age_s + ' s', 'red'), ['fix_age_s']);
@@ -303,7 +315,8 @@
             if (lanes.length) { row('gps', 'Lane node in', esc(fmtM(m.lane_dist_m)), ['lane_dist_m']); }
             if (def('autostreet')) { row('sw', 'HUD layout', esc(m.autostreet), ['autostreet']); }
             sec('Data');
-            row('sw', 'Speed data', esc(srcName(m.source)), ['source']);
+            row('sw', 'Secondary source', esc(srcName(m.source)), ['source']);
+            if (def('fallback')) { row('sw', 'Secondary source enabled', chip(yn(m.fallback), num(m.fallback) ? 'green' : ''), ['fallback']); }
             if (def('idx')) { row('chip', 'Map file', esc(m.idx), ['idx']); }
         } else if (n === 'btle_svc') {
             row('bt', 'Link', num(m.link) ? chip('Connected', 'green') : chip('Down', 'red'), ['link']);
@@ -327,8 +340,8 @@
             if (def('so_puts_ok')) { row('ack', 'Frames sent', esc(String(m.so_puts_ok)), ['so_puts_ok']); }
             if (def('so_puts_fail')) { row('restart', 'Send failures', num(m.so_puts_fail) ? chip(String(m.so_puts_fail), 'red') : chip('0', 'green'), ['so_puts_fail']); }
         } else if (n === 'usercfg') {
-            row('sw', 'Speed data', num(m.enabled) ? chip(srcName(m.source), 'green') : chip('Off', ''), ['enabled', 'source']);
-            row('road', 'Lane guide', num(m.lanes) ? chip('On', 'green') : chip('Off', ''), ['lanes']);
+            row('sw', 'Secondary source', chip(srcName(m.source), 'green'), ['source']);
+            row('sw', 'Secondary source enabled', chip(yn(m.fallback), num(m.fallback) ? 'green' : ''), ['fallback']);
             row('sw', 'Auto street', num(m.autostreet) ? chip('Mode ' + m.autostreet, 'green') : chip('Off', ''), ['autostreet']);
             row('ack', 'Speed alert', num(m.alert) >= 1 && num(m.alert) <= 4 ? chip(alertLabel(m), num(m.alert) > 1 ? 'green' : '') : chip('\u2014', ''), ['alert']);
             if (num(m.alertfailed)) { row('logs', 'Alert read', chip('unchanged', 'yellow'), ['alertfailed']); }
@@ -669,5 +682,5 @@
         if (root.parentNode) { root.parentNode.removeChild(root); }
         root = null; showLog = false;
     }
-    window.SysHealth = { open: open, close: close, _errs: ERRS, _t: { model: model, alertLabel: alertLabel, navDist: navDist, cpDist: cpDist, setActive: setActive, fail: function (n) { failName = n; },  laneGlyph: laneGlyph, sign: sign, layout: layout, clampPx: clampPx, reveal: reveal, key: key, pStart: pStart, pMove: pMove, pEnd: pEnd, st: function () { return { view: view, focus: focus, off: off, drow: drow, dpx: dpx, dzone: dzone, dfocus: dfocus, total: D ? D.total : 0 }; } } };
+    window.SysHealth = { open: open, close: close, _errs: ERRS, _t: { rowsFor: rowsFor, model: model, alertLabel: alertLabel, navDist: navDist, cpDist: cpDist, setActive: setActive, fail: function (n) { failName = n; },  laneGlyph: laneGlyph, sign: sign, layout: layout, clampPx: clampPx, reveal: reveal, key: key, pStart: pStart, pMove: pMove, pEnd: pEnd, st: function () { return { view: view, focus: focus, off: off, drow: drow, dpx: dpx, dzone: dzone, dfocus: dfocus, total: D ? D.total : 0 }; } } };
 }());

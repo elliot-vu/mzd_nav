@@ -23,12 +23,12 @@
 
 ## 3. Runtime (thread engine, mỗi fix GPS)
 
-a. `splim_match` trên idx speed của `gate_speed_src(source)` (waze→waze, hkt→hkt, vietmap→hkt) → trả `(value, mode, way=gid khớp)`. Map-match không gian theo lưới ô + hysteresis dính segment.
+a. `splim_match` trên idx speed của `source` (waze→waze, hkt→hkt) → trả `(value, mode, way=gid khớp)`. Map-match không gian theo lưới ô + hysteresis dính segment.
 
 b. Nếu có way khớp và hướng đáng tin (có course và tốc độ ≥ ngưỡng): `lane_lookup_way(way, lat, lon, heading)` — binary search way → thử cả `fwd_node` và `rev_node`, chọn node nằm PHÍA TRƯỚC trong tầm và cùng hướng đi; node ngược chiều nằm sau bị loại (nên không cần cờ chiều). Trả hint `{lane_count, dirs, distance_m}`.
 
 c. Publish:
-   - Speed: waze/hkt đẩy value của matcher lên HUD; vietmap KHÔNG đẩy (BLE `vmhud_rx` trong `btle_svc` sở hữu giá trị), matcher chỉ để lấy way gate làn.
+   - Speed: value của matcher đẩy lên `splim` khi `limit != 0 && (fallback || alertdemo)`; navigation_hud_svc luôn ưu tiên limit Vietmap (BLE, `btle_svc`) hơn splim, Vietmap limit 0/mất → splim (nếu fallback=1). Matcher luôn chạy để lấy way gate làn; `fallback=0` chỉ ngừng activate `splim`/`lane` sang navhud.
    - Lane hint publish qua slot có mutex; stale > 3 s → ẩn. `hud_send` gửi `SetRecommLaneReq` (D-Bus thô) ngay sau Msg2; mất hint/Off → gửi 0 làn.
    - Ẩn/hiện biển: chỉ hiện khi 5 ≤ limit ≤ 200; giá trị cũ > 8 s → ẩn.
 
@@ -38,7 +38,8 @@ c. Publish:
 |---|---|---|---|
 | waze | `vn_speed_waze.idx` | `vn_lanes_waze.idx` | matcher |
 | hkt | `vn_speed_hkt.idx` | `vn_lanes_hkt.idx` | matcher |
-| vietmap | `vn_speed_hkt.idx` (CHỈ để lấy way gate làn) | `vn_lanes_hkt.idx` | BLE Vietmap |
+
+Vietmap (BLE) không phải `source`: luôn ưu tiên cao nhất cho limit/làn; `fallback=1` cho phép splim thay khi Vietmap không có limit.
 
 gid riêng theo từng nguồn → bản lanes PHẢI cùng lần build với idx speed dùng để match.
 
@@ -59,14 +60,14 @@ Công cụ kiểm trên máy dev: `build/splimd_host <speed.idx> --lanes-track <
 - 1 dòng mỗi sự kiện (đổi segment speed khớp, đổi nút làn, hoặc có/mất làn phía trước):
 
 ```
-t=<epoch> src=<waze|hkt|vietmap> pos=<lat>,<lon> hdg=<độ, -1 nếu không tin cậy> seg=<gid speed đang khớp> lim=<km/h> mode=<0/1/2> ahead=none
+t=<epoch> src=<waze|hkt> pos=<lat>,<lon> hdg=<độ, -1 nếu không tin cậy> seg=<gid speed đang khớp> lim=<km/h> mode=<0/1/2> ahead=none
 t=... mode=<..> ahead=lane dist=<m> seg300=<gid speed tại nút> node=<idx> npos=<lat>,<lon> nbrg=<hướng vào nút> lanes=<n> dirs=<bitmask từng làn, phân tách ':'>
 ```
 
 - `seg` = way đang khớp; `seg300` = way speed tại nút làn phía trước (so với `seg` để thấy cổng 300 m nối đúng); `dist` = khoảng cách tới nút.
 - `dirs` cộng dồn bit: 1 thẳng, 2 trái, 4 phải, 8 chếch trái, 16 chếch phải, 32 quay đầu, 64 gắt trái, 128 gắt phải (vd 5 = thẳng+phải).
 - Thu log: menu USB **Save Logs** chép `lane_match.log` và `lane_match.log.1` (nếu có) vào `logs/`.
-- Tái tạo cùng định dạng trên máy dev (không xoay file): `build/splimd_host <speed.idx> --lanes-track <lanes.idx> --src <waze|hkt|vietmap> --lane-log <file> --stdin < track.nmea`.
+- Tái tạo cùng định dạng trên máy dev (không xoay file): `build/splimd_host <speed.idx> --lanes-track <lanes.idx> --src <waze|hkt> --lane-log <file> --stdin < track.nmea`.
 
 ## Giữ nút làn (lane hold)
 
@@ -83,7 +84,7 @@ Bảo vệ đường song song: lúc lookup thành công engine nhớ các way c
 - Reset (`RESET`, đi thẳng raw): fix đầu, gap >3 s, lệch >50 m kéo dài >=3 s. Tốc độ <1 m/s: pass-through raw.
 - `fl` trong log là hex của các cờ: 01 REJ_BACK, 02 LAT_LIMIT, 04 HDG_HOLD, 08 SNAP, 10 RESET, 20 REJ_FWD.
 
-**lane_loss.log** (luôn bật; `src/core/lane_loss.c`): mỗi fix mới (khi lanes bật) vào vòng đệm 20 ô. Sự kiện mất làn: `EVENT t=<epoch> ms=<ms> reason=<chain|offchain|none> node=<n> way=<gid>` rồi 20 dòng vòng đệm, sau đó mỗi fix ghi tiếp tới 15 s (`END`) hoặc khi lấy lại làn (`REACQ t= ms= node=`). Sự kiện mới khi đang ghi bị bỏ qua. Dòng fix:
+**lane_loss.log** (luôn bật; `src/core/lane_loss.c`): mỗi fix mới (luôn bật) vào vòng đệm 20 ô. Sự kiện mất làn: `EVENT t=<epoch> ms=<ms> reason=<chain|offchain|none> node=<n> way=<gid>` rồi 20 dòng vòng đệm, sau đó mỗi fix ghi tiếp tới 15 s (`END`) hoặc khi lấy lại làn (`REACQ t= ms= node=`). Sự kiện mới khi đang ghi bị bỏ qua. Dòng fix:
 `F ms=<monotonic ms> raw=<lat>,<lon> spd=<m/s> crs=<deg|-1> flt=<lat>,<lon> fcrs=<deg> fl=<hex> trust=<0|1> mway=<gid> res=<ok|hold|none> node=<n> dist=<m>`
 Replay: `python3 -I tools/lane_loss_to_nmea.py <log> --event N` in `$GPRMC` (giá trị raw, giờ RMC = ms) cho `splimd_host <speed.idx> --lanes-track <lanes.idx> --stdin` (thêm `--nofilter` để so sánh).
 

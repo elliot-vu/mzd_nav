@@ -19,19 +19,18 @@
 namespace {
 
 std::atomic<bool> g_started(false);
-std::atomic<int>  g_uc_enabled(1);
-std::atomic<int>  g_source(0);
+static std::atomic<int> g_vm_active(0);
+std::atomic<int>  g_source(SPLIM_SRC_HKT);
+std::atomic<int>  g_fallback(1);
 std::atomic<int>  g_demo(0);
-std::atomic<int>  g_lanes(1);
 
 void apply(const UcSettings *u)
 {
-    if (g_uc_enabled.load() != u->cfg.enabled || g_source.load() != u->cfg.source)
-        LOGI("settings changed enabled=%d source=%s", u->cfg.enabled, splim_source_name(u->cfg.source));
-    g_uc_enabled.store(u->cfg.enabled);
+    if (g_source.load() != u->cfg.source)
+        LOGI("settings changed source=%s", splim_source_name(u->cfg.source));
     g_source.store(u->cfg.source);
+    g_fallback.store(u->cfg.fallback != 0);
     g_demo.store(u->alertdemo != 0);
-    g_lanes.store(u->cfg.lanes != 0);
 }
 
 void ulog(char lvl, const char *msg)
@@ -47,9 +46,9 @@ std::atomic<long> g_start_ms(0);
 void health(char *buf, size_t cap)
 {
     long st = g_start_ms.load();
-    snprintf(buf, cap, "svc=btle_svc;pid=%d;uptime_s=%ld;enabled=%d;source=%s;vietmap_active=%d;ble_age_s=%d;limit=%d;demo=%d",
-             (int)getpid(), st ? (splim_now_ms() - st) / 1000 : 0, g_uc_enabled.load(), splim_source_name(g_source.load()),
-             settings_vietmap_active() ? 1 : 0, vmhud_rx_age_s(), vmhud_rx_limit(), g_demo.load() ? 1 : 0);
+    snprintf(buf, cap, "svc=btle_svc;pid=%d;uptime_s=%ld;source=%s;fallback=%d;vietmap_active=%d;ble_age_s=%d;limit=%d;demo=%d",
+             (int)getpid(), st ? (splim_now_ms() - st) / 1000 : 0, splim_source_name(g_source.load()), g_fallback.load(),
+             g_vm_active.load(), vmhud_rx_age_s(), vmhud_rx_limit(), g_demo.load() ? 1 : 0);
     vmhud_rx_health(buf, cap);
 }
 
@@ -59,7 +58,7 @@ void *init_main(void *)
     const char *via = "usercfg";
     uc_client_fetch(&u, &via);
     apply(&u);
-    LOGI("settings (%s) enabled=%d source=%s demo=%d", via, u.cfg.enabled, splim_source_name(u.cfg.source), u.alertdemo);
+    LOGI("settings (%s) source=%s demo=%d", via, splim_source_name(u.cfg.source), u.alertdemo);
     uc_client_set_health(health);
     uc_client_listen(BT_CB_PORT, apply, ulog);
     return nullptr;
@@ -77,10 +76,6 @@ void settings_client_start(void)
     else { g_started.store(false); LOGE("settings: cannot start client thread"); }
 }
 
-bool settings_vietmap_active(void)
-{
-    return g_uc_enabled.load() != 0 && g_source.load() == SPLIM_SRC_VIETMAP;
-}
+void settings_set_vm_active(bool on) { g_vm_active.store(on ? 1 : 0); }
 
 bool settings_alertdemo(void) { return g_demo.load() != 0; }
-bool settings_lanes_enabled(void) { return g_lanes.load() != 0; }

@@ -1,6 +1,6 @@
 /* Installer page: 800x480, old WebKit (no grid/flex/css vars). Same visual language as the System Health app. */
 html,body{margin:0;padding:0;width:800px;height:480px;overflow:hidden;background:#0a0b0d}
-#iu{position:absolute;left:0;top:0;width:800px;height:480px;background:#0e1013;color:#e6e6e6;font-family:Arial,Helvetica,sans-serif;font-size:14px;overflow:hidden}
+#iu{position:absolute;left:0;top:0;width:800px;height:480px;background:#0e1013;color:#e6e6e6;font-family:Tipperary,Arial,Helvetica,sans-serif;font-size:14px;overflow:hidden}
 #iu *{-webkit-box-sizing:border-box;box-sizing:border-box}
 .iu-title{position:absolute;left:0;top:0;right:0;height:56px;line-height:56px;padding:0 20px;border-bottom:1px solid #1c1e21;white-space:nowrap}
 .iu-logo{display:inline-block;width:12px;height:12px;background:#4cd27a;margin-right:12px}

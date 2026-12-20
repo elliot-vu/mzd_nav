@@ -17,23 +17,21 @@
 #define SPLIM_BLINK_OFF_MS      1000
 #define SPLIM_CHAIN_GRACE_MS    6000    // chain-miss grace of a lane hold (slow/stopped hold: no limit)
 
-// splim_engine_present(): idx opened, or enabled && source==vietmap.
-bool splim_present(bool idx_opened, bool enabled, int source);
-// Engine fully disabled (sign + lanes both off).
-bool splim_fully_disabled(bool enabled, int lanes);
+// Should drive_assist push the engine limit as source `splim`? limit != 0 && (fallback || alertdemo).
+// The engine always matches/detects; fallback=0 only stops the push (Vietmap still owns the limit when it has one;
+// with fallback=1 splim is pushed even then and navigation_hud_svc hides it by priority).
+bool splim_activate_splim(int limit, bool fallback, bool alertdemo);
 
 // Matcher result -> shown value: NONE -> 0, STEADY -> val, BLINK -> val for 5 s then 0 for 1 s.
 int  splim_blink_out(int mode, int val, long now_ms);
 // Last fix older than 5 s (strictly greater).
 bool splim_fix_lost(bool have_fix, long now_ms, long last_fix_ms);
 
-// Source -> idx selection. vietmap matches on the HKT pair for lane gating only.
-int         splim_gate_src(int src);
-const char *splim_speed_idx_path(int src);   // after gate: hkt -> hkt idx, anything else -> waze idx
-const char *splim_lane_idx_path(int src);    // hkt/vietmap -> lanes_hkt, else lanes_waze
-// Does the matcher's speed get published? waze/hkt: yes when idx present (value = enabled ? out : 0).
-// vietmap: matcher never publishes; only a 0 when disabled. Returns 1 if publish *val.
-int  splim_publish_decision(int source, bool enabled, bool have_ix, int out, int *val);
+// Source (waze|hkt) -> idx selection (lanes follow the speed source: same gid space).
+const char *splim_speed_idx_path(int src);   // hkt -> hkt idx, anything else -> waze idx
+const char *splim_lane_idx_path(int src);    // hkt -> lanes_hkt, else lanes_waze
+// Does the matcher's speed get published? Yes when the idx is present (value = out). Returns 1 if publish *val.
+int  splim_publish_decision(bool have_ix, int out, int *val);
 
 // Lane hint reader freshness (<= 3 s, wrap-safe) and publish condition.
 bool splim_lane_hint_fresh(bool have, uint32_t ts10, long now_ms);

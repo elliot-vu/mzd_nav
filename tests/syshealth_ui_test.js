@@ -49,9 +49,9 @@ Object.defineProperty(Node.prototype, 'innerHTML', {
 var doc = { createElement: function (t) { return new Node(t); }, createTextNode: function (t) { return { nodeType: 3, text: t, style: {}, childNodes: [] }; }, getElementById: function () { return null; }, body: new Node('body'), head: new Node('head'), documentElement: new Node('html') };
 
 var SVCS = [
-    { name: 'usercfg', label: 'usercfg', running: true, pid: 1, uptime_s: 100, rss_kb: 300, instances: 1, state: 'ok', color: 'green', restarts: 0, since_restart_s: -1, restart_hold: false, crash: 0, note: '', restartable: true, probe: 'ok', lib_loaded: 0, mode: { enabled: 1, source: 'hkt', lanes: 1, autostreet: 0, alertdemo: 0 }, last: '' },
+    { name: 'usercfg', label: 'usercfg', running: true, pid: 1, uptime_s: 100, rss_kb: 300, instances: 1, state: 'ok', color: 'green', restarts: 0, since_restart_s: -1, restart_hold: false, crash: 0, note: '', restartable: true, probe: 'ok', lib_loaded: 0, mode: { source: 'hkt', fallback: 1, autostreet: 0, alertdemo: 0 }, last: '' },
     { name: 'navigation_hud_svc', label: 'Navigation HUD', running: true, uptime_s: 90, rss_kb: 900, instances: 1, state: 'ok', color: 'green', restarts: 0, restartable: true, probe: 'ok', mode: { nav_owner: 'none', limit_owner: 'none', lanes_owner: 'none', active: '', turn_event: 0, lanes: '0000', limit: 0, snapshot_ok: 1 } },
-    { name: 'drive_assist_svc', label: 'Drive assist', running: true, uptime_s: 90, rss_kb: 900, instances: 1, state: 'ok', color: 'green', restarts: 0, restartable: true, probe: 'ok', mode: { source: 'hkt', fix_age_s: 2, limit: 50, lane_count: 0, speed_idx: 1 } },
+    { name: 'drive_assist_svc', label: 'Drive assist', running: true, uptime_s: 90, rss_kb: 900, instances: 1, state: 'ok', color: 'green', restarts: 0, restartable: true, probe: 'ok', mode: { source: 'hkt', fallback: 1, fix_age_s: 2, limit: 50, match_val: 50, way: 7, lane_count: 0, speed_idx: 1 } },
     { name: 'btle_svc', label: 'BLE', running: true, state: 'warn', color: 'yellow', restarts: 1, since_restart_s: 20, restartable: true, probe: 'ok', mode: { link: 0 } },
     { name: 'carplay', label: 'CarPlay (jciCARPLAY)', running: false, state: 'down', color: 'red', note: 'jciCARPLAY not running', restartable: false, mode: {} },
     { name: 'btle_shim', label: 'BLE shim (bds)', running: true, state: 'ok', color: 'green', lib_loaded: 1, crash: 0, mode: {} },
@@ -330,6 +330,37 @@ if (rl.mousedown) {
     var L = ['\u2014', 'Off', 'Visual', 'Audio & Visual', 'Demo 10 km/h'], i;
     for (i = 0; i < 5; i++) { ck(T.alertLabel({ alert: String(i) }) === L[i], 'alertLabel ' + i); }
     ck(T.alertLabel({}) === '\u2014' && T.alertLabel({ alert: '9' }) === '\u2014', 'alertLabel unknown');
+}());
+/* Secondary source / Secondary source enabled / secondary limit state */
+(function () {
+    function rowsOf(daMode, owner) {
+        SVCS[1].mode.limit_owner = owner; SVCS[2].mode = daMode;
+        ctx.SysHealth.close(); ctx.SysHealth.open();
+        var r = T.rowsFor(SVCS[2]).rows, o = {}, i;
+        for (i = 0; i < r.length; i++) { if (r[i].l) { o[r[i].l] = typeof r[i].v === 'function' ? '[fn]' : String(r[i].v); } }
+        return o;
+    }
+    var base = { source: 'waze', fallback: 1, fix_age_s: 2, limit: 50, match_val: 50, way: 7, lane_count: 0 };
+    function mk(ch) { var k, o = {}; for (k in base) { o[k] = base[k]; } for (k in ch) { o[k] = ch[k]; } return o; }
+    var o = rowsOf(mk({}), 'splim');
+    ck(o['Secondary limit'] === 'shown', 'secondary limit shown when navhud owner is splim');
+    ck(/Yes/.test(o['Secondary source enabled']), 'Secondary source enabled: Yes');
+    ck(/Waze/.test(o['Secondary source']), 'Secondary source: Waze');
+    ck(o['Matched way'] === '7', 'matched way shown');
+    ck(!o['Speed data'] && !o['Speed fallback'], 'old row names gone');
+    o = rowsOf(mk({}), 'vietmap');
+    ck(o['Secondary limit'] === 'hidden by Vietmap' && o['Matched limit'] === '[fn]' && o['Matched way'] === '7', 'hidden by Vietmap, matched data still live');
+    o = rowsOf(mk({ fallback: 0 }), 'vietmap');
+    ck(o['Secondary limit'] === 'secondary source disabled' && /No/.test(o['Secondary source enabled']), 'secondary source disabled + Enabled: No');
+    o = rowsOf(mk({ limit: 0, match_val: 0, way: 0 }), 'none');
+    ck(o['Secondary limit'] === 'no data' && !o['Matched way'], 'no data');
+    o = rowsOf(mk({}), 'none');
+    ck(o['Secondary limit'] === 'no data', 'matched but nobody owns -> no data');
+    var u = T.rowsFor(SVCS[0]).rows, ul = {}, j;
+    for (j = 0; j < u.length; j++) { if (u[j].l) { ul[u[j].l] = String(u[j].v); } }
+    ck(ul['Secondary source'] && /Yes/.test(ul['Secondary source enabled']) && !ul['Lane guide'] && !ul['Speed data'], 'usercfg rows renamed, no lane/enabled row');
+    var cm = T.model(SVCS[0], false);
+    ck(/Secondary: Yes/.test(cm.vis) && !/OFF/.test(String(cm.num)), 'usercfg card shows secondary state, no OFF badge');
 }());
 console.log(fails ? fails + ' FAILED' : 'syshealth_ui_test: all ok');
 process.exit(fails ? 1 : 0);

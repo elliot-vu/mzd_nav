@@ -2,7 +2,8 @@
 //
 // navigation_hud_svc client of drive_assist_svc (see da_client.h). ONE thread, 250 ms tick:
 //   * GET /hud/snapshot -> who owns nav / lanes (only used for the Auto Street "lanes wanted" hint),
-//   * splim source: speed-limit value of the engine (never when source=vietmap: btle_svc owns that),
+//   * splim source: speed-limit value of the engine pushed while Vietmap owns the limit too (navhud hides it);
+//     activated only when limit != 0 && (fallback || alertdemo),
 //   * lane source: RAW lane hint (lane_count, lane_dirs, node_dist). navigation_hud_svc decides which lanes to
 //     mark against the winning guidance (carplay/vietmap) or the idle rule; no nav/marks computed here.
 // Service down -> silent; once it answers again every source is re-activated and re-sent.
@@ -12,6 +13,7 @@
 #include "da_engine.h"
 #include "da_log.h"
 #include "hudnav_switch.h"
+#include "splim_engine_logic.h"
 #include "lane_index.h"
 #include "splim_config.h"
 #include "splim_util.h"
@@ -79,16 +81,16 @@ void *client_main(void *)
             bool lanes_shown, guid;
             read_snapshot(&lanes_shown, &guid);
 
-            // speed limit (never while source=vietmap: btle_svc owns it)
+            // speed limit: keep pushing while Vietmap owns the limit (navhud hides splim then); gated by fallback
             const uint16_t limit = splim_engine_limit();
-            const bool vm_src = splim_engine_source() == SPLIM_SRC_VIETMAP;
             char lb[24];
             snprintf(lb, sizeof lb, "&limit=%u", (unsigned)limit);
-            nh_source_sync(sp, !vm_src && limit != 0, lb, now);
+            nh_source_sync(sp, splim_activate_splim(limit, splim_engine_fallback() != 0, splim_engine_alertdemo()), lb, now);
 
             // lane guide: send the RAW hint once the layout allows painting (Auto Street/Lane); navhud decides marks.
             LaneHint hint;
-            const bool raw = lane_engine_get(&hint);
+            // fallback=0: lanes are still detected (System Health) but not pushed (nor wanted by Auto Street)
+            const bool raw = splim_engine_fallback() != 0 && lane_engine_get(&hint);
             const bool ready = hudnav_lanes_ready();
             // Auto Street wants lane layout: a hint close enough to matter (idle frame range) or under guidance,
             // or the HUD already shows lanes (e.g. Vietmap H50).

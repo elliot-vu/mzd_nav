@@ -81,18 +81,19 @@
         setTxt('cf-h', esc('Uninstall ' + (m.title || 'package') + '?'));
         setTxt('cf-p', esc(m.confirm || 'This removes everything this package installed.'));
         if (m.installed && m.upd && m.status) { pill(UPD_PILL[m.upd], m.status); }
-        else { pill(m.installed ? 'green' : '', (m.installed ? 'Installed' : 'Not installed') + (m.version ? ' \u00b7 ' + m.version : '')); }
+        else { pill(m.installed ? 'green' : '', (m.installed ? 'Installed' : 'Not installed') + (m.version ? ' - ' + vv(m.version) : '')); }
     }
     // Update markers (f.upd from the shell: '' not installed | update | current | older; f.iver = installed version, m.version = USB version).
     var UPD_PILL = { update: 'yellow', current: 'green', older: '' };
+    function vv(x) { return /^[0-9]/.test(x || '') ? 'v' + x : (x || ''); }   /* display only */
     function updTitle(m) {
         return m.upd === 'current' ? 'Reinstall' : (m.upd === 'older' ? 'Install older' : (m.installed ? 'Update' : 'Install'));
     }
     function updDesc(m) {
         var v = m.version, iv = m.iver;
-        if (m.upd === 'update') { return !iv ? 'Update to ' + (v || 'the version on this USB drive') : (iv === v ? 'Update ' + v + ' (new build)' : 'Update ' + iv + ' \u2192 ' + v); }
-        if (m.upd === 'current') { return 'Already up to date' + (v ? ' (' + v + ')' : ''); }
-        if (m.upd === 'older') { return 'Replace ' + iv + ' with older ' + v; }
+        if (m.upd === 'update') { return !iv ? 'Update to ' + (v ? vv(v) : 'the version on this USB drive') : (iv === v ? 'Update ' + vv(v) + ' (new build)' : 'Update ' + vv(iv) + ' to ' + vv(v)); }
+        if (m.upd === 'current') { return 'Already up to date' + (v ? ' (' + vv(v) + ')' : ''); }
+        if (m.upd === 'older') { return 'Replace ' + vv(iv) + ' with older ' + vv(v); }
         return m.installed ? 'Update to the version on this USB drive' : (m.install_desc || 'Install this package');
     }
     function drawHome() {
@@ -126,7 +127,7 @@
             if (hrow[k].cls !== cls) { hrow[k].cls = cls; hrow[k].el.className = cls; }
             if (f && hrow[k].i !== i) { hrow[k].i = i; hrow[k].el.setAttribute('data-i', String(i)); hrow[k].el.setAttribute('data-act', 'open'); }
         }
-        d = feats.length > PAGE ? ' \u00b7 ' + (hoff + 1) + '-' + Math.min(hoff + PAGE, feats.length) + ' of ' + feats.length : '';
+        d = feats.length > PAGE ? ' - ' + (hoff + 1) + '-' + Math.min(hoff + PAGE, feats.length) + ' of ' + feats.length : '';
         setTxt('h-hint', esc(rbp ? 'Reboot required to apply changes' + d : 'Knob or tap to choose' + d));
         setCls('b-logs-h', 'iu-btn' + (lg ? '' : ' hide') + (lg && hf === feats.length ? ' focus' : ''));
         setCls('b-exit-h', 'iu-btn' + (hf === feats.length + lg ? ' focus' : ''));
@@ -184,7 +185,7 @@
             lastAct = a; pending = 1; errHold = false; started = false; runAt = new Date().getTime(); pendingAt = new Date().getTime();
             target = 0; shown = 0;
             show('prog');
-            renderProg({ state: 'running', action: a, pct: 0, step: 'Starting…', msg: '', steps: [], stepi: 0, log_tail: [] });
+            renderProg({ state: 'running', action: a, pct: 0, step: 'Starting...', msg: '', steps: [], stepi: 0, log_tail: [] });
             // the shell only accepts menu actions once it is IN this package's menu: hold the action until the status says so
             if (st && st.state === 'menu' && st.feature === sel) { send(a); } else { held = a; }
             kick();
@@ -195,7 +196,7 @@
             lastAct = 'logs'; pending = 1; errHold = false; started = false; runAt = new Date().getTime(); pendingAt = new Date().getTime();
             target = 0; shown = 0; sel = ''; pendTo = '';
             show('prog');
-            renderProg({ state: 'running', action: 'logs', pct: 0, step: 'Starting\u2026', msg: '', steps: [], stepi: 0, log_tail: [] });
+            renderProg({ state: 'running', action: 'logs', pct: 0, step: 'Starting...', msg: '', steps: [], stepi: 0, log_tail: [] });
             if (st && st.state === 'home') { send(a); } else { held = a; }
             kick();
             return;
@@ -288,9 +289,9 @@
     function renderProg(s) {
         var i, steps = s.steps || [], cls, mark, txt, dur, rc, r, key = steps.join('|'), now = new Date().getTime();
         target = s.pct;
-        setTxt('p-step', esc(s.step || 'Working…'));
+        setTxt('p-step', esc(s.step || 'Working...'));
         setTxt('p-msg', esc(s.msg || ''));
-        setTxt('p-time', esc(runAt ? (s.started ? 'Started ' + s.started + ' \u00b7 ' : '') + elapsed() + ' elapsed' : ''));
+        setTxt('p-time', esc(runAt ? (s.started ? 'Started ' + s.started + ' - ' : '') + elapsed() + ' elapsed' : ''));
         setTxt('p-title', esc(TITLES[s.action] || 'Progress'));
         if (key !== listKey) { listKey = key; buildList(steps); }
         var tt = s.stept || [];
@@ -299,13 +300,13 @@
         var off = winOff(steps.length, s.stepi);
         for (var k = 0; k < rows.length; k++) {
             i = off + k;
-            if (s.state === 'error' && i === s.stepi) { cls = 'err'; mark = '\u2715'; }
-            else if (i < s.stepi || s.state === 'done') { cls = 'done'; mark = '\u2713'; }
+            if (s.state === 'error' && i === s.stepi) { cls = 'err'; mark = 'x'; }
+            else if (i < s.stepi || s.state === 'done') { cls = 'done'; mark = 'v'; }
             else if (i === s.stepi) { cls = 'cur'; mark = '<span class="iu-spin"></span>'; }
             else { cls = ''; mark = ''; }
             dur = '';
-            if (cls === 'done' && tt[i] !== undefined) { dur = ' \u00b7 ' + tt[i] + 's'; }
-            else if (cls === 'cur' && s.state === 'running' && cur >= 0) { dur = ' \u00b7 ' + cur + 's'; }
+            if (cls === 'done' && tt[i] !== undefined) { dur = ' - ' + tt[i] + 's'; }
+            else if (cls === 'cur' && s.state === 'running' && cur >= 0) { dur = ' - ' + cur + 's'; }
             txt = esc(steps[i] + dur);
             rc = rowCache[k]; r = rows[k];
             if (rc.cls !== cls) { rc.cls = cls; r.li.className = 'iu-li ' + cls; }
@@ -322,7 +323,7 @@
         $('d-ic').innerHTML = '<span class="iu-g-' + (ok ? 'ok' : 'err') + '"></span>';
         $('d-h').innerHTML = esc(ok ? lbl + ' complete' : lbl + ' failed');
         $('d-p').innerHTML = esc(s.msg || (ok ? 'You can remove the USB drive.' : 'Check logs/ on the USB drive. Nothing was rebooted.'));
-        if (s.started && s.total >= 0 && s.action) { $('d-p').innerHTML = esc((s.msg || '') + '  Started ' + s.started + ' \u00b7 took ' + Math.floor(s.total / 60) + ':' + ((s.total % 60) < 10 ? '0' : '') + (s.total % 60)); }
+        if (s.started && s.total >= 0 && s.action) { $('d-p').innerHTML = esc((s.msg || '') + '  Started ' + s.started + ' - took ' + Math.floor(s.total / 60) + ':' + ((s.total % 60) < 10 ? '0' : '') + (s.total % 60)); }
         setTxt('d-cd', rb ? 'Changes take effect only after a reboot.' : '');
         b.className = 'iu-btn ok' + (rb ? '' : ' hide');
         e.className = 'iu-btn';

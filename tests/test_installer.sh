@@ -130,9 +130,10 @@ mkpayload() {
     echo fake-png > "$_gsrc/img/sign_44.png"; echo fake-png2 > "$_gsrc/img/sign_none_44.png"
     (cd "$_gsrc" && COPYFILE_DISABLE=1 tar -cf "$NAPP/syshealth/syshealth.tar" syshealth.js syshealth.css syshealth.html img/sign_44.png img/sign_none_44.png)
     head -c 4096 /dev/zero > "$NAPP/data/vn_speed_waze.idx"
+    head -c 4096 /dev/zero > "$NAPP/data/vn_speed_hkt.idx"
     echo lanes > "$NAPP/data/vn_lanes_waze.idx"
     : > "$NAPP/checksums.txt"
-    for f in bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.tar data/vn_speed_waze.idx data/vn_lanes_waze.idx; do
+    for f in bin/libpatch-blmjcicarplay.so bin/libbtle_shim.so bin/usercfg bin/navigation_hud_svc bin/drive_assist_svc bin/btle_svc bin/health_svc scripts/settings-row.sh scripts/apps-menu.sh syshealth/syshealth.tar data/vn_speed_waze.idx data/vn_speed_hkt.idx data/vn_lanes_waze.idx; do
         printf '%s %s %s\n' "$(md5sum "$NAPP/$f" | awk '{print $1}')" "$(wc -c < "$NAPP/$f" | tr -d ' ')" "$f" >> "$NAPP/checksums.txt"
     done
     # file phang cu tu ban USB cu (stale) phai bi bo qua: khong duoc doc/cai
@@ -195,10 +196,10 @@ has "NaviSupported TRUE" '<value>TRUE</value>' "$ETC/devmgr_config_master.xml"
 [ -f "$DP/devmgr_config_master.xml.bak_precphud" ] && ok || bad "thieu backup master"
 cmp -s "$NAPP/bin/libpatch-blmjcicarplay.so" "$HOOK" && ok || bad ".so khong duoc cai"
 cmp -s "$NAPP/bin/libbtle_shim.so" "$DP/btle_shim/libbtle_shim.so" && ok || bad "btle shim khong duoc cai"
-for f in data/vn_speed_waze.idx data/vn_lanes_waze.idx scripts/settings-row.sh; do
+for f in data/vn_speed_waze.idx data/vn_speed_hkt.idx data/vn_lanes_waze.idx scripts/settings-row.sh; do
     cmp -s "$NAPP/$f" "$DP/splimd/${f##*/}" && ok || bad "payload $f khong duoc chep"
 done
-[ ! -e "$DP/splimd/vn_speed_hkt.idx" ] && ok || bad "optional vang thi khong duoc tao"
+[ ! -e "$DP/splimd/vn_lanes_hkt.idx" ] && ok || bad "optional vang thi khong duoc tao"
 cmp -s "$NAPP/bin/usercfg" "$DP/usercfg/usercfg" && ok || bad "usercfg binary khong duoc cai"
 [ -x "$DP/usercfg/usercfg" ] && ok || bad "usercfg khong executable"
 cmp -s "$NAPP/bin/navigation_hud_svc" "$DP/navigation_hud_svc/navigation_hud_svc" && ok || bad "navhud binary khong duoc cai"
@@ -219,9 +220,8 @@ eq "systemApp.js gia khong bi sua" "$(cat "$JCI/gui/apps/system/js/systemApp.js"
 [ ! -e "$DP/splimd/navigation_hud_svc" ] && ok || bad "navhud khong duoc nam trong splimd"
 [ ! -e "$DP/splimd/usercfg" ] && ok || bad "usercfg khong duoc nam trong splimd"
 [ ! -e "$DP/splimd/config" ] && ok || bad "khong con ghi config o splimd"
-eq "config mac dinh" "$(cat "$DP/usercfg/config")" "enabled=1
-source=waze
-lanes=1
+eq "config mac dinh" "$(cat "$DP/usercfg/config")" "source=hkt
+fallback=1
 autostreet=0"
 [ -f "$SB/reboots" ] && ok || bad "khong goi reboot"
 [ ! -d "$SB/tmp/mazda-hud-installer.lock" ] && ok || bad "lock con sot"
@@ -234,7 +234,7 @@ sm_inst=$(cat "$JCI/sm/sm.conf")
 [ ! -e "$DP/btle_shim/btle_snoop" ] && ok || bad "snoop: khong enable_snoop thi khong duoc co btle_snoop"
 
 # =================== 2. Cai lai (idempotent, giu config) ===================
-printf 'enabled=0\nsource=hkt\nlanes=2\nautostreet=1\n' > "$DP/usercfg/config"
+printf 'source=waze\nfallback=0\nautostreet=1\n' > "$DP/usercfg/config"
 rm -f "$SB/reboots"
 runit 1; eq "reinstall rc" "$?" 0
 has "menu Reinstall (cung version+build)" "Reinstall" "$SB/stdout.txt"
@@ -254,9 +254,8 @@ echo 3 > "$DP/btle_shim/btle_crash"; echo 1 > "$DP/btle_shim/btle_crash.tmp"; ru
 [ -f "$DP/btle_shim/btle_snoop" ] && ok || bad "snoop: enable_snoop phai tao co"
 rm -f "$NAPP/enable_snoop"; runit 1; eq "snoop off rc" "$?" 0
 [ ! -e "$DP/btle_shim/btle_snoop" ] && ok || bad "snoop: thieu enable_snoop phai go co"
-eq "reinstall: config giu" "$(cat "$DP/usercfg/config")" "enabled=0
-source=hkt
-lanes=2
+eq "reinstall: config giu" "$(cat "$DP/usercfg/config")" "source=waze
+fallback=0
 autostreet=1"
 cmp -s "$SB/orig.conf" "$DP/sm.conf.bak_precphud" && ok || bad "reinstall: backup bi ghi de"
 [ -f "$SB/reboots" ] && ok || bad "reinstall khong reboot"
@@ -303,7 +302,7 @@ runit 1; eq "legacy autorun rc" "$?" 0
 # ---- nang cap tu ban KHONG co usercfg: config cu o splimd duoc di cu (khong bi doi), entry them
 mksys; mkpayload
 mkdir -p "$DP/splimd"
-printf 'enabled=0\nsource=hkt\nlanes=2\nautostreet=2\n' > "$DP/splimd/config"
+printf 'enabled=0\nsource=hkt\nautostreet=2\n' > "$DP/splimd/config"
 cp "$DP/splimd/config" "$SB/legacy.cfg"
 runit 1; eq "migrate rc" "$?" 0
 cmp -s "$SB/legacy.cfg" "$DP/usercfg/config" && ok || bad "config khong duoc di cu"
@@ -607,6 +606,7 @@ progcheck() { # $1 = nhan, $2 = hist, $3 = status
 }
 mksys; mkpayload
 head -c 5242880 /dev/zero > "$NAPP/data/vn_speed_hkt.idx"   # >4 MB: nhanh copy chunked
+grep -v " data/vn_speed_hkt.idx$" "$NAPP/checksums.txt" > "$NAPP/checksums.tmp"; mv "$NAPP/checksums.tmp" "$NAPP/checksums.txt"
 printf '%s %s %s\n' "$(md5sum "$NAPP/data/vn_speed_hkt.idx" | awk '{print $1}')" 5242880 data/vn_speed_hkt.idx >> "$NAPP/checksums.txt"
 PH="$SB/prog.hist"; PS="$SB/prog.status"; rm -f "$PH" "$PS"
 HUD_PROGRESS_HIST="$PH" HUD_PROGRESS_FILE="$PS" runit 1; eq "progress install rc" "$?" 0

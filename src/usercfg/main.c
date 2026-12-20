@@ -382,8 +382,8 @@ static int handle(int c, const UcHttpReq *rq)
             pthread_mutex_lock(&g_cfgmu);
             wr = splim_config_write(g_cfgpath, &nxt.cfg);
             pthread_mutex_unlock(&g_cfgmu);
-            ulog("PUT enabled=%d source=%s lanes=%d autostreet=%d%s", nxt.cfg.enabled, splim_source_name(nxt.cfg.source),
-                 nxt.cfg.lanes, nxt.cfg.autostreet, wr == 0 ? "" : " (config write FAILED)");
+            ulog("PUT source=%s fallback=%d autostreet=%d%s", splim_source_name(nxt.cfg.source),
+                 nxt.cfg.fallback, nxt.cfg.autostreet, wr == 0 ? "" : " (config write FAILED)");
         }
         pthread_mutex_lock(&g_mu);
         cur = g_set;
@@ -516,8 +516,8 @@ int main(int argc, char **argv)
         if (ok && hz > 0) ulog("usercfg pid=%d proc_start=%llds (clk %ld)", (int)getpid(), st / hz, hz);
         else ulog("usercfg pid=%d proc_start=? (clk %ld)", (int)getpid(), hz);
     }
-    ulog("usercfg start: config %s enabled=%d source=%s lanes=%d autostreet=%d port=%d", had ? "loaded" : "defaulted",
-         cfg.enabled, splim_source_name(cfg.source), cfg.lanes, cfg.autostreet, g_port);
+    ulog("usercfg start: config %s source=%s fallback=%d autostreet=%d port=%d", had ? "loaded" : "defaulted",
+         splim_source_name(cfg.source), cfg.fallback, cfg.autostreet, g_port);
     if (pthread_create(&t1, NULL, push_main, NULL) != 0 || pthread_create(&t2, NULL, alert_main, NULL) != 0) {
         ulog("cannot start worker threads");
         return 1;

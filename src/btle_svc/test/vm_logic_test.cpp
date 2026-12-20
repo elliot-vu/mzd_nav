@@ -88,23 +88,24 @@ static void t_vm_build()
 
 static void t_vm_plan()
 {
-    // gate off (source != vietmap or disabled): nav only, never a limit; demo ignored
-    VmPlan p = vm_plan(true, false, false, 50);
-    CHECK(p.want && !p.send_limit && p.limit == 0, "gate off + nav");
-    CHECK_STR(vm_limit_part(p).c_str(), "&clear=limit");
-    p = vm_plan(true, false, true, 50);
-    CHECK(p.want && !p.send_limit, "demo does not apply without gate");
-    p = vm_plan(false, false, false, 50);
-    CHECK(!p.want, "gate off + no nav -> inactive even with BLE limit");
-    p = vm_plan(false, true, false, 50);
-    CHECK(p.want && p.send_limit && p.limit == 50, "gate on limit only");
+    // the limit never depends on the settings (no gate)
+    VmPlan p = vm_plan(true, false, 50);
+    CHECK(p.want && p.send_limit && p.limit == 50, "nav + limit 50");
     CHECK_STR(vm_limit_part(p).c_str(), "&limit=50");
-    p = vm_plan(true, true, false, 0);
-    CHECK(p.want && p.send_limit && p.limit == 0, "gate on nav, limit 0");
-    p = vm_plan(false, true, true, 0);
+    p = vm_plan(false, false, 50);
+    CHECK(p.want && p.send_limit && p.limit == 50, "limit only");
+    p = vm_plan(true, false, 0);
+    CHECK(p.want && !p.send_limit && p.limit == 0, "nav, limit 0 -> no limit published");
+    CHECK_STR(vm_limit_part(p).c_str(), "&clear=limit");
+    p = vm_plan(true, false, -3);
+    CHECK(p.want && !p.send_limit && p.limit == 0, "nav, negative limit -> clear");
+    p = vm_plan(false, true, 0);
     CHECK(p.want && p.limit == 10, "demo -> 10");
-    p = vm_plan(false, true, false, 0);
-    CHECK(!p.want, "gate on, nothing");
+    p = vm_plan(true, true, 50);
+    CHECK(p.limit == 10, "demo overrides BLE limit");
+    p = vm_plan(false, false, 0);
+    CHECK(!p.want && !p.send_limit, "nothing");
+    CHECK_STR(vm_limit_part(p).c_str(), "&clear=limit");
 }
 
 int main()

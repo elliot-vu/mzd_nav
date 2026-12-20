@@ -53,10 +53,7 @@
 namespace {
 
 const char kIdxWaze[]  = SPLIM_DIR "/vn_speed_waze.idx";   // logged only; path selection: splim_engine_logic
-// Lanes are coupled to the speed source (matching gid spaces); vietmap uses the HKT pair. No cross-source fallback.
-const char* lane_path_for(int src) { return splim_lane_idx_path(src); }
-// Speed idx used for map-matching: vietmap publishes speed via BLE but still matches on HKT to gate lanes by way.
-int gate_speed_src(int src) { return splim_gate_src(src); }
+// Lanes are coupled to the speed source (matching gid spaces: waze|hkt pair). No cross-source fallback.
 // Nhật ký chẩn đoán khớp làn: chỉ ghi khi tồn tại file cờ kLaneLogFlag.
 const char kLaneLogFlag[] = SPLIM_DIR "/lane_log";
 #ifndef DA_HUDLOG_DIR
@@ -74,8 +71,8 @@ const long   kIdxRetryMs  = 30000;  // idx missing/corrupt/fallback: recheck eve
 std::atomic<bool>     g_started(false);
 std::atomic<bool>     g_alert_demo(false);  // Demo 10 km/h flag (usercfg `alertdemo`)
 std::atomic<bool>     g_present(false);   // idx opened
-std::atomic<int>      g_enabled_a(1);
-std::atomic<int>      g_source_a(0);      // 0 waze, 1 vietmap (speed from btle_svc; here only lane gating), 2 hkt
+std::atomic<int>      g_source_a(1);      // 0 waze, 1 hkt (default) (map data of the engine; Vietmap is not a source here)
+std::atomic<int>      g_fallback_a(1);    // setting fallback=0|1 (da_client gate; engine matches regardless)
 // Published value: bits 0..7 limit (0..200), bits 8..31 monotonic time in 100 ms units (wraps ~19 d).
 std::atomic<uint32_t> g_pub(0);
 std::atomic<long>     g_fix_ms(0);        // splim_now_ms() of the last valid GPS fix (0 = none yet); health only
@@ -95,7 +92,6 @@ DaHealth        g_hs;
 
 // Lane guide. g_lane_index is engine-thread-private (reloaded when the source changes);
 // the sender thread only sees the published hint copy below (g_lane_mu).
-std::atomic<int>      g_lanes_a(1);       // setting lanes=0|1
 std::atomic<int>      g_autostreet_a(0);  // setting autostreet=0|1|2 (hudnav_switch.cpp)
 LaneIndex             g_lane_index = { nullptr, 0 };
 int                   g_lane_src = -1;    // source of the loaded g_lane_index (engine thread only)
@@ -115,7 +111,7 @@ void publish_lane_hint(const LaneHint *h, long now_ms)
     pthread_mutex_unlock(&g_lane_mu);
 }
 
-// Engine thread only. Loads lane_path_for(src); closes a previously loaded index of another source.
+// Engine thread only. Loads splim_lane_idx_path(src); closes a previously loaded index of another source.
 bool open_lanes(int src, bool quiet)
 {
     if (g_lane_ready.load() && g_lane_src == src) return true;
@@ -126,7 +122,7 @@ bool open_lanes(int src, bool quiet)
         memset(&g_lane_index, 0, sizeof g_lane_index);
         g_lane_src = -1;
     }
-    const char *lpath = lane_path_for(src);
+    const char *lpath = splim_lane_idx_path(src);
     char err[160];
     if (access(lpath, F_OK) != 0) {
         if (!quiet) LOGI("splim: lanes index missing (%s) -> lane guide unavailable", lpath);
@@ -174,11 +170,10 @@ const uint16_t kAlertDemoLimit = 10;   // Demo 10 km/h sign
 // Never writes config and never talks to Mazda's speed alert (usercfg does).
 void apply_settings(const UcSettings *u)
 {
-    if (g_enabled_a.load() != u->cfg.enabled || g_source_a.load() != u->cfg.source || g_lanes_a.load() != u->cfg.lanes)
-        LOGI("splim: settings changed enabled=%d source=%s lanes=%d", u->cfg.enabled, splim_source_name(u->cfg.source), u->cfg.lanes);
-    g_enabled_a.store(u->cfg.enabled);     // the engine reacts on its next tick
+    if (g_source_a.load() != u->cfg.source || g_fallback_a.load() != u->cfg.fallback)
+        LOGI("splim: settings changed source=%s fallback=%d", splim_source_name(u->cfg.source), u->cfg.fallback);
     g_source_a.store(u->cfg.source);
-    g_lanes_a.store(u->cfg.lanes);
+    g_fallback_a.store(u->cfg.fallback);
     g_autostreet_a.store(u->cfg.autostreet);
     g_alert_demo.store(u->alertdemo != 0);
 }
@@ -192,7 +187,7 @@ void uc_log(char lvl, const char *msg)
 
 // ------------------------------------------------------------------ engine thread
 
-// Open the speed index for gate_speed_src(src): waze (0) -> waze idx; hkt (2) and vietmap (1, BLE speed) -> hkt idx. On success *ix is replaced (old one unmapped) and *eff = source loaded.
+// Open the speed index of source src: waze (0) -> waze idx; hkt (1) -> hkt idx. On success *ix is replaced (old one unmapped) and *eff = source loaded.
 // On failure *ix is left untouched. quiet: suppress the "missing/rejected" logs.
 bool open_source(int src, SplimIndex *ix, int *eff, bool fallback, bool quiet)
 {
@@ -200,7 +195,6 @@ bool open_source(int src, SplimIndex *ix, int *eff, bool fallback, bool quiet)
     char err[160];
     SplimIndex t;
     memset(&t, 0, sizeof t);
-    src = gate_speed_src(src);                    // vietmap -> hkt idx (lane gating only)
     const char *path = splim_speed_idx_path(src);
     if (access(path, F_OK) != 0) {
         if (!quiet) LOGI("splim: speed index missing (%s)", path);
@@ -237,8 +231,8 @@ void *engine_main(void *)
         const char *via = "usercfg";
         uc_client_fetch(&u, &via);
         apply_settings(&u);
-        LOGI("splim: settings (%s) enabled=%d source=%s lanes=%d autostreet=%d demo=%d", via, u.cfg.enabled,
-             splim_source_name(u.cfg.source), u.cfg.lanes, u.cfg.autostreet, u.alertdemo);
+        LOGI("splim: settings (%s) source=%s fallback=%d autostreet=%d demo=%d", via,
+             splim_source_name(u.cfg.source), u.cfg.fallback, u.cfg.autostreet, u.alertdemo);
     }
 
     // 2. callback receiver + registration (independent of the index so the Settings row always works).
@@ -246,7 +240,7 @@ void *engine_main(void *)
     uc_client_listen(DA_CB_PORT, apply_settings, uc_log);
 
     hudnav_switch_start();   // dormant unless autostreet=1|2 (or a crash-recovery state file exists)
-    open_lanes(gate_speed_src(g_source_a.load()), false);   // optional; retried every 30 s from the main loop
+    open_lanes(g_source_a.load(), false);   // optional; retried every 30 s from the main loop
     long next_lane_retry = splim_now_ms() + kIdxRetryMs;
     LaneState lst;
     lane_state_init(&lst);
@@ -260,10 +254,8 @@ void *engine_main(void *)
     lane_hold_guard_init(&hold_guard);
     bool hold_active = false;      // currently serving a held hint (log once)
     memset(&saved_lh, 0, sizeof saved_lh);
-    int lanes_mode_prev = -1;
 
     // 3. wait for the speed index (installer copies it; /data_persist may also mount late).
-    //    source=vietmap needs no idx (speed comes from the .so BLE client) -> never block on it.
     SplimIndex ix;
     memset(&ix, 0, sizeof ix);
     int ix_eff = -1;
@@ -271,14 +263,13 @@ void *engine_main(void *)
     bool logged_wait = false;
     for (;;) {
         int want = g_source_a.load();
-        if (open_source(want, &ix, &ix_eff, true, logged_wait || want == SPLIM_SRC_VIETMAP)) { have_ix = true; break; }
-        if (want == SPLIM_SRC_VIETMAP) break;   // best-effort only: BLE speed path must not wait on the idx
+        if (open_source(want, &ix, &ix_eff, true, logged_wait)) { have_ix = true; break; }
         if (!logged_wait) {
-            LOGI("splim: no usable index at %s -> engine idle, no limit shown (unless source=vietmap) "
-                 "(recheck every 30s)", kIdxWaze);
+            LOGI("splim: no usable index at %s -> engine idle, no limit shown "
+                 "(recheck every 30s, or at once when the source changes)", kIdxWaze);
             logged_wait = true;
         }
-        for (long w = 0; w < kIdxRetryMs && g_source_a.load() != SPLIM_SRC_VIETMAP; w += kTickMs)
+        for (long w = 0; w < kIdxRetryMs && g_source_a.load() == want; w += kTickMs)
             splim_sleep_ms(kTickMs);
     }
     int ix_want = g_source_a.load();
@@ -286,8 +277,6 @@ void *engine_main(void *)
     if (have_ix) {
         LOGI("splim: index loaded (%s) segs=%u cells=%u", splim_source_name(ix_eff), ix.nsegs, ix.ncells);
         g_present.store(true);
-    } else {
-        LOGI("splim: source=vietmap -> HKT speed idx missing, lane gating off (BLE speed unaffected)");
     }
 
     SplimLog lg;
@@ -312,47 +301,18 @@ void *engine_main(void *)
     bool new_fix = false;            // set on a fresh LDS fix only (not on re-match)
     LaneLoss loss;                   // always-on lane-loss GPS log
     lane_loss_init(&loss, DA_HUDLOG_DIR "/lane_loss.log");
-    bool have_fix = false, dirty = false, was_disabled = false, fix_ok_logged = false, nofix_logged = false;
+    bool have_fix = false, dirty = false, fix_ok_logged = false, nofix_logged = false;
     long last_fix_ms = 0, last_poll = 0;
     int  cur_val = 0, cur_mode = SPLIM_MODE_NONE, prev_val = -1, prev_mode = -1;
 
     for (;;) {
         long now = splim_now_ms();
 
-        if (splim_fully_disabled(g_enabled_a.load() != 0, g_lanes_a.load())) {
-            // Disabled: keep the GPS connection closed, publish 0 (HUD hides the sign).
-            if (!was_disabled) {
-                was_disabled = true;
-                lds_gps_close(&lds);
-                splim_match_init(&ms);
-                have_fix = dirty = false; new_fix = false;
-                gps_filter_init(&gfilt);
-                cur_val = 0; cur_mode = SPLIM_MODE_NONE;
-                prev_val = prev_mode = -1;
-                lane_state_init(&lst); lane_node = -1; have_lh = false; hold_node = -1; hold_active = false; lane_hold_guard_init(&hold_guard);
-                LOGI("splim: disabled -> sign hidden, GPS polling stopped");
-            }
-            publish(0, now);
-            publish_lane_hint(nullptr, now);
-            splim_sleep_ms(kTickMs);
-            continue;
-        }
-        if (was_disabled) {
-            was_disabled = false;
-            fix_ok_logged = nofix_logged = false;
-            LOGI("splim: enabled");
-        }
-
         // source switch, or periodic retry when the wanted index could not be loaded.
-        // The matcher always runs on gate_speed_src(want) (vietmap -> hkt, for lane gating only).
         int want = g_source_a.load();
-        int need_ix = gate_speed_src(want);
+        int need_ix = want;
         bool changed = want != ix_want;
         if (changed) {
-            if (want == SPLIM_SRC_VIETMAP) {   // -> Vietmap: drop the stale sign; btle_svc (BLE) owns the speed from now on
-                publish(0, now);
-                LOGI("splim: source -> vietmap (BLE speed), map-match used for lane gating only");
-            }
             cur_val = 0; cur_mode = SPLIM_MODE_NONE; prev_val = prev_mode = -1;
             lane_state_init(&lst); lane_node = -1; lane_prev_node = -2; hold_node = -1; hold_active = false; lane_hold_guard_init(&hold_guard);
             next_lane_retry = 0;               // reload the lane idx for the new source now
@@ -361,9 +321,9 @@ void *engine_main(void *)
             ix_want = want;
             next_idx_retry = now + kIdxRetryMs;
             int old_eff = ix_eff;
-            bool quiet = !changed || want == SPLIM_SRC_VIETMAP;
+            bool quiet = !changed;
             if (ix_eff == need_ix && have_ix) {
-                splim_match_init(&ms);             // same idx (e.g. hkt <-> vietmap): just restart matching
+                splim_match_init(&ms);             // same idx: just restart matching
                 dirty = have_fix;
             } else if (open_source(want, &ix, &ix_eff, changed, quiet)) {
                 have_ix = true;
@@ -405,12 +365,7 @@ void *engine_main(void *)
             next_lane_retry = now + kIdxRetryMs;
             open_lanes(need_ix, true);
         }
-        int lanes_mode = g_lanes_a.load();
-        bool lanes_on = lanes_mode != 0 && g_lane_ready.load(std::memory_order_acquire);
-        if (lanes_mode != lanes_mode_prev) {
-            lanes_mode_prev = lanes_mode;
-            lane_state_init(&lst); lane_node = -1; lane_prev_node = -2; have_lh = false; hold_node = -1; hold_active = false; lane_hold_guard_init(&hold_guard);
-        }
+        bool lanes_on = g_lane_ready.load(std::memory_order_acquire);   // lanes are always detected (fallback only gates the push)
         uint32_t mway = 0;
         bool have_mway = false;
         if (dirty && have_fix && have_ix) {
@@ -553,9 +508,9 @@ void *engine_main(void *)
         }
 
         int out = splim_blink_out(cur_mode, cur_val, now);
-        {   // vietmap: btle_svc (BLE) owns the value while enabled; waze/hkt: matcher output is the speed
+        {   // matcher output is the engine's speed limit (always detected; navhud decides whether it is shown)
             int pv = 0;
-            if (splim_publish_decision(want, g_enabled_a.load() != 0, have_ix, out, &pv)) publish(pv, now);
+            if (splim_publish_decision(have_ix, out, &pv)) publish(pv, now);
         }
         if (splim_lane_publish_ok(lanes_on, have_fix, now, last_fix_ms))
             publish_lane_hint(have_lh ? &saved_lh : nullptr, now);
@@ -585,9 +540,7 @@ void splim_engine_start(void)
 
 bool splim_engine_present(void)
 {
-    return splim_present(g_present.load(std::memory_order_acquire),
-                         g_enabled_a.load(std::memory_order_relaxed) != 0,
-                         g_source_a.load(std::memory_order_relaxed));
+    return g_present.load(std::memory_order_acquire);
 }
 
 uint16_t splim_engine_limit(void)
@@ -598,14 +551,13 @@ uint16_t splim_engine_limit(void)
 }
 
 int splim_engine_autostreet(void) { return g_autostreet_a.load(std::memory_order_relaxed); }
-int splim_engine_source(void) { return g_source_a.load(std::memory_order_relaxed); }
-int splim_engine_lanes_mode(void) { return g_lanes_a.load(std::memory_order_relaxed); }
-int splim_engine_enabled(void) { return g_enabled_a.load(std::memory_order_relaxed); }
+int splim_engine_fallback(void) { return g_fallback_a.load(std::memory_order_relaxed); }
+bool splim_engine_alertdemo(void) { return g_alert_demo.load(std::memory_order_relaxed); }
 
 bool lane_engine_get(LaneHint *out)
 {
     if (!out) return false;
-    if (g_lanes_a.load(std::memory_order_relaxed) != 1 || !g_lane_ready.load(std::memory_order_acquire)) return false;
+    if (!g_lane_ready.load(std::memory_order_acquire)) return false;
     pthread_mutex_lock(&g_lane_mu);
     bool ok = g_lane_have;
     if (ok) *out = g_lane_hint;
@@ -626,12 +578,12 @@ void splim_engine_health(char *buf, size_t cap)
     pthread_mutex_unlock(&g_hs_mu);
     for (int i = 0; i < 16; i++) snprintf(dirs + 2 * i, 3, "%02x", h.dirs[i]);
     snprintf(buf, cap,
-             "svc=drive_assist_svc;pid=%d;uptime_s=%ld;enabled=%d;source=%s;lanes=%d;autostreet=%d;"
+             "svc=drive_assist_svc;pid=%d;uptime_s=%ld;source=%s;fallback=%d;autostreet=%d;"
              "speed_idx=%d;lane_idx=%d;fix_age_s=%ld;limit=%u;demo=%d;"
              "way=%u;match_val=%d;match_mode=%d;trust=%d;spd_kmh=%.0f;crs=%.0f;match_age_s=%ld;"
              "lane_node=%d;lane_way=%u;lane_count=%d;lane_dist_m=%d;lane_dirs=%s;lane_hold=%d;lane_res=%d;loss=%s;loss_age_s=%ld",
-             (int)getpid(), st ? (now - st) / 1000 : 0, g_enabled_a.load(), splim_source_name(g_source_a.load()),
-             g_lanes_a.load(), g_autostreet_a.load(), g_present.load() ? 1 : 0, g_lane_ready.load() ? 1 : 0, fix_age,
+             (int)getpid(), st ? (now - st) / 1000 : 0, splim_source_name(g_source_a.load()), g_fallback_a.load(),
+             g_autostreet_a.load(), g_present.load() ? 1 : 0, g_lane_ready.load() ? 1 : 0, fix_age,
              (unsigned)splim_engine_limit(), g_alert_demo.load() ? 1 : 0,
              h.have_way ? h.way : 0u, h.val, h.mode, h.trust, h.spd * 3.6, h.crs, h.at_ms ? (now - h.at_ms) / 1000 : -1L,
              h.lane_node, h.lane_way, h.lane_count, h.lane_dist, dirs, h.hold, h.lres,

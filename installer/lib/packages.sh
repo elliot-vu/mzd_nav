@@ -184,13 +184,14 @@ pkg_rec_read() { # RV / RB := installed version / build from $PKG_STATE_DIR/<id>
     RV=$_rv; RB=$_rb
     return 0
 }
+pkg_vdisp() { case "$1" in [0-9]*) printf %s "v$1" ;; *) printf %s "$1" ;; esac; }   # display only (never stored/compared)
 pkg_state_calc() { # pkg_state_calc <id>: P_<id>_upd ("" | current | update | older), P_<id>_iver; PG := row status text
     _sv=""; _sb=""; _su=""; _si=""
     pkg_get "$1" version; _sv=$PG
     pkg_get "$1" build; _sb=$PG
     if ! pkg_on "$1"; then
         pkg_set "$1" upd ""; pkg_set "$1" iver ""
-        PG="Not installed${_sv:+ · $_sv}"; return 0
+        PG="Not installed${_sv:+ - $(pkg_vdisp "$_sv")}"; return 0
     fi
     if pkg_rec_read "$1"; then
         _si=$RV
@@ -198,13 +199,13 @@ pkg_state_calc() { # pkg_state_calc <id>: P_<id>_upd ("" | current | update | ol
         elif pkg_ver_ok "$_si" && pkg_ver_ok "$_sv"; then pkg_ver_cmp "$_sv" "$_si"
         else VC=2; fi   # non-numeric on either side: different strings = update (fail soft)
         case "$VC" in
-            0) if [ -z "$_sb" ] || [ "$RB" = "$_sb" ]; then _su=current; PG="Up to date · $_sv"
-               else _su=update; PG="Update · $_sv (new build)"; fi ;;
-            -1) _su=older; PG="Newer installed · $_si" ;;
-            *) _su=update; PG="Update · $_si → $_sv" ;;
+            0) if [ -z "$_sb" ] || [ "$RB" = "$_sb" ]; then _su=current; PG="Up to date - $(pkg_vdisp "$_sv")"
+               else _su=update; PG="Update - $(pkg_vdisp "$_sv") (new build)"; fi ;;
+            -1) _su=older; PG="Newer installed - $(pkg_vdisp "$_si")" ;;
+            *) _su=update; PG="Update - $(pkg_vdisp "$_si") to $(pkg_vdisp "$_sv")" ;;
         esac
     else
-        _su=update; PG="Update${_sv:+ · $_sv}"
+        _su=update; PG="Update${_sv:+ - $(pkg_vdisp "$_sv")}"
     fi
     pkg_set "$1" upd "$_su"; pkg_set "$1" iver "$_si"
 }

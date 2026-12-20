@@ -17,9 +17,9 @@ int hudnav_fresh_cur(int cur, long cur_ms, long now_ms)
 
 int hudnav_sanitize_want(int want) { return (want < 0 || want > 2) ? 0 : want; }
 
-bool hudnav_active(int want, int lanes_mode, int st_mode)
+bool hudnav_active(int want, int lanes_pushed, int st_mode)
 {
-    return want != 0 && lanes_mode != 0 && st_mode == want;
+    return want != 0 && lanes_pushed != 0 && st_mode == want;
 }
 
 bool hudnav_dormant(long now_ms, long thread_start_ms)

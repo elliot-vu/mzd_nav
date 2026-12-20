@@ -283,7 +283,7 @@ void *worker(void *)
         want = hudnav_sanitize_want(want);
         // Method change while switched: stay on the old method (st.mode) until 4 is restored, then adopt.
         if (want != 0) as_set_mode(&st, want);
-        bool active = hudnav_active(want, splim_engine_lanes_mode(), st.mode);
+        bool active = hudnav_active(want, splim_engine_fallback(), st.mode);
 
         // Dormant until the system has settled (settings service / jciCARPLAY init): uptime >= 30 s, thread age >= 5 s.
         if (hudnav_dormant(now, t0)) {

@@ -21,7 +21,7 @@ extern "C" {
 #define HL_KV_MAX      4096
 #define HL_RESTART_HOLD_S 600      /* a card stays yellow this long after a detected restart (or until acknowledged) */
 #define HL_LATE_START_S   150      /* first seen already running but started later than this after boot -> counts as a restart */
-#define HL_FIX_STALE_S    10       /* drive_assist: running + enabled + no GPS fix for this long -> warn */
+#define HL_FIX_STALE_S    10       /* drive_assist: running + no GPS fix for this long -> warn */
 #define HL_BLE_STALE_S    5        /* btle_svc: link=1 but no packet for this long -> warn */
 
 /* ---- service table (fixed whitelist) ---- */

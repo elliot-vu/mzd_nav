@@ -11,7 +11,7 @@
  *  - Sau khi đã hướng tới đích (ghi hoặc skip), nếu getter lệch đích (ngoài cửa sổ settle) -> gửi lại cùng cách kiểm.
  *    Tối đa AS_ENFORCE_MAX lần gửi lại liên tiếp rồi nghỉ AS_BACKOFF_MS.
  *  - Hai lần ghi cách nhau >= AS_DWELL_MS.
- *  - active == 0 (autostreet=0 / lanes=0): nếu đang giữ 3 thì ghi 4 một lần (cùng cách kiểm) rồi dừng hẳn.
+ *  - active == 0 (autostreet=0 / không còn hint làn được đẩy): nếu đang giữ 3 thì ghi 4 một lần (cùng cách kiểm) rồi dừng hẳn.
  *  - active, chưa từng cần làn: đích = 4 ngay (boot ở 3 -> ghi 4 một lần; đã 4 -> skip). Đã ở 4 mà getter lệch
  *    (bên ngoài/echo) liên tục >= AS_IDLE_DEBOUNCE_MS khi không hint -> ghi lại 4 (cùng throttle/retry/backoff). */
 #ifndef AUTOSTREET_H

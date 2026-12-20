@@ -29,13 +29,17 @@ UC_STUB_DELAY_MS=1200 "$BIN" --port $PORT --dir "$T/d" --legacy "$T/legacy/confi
 PIDS="$PIDS $!"
 sleep 1.5
 
-ck "migrated settings" "$(curl -s $u/settings)" "enabled=0;source=hkt;lanes=1;autostreet=0;alertdemo=0"
+ck "migrated settings" "$(curl -s $u/settings)" "source=hkt;fallback=0;autostreet=0;alertdemo=0"
 ck "legacy untouched" "$(cat "$T/legacy/config" | head -1)" "enabled=0"
-ck "put" "$(curl -s -X PUT -d 'enabled=1&lanes=0' $u/settings)" "enabled=1;source=hkt;lanes=0;autostreet=0;alertdemo=0"
-ck "config file" "$(tr '\n' ' ' < "$T/d/config")" "enabled=1 source=hkt lanes=0 autostreet=0 "
-ck "GET set=1 (no preflight path)" "$(curl -s "$u/settings?set=1&lanes=1&t=123")" "enabled=1;source=hkt;lanes=1;autostreet=0;alertdemo=0"
-ck "POST alias" "$(curl -s -X POST -d 'lanes=0' $u/settings)" "enabled=1;source=hkt;lanes=0;autostreet=0;alertdemo=0"
-ck "put lanes=2 -> 400" "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -d 'lanes=2' $u/settings)" "400"
+ck "put (old enabled/lanes keys = unknown, ignored)" "$(curl -s -X PUT -d 'enabled=0&lanes=0&fallback=1' $u/settings)" "source=hkt;fallback=1;autostreet=0;alertdemo=0"
+ck "config file" "$(tr '\n' ' ' < "$T/d/config")" "source=hkt fallback=1 autostreet=0 "
+ck "GET set=1 (no preflight path)" "$(curl -s "$u/settings?set=1&autostreet=1&t=123")" "source=hkt;fallback=1;autostreet=1;alertdemo=0"
+ck "POST alias" "$(curl -s -X POST -d 'autostreet=0' $u/settings)" "source=hkt;fallback=1;autostreet=0;alertdemo=0"
+ck "put fallback=0" "$(curl -s -X PUT -d 'fallback=0' $u/settings)" "source=hkt;fallback=0;autostreet=0;alertdemo=0"
+ck "put fallback=2 -> 400" "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -d 'fallback=2' $u/settings)" "400"
+ck "put source=vietmap ignored" "$(curl -s -X PUT -d 'source=vietmap' $u/settings)" "source=hkt;fallback=0;autostreet=0;alertdemo=0"
+ck "put fallback=1 (restore)" "$(curl -s -X PUT -d 'fallback=1' $u/settings)" "source=hkt;fallback=1;autostreet=0;alertdemo=0"
+ck "put lanes=2 = unknown key, no change" "$(curl -s -X PUT -d 'lanes=2' $u/settings)" "source=hkt;fallback=1;autostreet=0;alertdemo=0"
 ck "put alert in settings -> 400" "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -d 'alert=2' $u/settings)" "400"
 ck "delete settings -> 405" "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE $u/settings)" "405"
 ck "unknown -> 404" "$(curl -s -o /dev/null -w '%{http_code}' $u/nope)" "404"
@@ -43,10 +47,10 @@ ck "preflight" "$(curl -s -o /dev/null -w '%{http_code}' -X OPTIONS $u/speedaler
 ck "bad url" "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d 'url=http://evil.com/x' $u/settings/listen)" "400"
 curl -s -o /dev/null -X POST -d "url=http://127.0.0.1:$CBPORT/cb" $u/settings/listen
 sleep 0.5
-ck "immediate push on listen" "$(tail -1 "$T/cb.log")" "/cb enabled=1;source=hkt;lanes=0;autostreet=0;alertdemo=0"
+ck "immediate push on listen" "$(tail -1 "$T/cb.log")" "/cb source=hkt;fallback=1;autostreet=0;alertdemo=0"
 curl -s -o /dev/null -X PUT -d 'source=waze' $u/settings
 sleep 0.5
-ck "broadcast on change" "$(tail -1 "$T/cb.log")" "/cb enabled=1;source=waze;lanes=0;autostreet=0;alertdemo=0"
+ck "broadcast on change" "$(tail -1 "$T/cb.log")" "/cb source=waze;fallback=1;autostreet=0;alertdemo=0"
 L=$(wc -l < "$T/cb.log")
 curl -s -o /dev/null -X PUT -d 'source=waze' $u/settings; sleep 0.4
 ck "no broadcast without change" "$(wc -l < "$T/cb.log")" "$L"
@@ -59,15 +63,15 @@ sleep 0.25
 t0=$(python3 -I -c 'import time;print(int(time.time()*1000))')
 S=$(curl -s $u/settings)
 t1=$(python3 -I -c 'import time;print(int(time.time()*1000))')
-ck "settings answers during alert op" "$S" "enabled=1;source=waze;lanes=0;autostreet=0;alertdemo=0"
+ck "settings answers during alert op" "$S" "source=waze;fallback=1;autostreet=0;alertdemo=0"
 [ $((t1 - t0)) -lt 300 ] && ck "settings fast" ok ok || ck "settings fast ($((t1 - t0)) ms)" slow ok
-ck "put settings during alert op" "$(curl -s -X PUT -d lanes=1 $u/settings)" "enabled=1;source=waze;lanes=1;autostreet=0;alertdemo=0"
+ck "put settings during alert op" "$(curl -s -X PUT -d autostreet=1 $u/settings)" "source=waze;fallback=1;autostreet=1;alertdemo=0"
 ck "second alert op busy" "$(curl -s -o /dev/null -w '%{http_code}' $u/speedalert)" "409"
 wait_for() { i=0; while [ $i -lt 40 ]; do [ -s "$T/alert.out" ] && return; sleep 0.25; i=$((i+1)); done; }
 wait_for
 ck "alert put reply" "$(cat "$T/alert.out")" "alert=4;alertfailed=0"
 sleep 0.5
-ck "demo in settings" "$(curl -s $u/settings)" "enabled=1;source=waze;lanes=1;autostreet=0;alertdemo=1"
+ck "demo in settings" "$(curl -s $u/settings)" "source=waze;fallback=1;autostreet=1;alertdemo=1"
 ck "demo broadcast" "$(tail -1 "$T/cb.log" | sed 's/.*alertdemo/alertdemo/')" "alertdemo=1"
 ck "alert put 2 clears demo" "$(curl -s -X PUT -d 'alert=2' $u/speedalert)" "alert=2;alertfailed=0"
 sleep 0.5

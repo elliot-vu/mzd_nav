@@ -2,8 +2,8 @@
  *
  * C99, không trạng thái ẩn, không socket (mạng nằm ở usercfg_net.*). API HTTP của usercfg
  * (127.0.0.1:47650, loopback). Cài đặt người dùng — KHÔNG đụng D-Bus, luôn trả ngay:
- *   GET    /settings         -> "enabled=1;source=hkt;lanes=1;autostreet=0;alertdemo=0"
- *   PUT    /settings         body form, giá trị TƯỜNG MINH, tuỳ chọn từng khoá: "enabled=0|1&source=waze|vietmap|hkt&lanes=0|1|2&autostreet=0|1|2"
+ *   GET    /settings         -> "source=hkt;fallback=1;autostreet=0;alertdemo=0"
+ *   PUT    /settings         body form, giá trị TƯỜNG MINH, tuỳ chọn từng khoá: "source=waze|hkt&fallback=0|1&autostreet=0|1|2"
  *                            (khoá `alert`/`alertdemo` -> 400, không đổi gì). Trả dòng settings mới.
  *   POST   /settings/listen  body "url=http://127.0.0.1:<port>/<path>"  -> đăng ký callback (đẩy ngay 1 lần)
  *   DELETE /settings/listen  body "url=..."                              -> huỷ đăng ký
@@ -41,9 +41,9 @@ typedef struct {
     int alertdemo;   /* 0/1: Demo 10 km/h của Speed Limit Alert (trạng thái tạm, KHÔNG ghi file; .so hiện biển 10) */
 } UcSettings;
 
-/* "enabled=1;source=hkt;lanes=1;autostreet=0;alertdemo=0". Trả độ dài, -1 nếu cap nhỏ. */
+/* "source=hkt;fallback=1;autostreet=0;alertdemo=0". Trả độ dài, -1 nếu cap nhỏ. */
 int  uc_format(char *out, size_t cap, const UcSettings *s);
-/* Phân tích nghiêm ngặt dòng trên (enabled/source/lanes/autostreet bắt buộc, alertdemo mặc định 0 (0/1),
+/* Phân tích nghiêm ngặt dòng trên (source/fallback/autostreet bắt buộc; `enabled=`/`lanes=` cũ = khoá lạ, bỏ qua, alertdemo mặc định 0 (0/1),
  * khoá lạ bỏ qua, giá trị ngoài miền -> từ chối). 1 = OK. */
 int  uc_parse(const char *body, UcSettings *out);
 

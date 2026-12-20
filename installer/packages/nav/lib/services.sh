@@ -31,7 +31,7 @@ uc_config_install() {
         cp -f "$MOD_DIR/config" "$_t" || fail "Cannot migrate config"
         log "Migrated $MOD_DIR/config -> $UCDIR/config"
     else
-        printf 'enabled=1\nsource=waze\nlanes=1\nautostreet=0\n' > "$_t" || fail "Cannot write default config"
+        printf 'source=hkt\nfallback=1\nautostreet=0\n' > "$_t" || fail "Cannot write default config"
     fi
     sync
     mv -f "$_t" "$UCDIR/config" || fail "Cannot place $UCDIR/config"

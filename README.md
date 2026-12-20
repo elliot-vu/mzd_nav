@@ -1,4 +1,4 @@
-# splimd — Giới hạn tốc độ lên HUD Mazda CMU150 (GPS + Waze/Vietmap)
+# splimd — Giới hạn tốc độ lên HUD Mazda CMU150 (GPS + Waze/HKT + Vietmap)
 
 Đọc **GPS** của xe, tra **giới hạn tốc độ** từ index bản đồ đã trích sẵn (Waze)
 và hiện biển số lên HUD CarPlay. Tất cả chạy **trong một tiến trình**: engine và listener
@@ -9,8 +9,8 @@ daemon riêng, không còn autorun.
 - Đường **không có dữ liệu** hoặc suy luận (đường đôi = 60) → **nhấp nháy** (1s hiện / 1s tắt).
 - Khớp đường theo **vị trí và hướng** + hysteresis → không nhảy đường khi GPS lệch.
 - Dữ liệu cũ > 8s (mất GPS, tắt trong Settings) → biển tự ẩn; chỉ hiện khi 5 ≤ limit ≤ 200.
-- Settings của xe có thêm dòng **Speed data: Waze / Vietmap / Off** (cấu hình lưu ở
-  `/data_persist/splimd/config`).
+- Settings của xe có thêm dòng **Secondary source: HKT / Waze** và ô tick **Secondary source enabled** (cấu hình lưu ở
+  `/data_persist/usercfg/config`).
 
 ## Bố cục repo
 
@@ -22,9 +22,9 @@ daemon riêng, không còn autorun.
 | `scripts/` | `build_index.py`, `settings-row.sh` |
 | `installer/` | Bộ cài/gỡ qua USB (`run.sh` + `app/` payload) |
 
-## Vietmap Live BLE (`source=vietmap`)
+## Vietmap Live BLE
 
-`source=vietmap` dùng giao thức Vietmap Live BLE H50. `libbtle_shim.so` giải mã gói H50 và gửi UDP tới `vmhud_rx`. HUD lấy hướng rẽ từ mã thao tác H50. Luồng này hoạt động độc lập với OCR và tệp `.idx`.
+Vietmap luôn ưu tiên cao nhất về limit và làn; `source` chỉ chọn Waze/HKT cho splim. Secondary source enabled (tick): khi Vietmap không có limit/làn thì HUD hiện của Waze/HKT; bỏ tick: chỉ Vietmap (Waze/HKT vẫn match và hiện ở System Health). Dùng giao thức Vietmap Live BLE H50. `libbtle_shim.so` giải mã gói H50 và gửi UDP tới `vmhud_rx`. HUD lấy hướng rẽ từ mã thao tác H50. Luồng này hoạt động độc lập với OCR và tệp `.idx`.
 
 ## Dựng index (tùy chọn)
 

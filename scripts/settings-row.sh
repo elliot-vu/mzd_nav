@@ -19,8 +19,8 @@
 #      vá HUDTab -> Mazda 2 dùng HUDTabJ36 nên không thấy row.)
 #      Chèn ở CUỐI vì firmware truy cập item theo chỉ số cố định (HUDTab/J36: 0..5,
 #      J78: 0..6, vòng for disable cũng cố định) -> item thêm không làm lệch gì.
-#      Row 1 "Speed data": chạm để xoay vòng nguồn Waze -> Vietmap -> HKT -> Off (mặc định Waze; v10; Vietmap = nhận giới hạn tốc độ từ Vietmap Live qua BLE (vmhud_rx), query source=vietmap).
-#      Row 2 "Lane guide": chạm để xoay vòng Off <-> On (mặc định On; query lanes=N).
+#      Row 1 "Secondary source": chạm để xoay HKT <-> Waze (mặc định HKT; query source=hkt|waze; Vietmap luôn ưu tiên cao nhất, không chọn được).
+#      Row 2 "Secondary source enabled": item TICK (style03, image1 tick, nhãn cố định); tick = fallback=1 (khi Vietmap không có giới hạn/làn thì HUD hiện của Waze/HKT; mặc định tick). Chạm gửi fallback=<ngược lại trạng thái đã xác nhận>, tick vẽ theo trả lời usercfg; usercfg không trả lời -> bỏ tick + "Unavailable" tới khi trả lời lại.
 #      Row 3 "Auto Street/Lane": chạm để xoay Off -> Settings -> HUD direct (v7; mặc định Off;
 #      query autostreet=0|1|2) — tự chuyển CHudNavigation 4->3 khi có gợi ý làn rồi về 4 (logic nằm trong .so;
 #      1 = ghi registry qua Settings, 2 = gửi thẳng HUD).
@@ -31,7 +31,7 @@
 #
 #   2b) (v6) Dong bo nhan khi vao tab HUD: 3 ham ContextIn (_HUDTabCtxtIn / _HUDJ78TabCtxtIn /
 #      _CHUDJ36CtxtIn) goi them this._splimdSync() -> XHR GET /settings -> usercfg tra
-#      "enabled=1;source=waze;lanes=1;autostreet=1" -> _splimdApply() dat 3 bo dem + nhan + updateItems.
+#      "source=hkt;fallback=1;autostreet=1;alertdemo=0" -> _splimdApply() dat 3 bo dem + nhan + updateItems.
 #      Moi lan toggle cung dung body tra ve de dat nhan (nguon su that = .so). XHR loi -> giu nhan cu.
 #
 #   3) Mở khoá mục "Navigation" ở Settings > AD-Disp > Display Information (CHUD J36)
@@ -43,8 +43,8 @@
 
 PORT=47650
 MARKER="SplimdSource"
-# Dau hieu ban va HIEN TAI (v15: Lane guide chi Off/On, bo Demo; v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
-CUR_SIG="splimd-v16-getset"
+# Dau hieu ban va HIEN TAI (v19: doi nhan row dau thanh Secondary source; v18: row Secondary source HKT/Waze + row Secondary source enabled dang o tick, bo Off/Lane guide, itemCount +4; v17: them row Speed fallback On/Off, row Speed data chi Waze/HKT/Off, bo Vietmap; v16: GET/set; v15: Lane guide chi Off/On, bo Demo; v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
+CUR_SIG="splimd-v19-tick"
 
 
 # KHOA THEO FIRMWARE: chi va dung vehsettingsApp.js GOC cua MAZ_CMU-150_74.00.324A
@@ -152,8 +152,8 @@ do_install() {
         if (cur != "" && bumped && !inItems && line ~ /items[ \t]*:[ \t]*\[/) { inItems=1; print line; next }
         # dong "]" dau tien cua items -> chen row o CUOI list (truoc "]")
         if (cur != "" && inItems && line ~ /^[ \t]*\]/) {
-            print "            { appData : '\''SplimdSource'\'', text1 : '\''Speed data: Waze'\'', hasCaret : false, itemStyle : '\''style01'\'' },"
-            print "            { appData : '\''SplimdLanes'\'', text1 : '\''Lane guide: On'\'', hasCaret : false, itemStyle : '\''style01'\'' },"
+            print "            { appData : '\''SplimdSource'\'', text1 : '\''Secondary source: HKT'\'', hasCaret : false, itemStyle : '\''style01'\'' },"
+            print "            { appData : '\''SplimdFallback'\'', text1 : '\''Secondary source enabled'\'', image1 : '\''tick'\'', checked : true, hasCaret : false, itemStyle : '\''style03'\'' },"
             print "            { appData : '\''SplimdAutoStreet'\'', text1 : '\''Auto Street/Lane: Off'\'', hasCaret : false, itemStyle : '\''style01'\'' },"
             print "            { appData : '\''SplimdSpeedAlert'\'', text1 : '\''Speed Limit Alert'\'', label1 : '\''Unavailable'\'', hasCaret : false, itemStyle : '\''style06'\'' },"
             print line
@@ -211,15 +211,15 @@ do_install() {
         print "        case '\''SplimdSpeedAlert'\'':"
         print "            this._splimdAlertClick();"
         print "            break;"
-        # 1 row gop: xoay vong Waze -> Vietmap -> Off (mac dinh Waze). Nhan tu cap nhat.
+        # Secondary source: xoay HKT <-> Waze (mac dinh HKT); Secondary source enabled: o tick (fallback=0|1).
         print "        case '\''SplimdSource'\'':"
-        print "        case '\''SplimdLanes'\'':"
+        print "        case '\''SplimdFallback'\'':"
         print "        case '\''SplimdAutoStreet'\'':"
         print "            this._splimdCycle(appData);"
         print "            break;"
     }
     function printHelpers() {
-        print "//splimd-v16-getset (v16): XHR toi usercfg 127.0.0.1:47650; ghi (PUT) gui bang GET ?set=1&... (khong preflight CORS); chi xoay row khi da dong bo that + retry sync."
+        print "//splimd-v19-tick (v19): XHR toi usercfg 127.0.0.1:47650; ghi (PUT) gui bang GET ?set=1&... (khong preflight CORS); chi xoay row khi da dong bo that + retry sync."
         print "vehsettingsApp.prototype._splimdReq = function(m, p, b, done)"
         print "{"
         print "    var t = this;"
@@ -262,13 +262,12 @@ do_install() {
         print "        try {"
         print "            var q, txt;"
         print "            if (kind === '\''SplimdSource'\'') {"
-        print "                t._splimdSrc = (t._splimdSrc + 1) % 4;"
-        print "                q = (t._splimdSrc === 3) ? '\''enabled=0'\'' : ('\''enabled=1&source='\'' + ['\''waze'\'','\''vietmap'\'','\''hkt'\''][t._splimdSrc]);"
-        print "                txt = ['\''Speed data: Waze'\'','\''Speed data: Vietmap'\'','\''Speed data: HKT'\'','\''Speed data: OFF'\''][t._splimdSrc];"
-        print "            } else if (kind === '\''SplimdLanes'\'') {"
-        print "                t._splimdLane = (t._splimdLane + 1) % 2;"
-        print "                q = '\''lanes='\'' + t._splimdLane;"
-        print "                txt = ['\''Lane guide: OFF'\'','\''Lane guide: On'\''][t._splimdLane];"
+        print "                t._splimdSrc = 1 - t._splimdSrc;"
+        print "                q = '\''source='\'' + ['\''waze'\'','\''hkt'\''][t._splimdSrc];"
+        print "                txt = ['\''Secondary source: Waze'\'','\''Secondary source: HKT'\''][t._splimdSrc];"
+        print "            } else if (kind === '\''SplimdFallback'\'') {"
+        print "                t._splimdReq('\''PUT'\'', '\''settings'\'', '\''fallback='\'' + (t._splimdFb ? 0 : 1), function(body) { if (!t._splimdApply(body)) t._splimdTick(null); });"
+        print "                return;"
         print "            } else if (kind === '\''SplimdAutoStreet'\'') {"
         print "                t._splimdAuto = (t._splimdAuto + 1) % 3;"
         print "                q = '\''autostreet='\'' + t._splimdAuto;"
@@ -281,7 +280,8 @@ do_install() {
         print "    if (t._splimdKnown) { go(); return; }"
         print "    t._splimdReq('\''GET'\'', '\''settings'\'', null, function(body) {"
         print "        if (t._splimdApply(body)) go();"
-        print "        else t._splimdSetText(kind, ({SplimdSource: '\''Speed data'\'', SplimdLanes: '\''Lane guide'\'', SplimdAutoStreet: '\''Auto Street/Lane'\''})[kind] + '\'': Unavailable'\'');"
+        print "        else if (kind === '\''SplimdFallback'\'') t._splimdTick(null);"
+        print "        else t._splimdSetText(kind, ({SplimdSource: '\''Secondary source'\'', SplimdAutoStreet: '\''Auto Street/Lane'\''})[kind] + '\'': Unavailable'\'');"
         print "    });"
         print "};"
         print "vehsettingsApp.prototype._splimdSetText = function(kind, txt)"
@@ -291,6 +291,24 @@ do_install() {
         print "        for (var q = 0; q < L.length; q++) { var it = L[q] && L[q].items; if (!it) continue; for (var k = 0; k < it.length; k++) { if (it[k].appData === kind) { it[k].text1 = txt; break; } } }"
         print "        var lc = this._currentContextTemplate && this._currentContextTemplate.list2Ctrl;"
         print "        if (lc && lc.dataList && lc.dataList.items) { var di = lc.dataList.items; for (var j = 0; j < di.length; j++) { if (di[j].appData === kind) { di[j].text1 = txt; lc.updateItems(j, j); break; } } }"
+        print "    } catch(e){}"
+        print "};"
+        print "vehsettingsApp.prototype._splimdTick = function(v)"
+        print "{"
+        print "    try {"
+        print "        var L = [this._HUDTabCtxtDataListBrightnessControlOn, this._HUDJ78TabCtxtDataListBrightnessControlOn, this._CHUDJ36CtxtDataListBrightnessControlOn];"
+        print "        var lc = this._currentContextTemplate && this._currentContextTemplate.list2Ctrl;"
+        print "        if (lc && lc.dataList) L.push(lc.dataList);"
+        print "        for (var q = 0; q < L.length; q++) {"
+        print "            var it = L[q] && L[q].items; if (!it) continue;"
+        print "            for (var k = 0; k < it.length; k++) {"
+        print "                if (it[k].appData !== '\''SplimdFallback'\'') continue;"
+        print "                it[k].checked = (v === 1);"
+        print "                it[k].text1 = (v === null) ? '\''Secondary source enabled: Unavailable'\'' : '\''Secondary source enabled'\'';"
+        print "                if (lc && L[q] === lc.dataList) lc.updateItems(k, k);"
+        print "                break;"
+        print "            }"
+        print "        }"
         print "    } catch(e){}"
         print "};"
         print "vehsettingsApp.prototype._splimdSpeedAlert = function(next)"
@@ -340,18 +358,18 @@ do_install() {
         print "    try {"
         print "        var m = {}, p = String(body).split('\'';'\'');"
         print "        for (var i = 0; i < p.length; i++) { var kv = p[i].split('\''='\''); if (kv.length === 2) m[kv[0]] = kv[1]; }"
-        print "        if (m.enabled === undefined || m.source === undefined || m.lanes === undefined || m.autostreet === undefined) return false;"
-        print "        this._splimdSrc = (parseInt(m.enabled, 10) === 0) ? 3 : ((m.source === '\''vietmap'\'') ? 1 : ((m.source === '\''hkt'\'') ? 2 : 0));"
-        print "        var ln = parseInt(m.lanes, 10); this._splimdLane = (ln === 0) ? 0 : 1;"
+        print "        if (m.source === undefined || m.fallback === undefined || m.autostreet === undefined) return false;"
+        print "        this._splimdSrc = (m.source === '\''waze'\'') ? 0 : 1;"
+        print "        this._splimdFb = (parseInt(m.fallback, 10) === 0) ? 0 : 1;"
         print "        var au = parseInt(m.autostreet, 10); this._splimdAuto = (au === 2) ? 2 : (au ? 1 : 0);"
         print "        var lab = {};"
-        print "        lab.SplimdSource = ['\''Speed data: Waze'\'','\''Speed data: Vietmap'\'','\''Speed data: HKT'\'','\''Speed data: OFF'\''][this._splimdSrc];"
-        print "        lab.SplimdLanes = ['\''Lane guide: OFF'\'','\''Lane guide: On'\''][this._splimdLane];"
+        print "        lab.SplimdSource = ['\''Secondary source: Waze'\'','\''Secondary source: HKT'\''][this._splimdSrc];"
+        print "        lab.SplimdFallback = '\''Secondary source enabled'\'';"
         print "        lab.SplimdAutoStreet = ['\''Auto Street/Lane: Off'\'','\''Auto Street/Lane: Settings'\'','\''Auto Street/Lane: HUD direct'\''][this._splimdAuto];"
         print "        var L = [this._HUDTabCtxtDataListBrightnessControlOn, this._HUDJ78TabCtxtDataListBrightnessControlOn, this._CHUDJ36CtxtDataListBrightnessControlOn];"
-        print "        for (var q = 0; q < L.length; q++) { var it = L[q] && L[q].items; if (!it) continue; for (var k = 0; k < it.length; k++) { if (lab[it[k].appData] !== undefined) it[k].text1 = lab[it[k].appData]; } }"
+        print "        for (var q = 0; q < L.length; q++) { var it = L[q] && L[q].items; if (!it) continue; for (var k = 0; k < it.length; k++) { if (lab[it[k].appData] !== undefined) { it[k].text1 = lab[it[k].appData]; if (it[k].appData === '\''SplimdFallback'\'') it[k].checked = (this._splimdFb === 1); } } }"
         print "        var lc = this._currentContextTemplate && this._currentContextTemplate.list2Ctrl;"
-        print "        if (lc && lc.dataList && lc.dataList.items) { var di = lc.dataList.items; for (var j = 0; j < di.length; j++) { if (lab[di[j].appData] !== undefined) { di[j].text1 = lab[di[j].appData]; lc.updateItems(j, j); } } }"
+        print "        if (lc && lc.dataList && lc.dataList.items) { var di = lc.dataList.items; for (var j = 0; j < di.length; j++) { if (lab[di[j].appData] !== undefined) { di[j].text1 = lab[di[j].appData]; if (di[j].appData === '\''SplimdFallback'\'') di[j].checked = (this._splimdFb === 1); lc.updateItems(j, j); } } }"
         print "        this._splimdKnown = true;"
         print "        return true;"
         print "    } catch(e){ return false; }"
@@ -376,9 +394,11 @@ do_install() {
 
     # Kiem: dung 3 row (1 moi list HUD), 1 case, 1 URL (trong helper _splimdReq), 3 hook sync
     nrow=$(grep -c "SplimdSource', text1" "$TMP")
-    nrowl=$(grep -c "SplimdLanes', text1" "$TMP")
+    nrowl=$(grep -c "SplimdLanes" "$TMP")
+    nfrow=$(grep -c "SplimdFallback', text1" "$TMP")
+    nfcase=$(grep -c "case 'SplimdFallback'" "$TMP")
     ncase=$(grep -c "case 'SplimdSource'" "$TMP")
-    ncasel=$(grep -c "case 'SplimdLanes'" "$TMP")
+    ntick=$(grep -c "SplimdFallback', text1 : 'Secondary source enabled', image1 : 'tick', checked : true, hasCaret : false, itemStyle : 'style03'" "$TMP")
     narow=$(grep -c "SplimdAutoStreet', text1" "$TMP")
     nacase=$(grep -c "case 'SplimdAutoStreet'" "$TMP")
     nsarow=$(grep -c "SplimdSpeedAlert', text1" "$TMP")
@@ -389,8 +409,8 @@ do_install() {
     napply=$(grep -c "_splimdApply = function" "$TMP")
     nsig=$(grep -cF "$CUR_SIG" "$TMP")
     nreq=$(grep -c "this._splimdReq(" "$TMP")
-    if [ "$nrow" -ne 3 ] || [ "$nrowl" -ne 3 ] || [ "$ncase" -ne 1 ] || [ "$ncasel" -ne 1 ] || [ "$narow" -ne 3 ] || [ "$nacase" -ne 1 ] || [ "$nurl" -ne 1 ] || [ "$nnav" -ne 2 ] || [ "$nsync" -ne 3 ] || [ "$napply" -ne 1 ] || [ "$nsarow" -ne 3 ] || [ "$nsacase" -ne 1 ] || [ "$nreq" -ne 1 ] || [ "$nsig" -ne 1 ]; then
-        echo "LOI: so lan chen bat thuong (row=$nrow lrow=$nrowl case=$ncase lcase=$ncasel arow=$narow acase=$nacase sarow=$nsarow sacase=$nsacase url=$nurl nav=$nnav sync=$nsync apply=$napply req=$nreq sig=$nsig), huy."
+    if [ "$nrow" -ne 3 ] || [ "$nrowl" -ne 0 ] || [ "$nfrow" -ne 3 ] || [ "$ntick" -ne 3 ] || [ "$nfcase" -ne 1 ] || [ "$ncase" -ne 1 ] || [ "$narow" -ne 3 ] || [ "$nacase" -ne 1 ] || [ "$nurl" -ne 1 ] || [ "$nnav" -ne 2 ] || [ "$nsync" -ne 3 ] || [ "$napply" -ne 1 ] || [ "$nsarow" -ne 3 ] || [ "$nsacase" -ne 1 ] || [ "$nreq" -ne 1 ] || [ "$nsig" -ne 1 ]; then
+        echo "LOI: so lan chen bat thuong (row=$nrow lrow=$nrowl frow=$nfrow fcase=$nfcase case=$ncase lanes=$nrowl tick=$ntick arow=$narow acase=$nacase sarow=$nsarow sacase=$nsacase url=$nurl nav=$nnav sync=$nsync apply=$napply req=$nreq sig=$nsig), huy."
         rm -f "$TMP" "$TMP.err"; return 1
     fi
 
@@ -405,7 +425,7 @@ do_install() {
 
     cat "$TMP" > "$F"
     rm -f "$TMP" "$TMP.err"
-    echo "OK: da chen row nguon (Waze/Vietmap/Off) + row Lane guide (Off/On) + row Auto Street/Lane (Off/Settings/HUD direct) + row Speed Limit Alert + mo khoa AD-Disp > Display Information > Navigation (backup: $BAK)."
+    echo "OK: da chen row Secondary source (HKT/Waze) + row Secondary source enabled (o tick) + row Auto Street/Lane (Off/Settings/HUD direct) + row Speed Limit Alert + mo khoa AD-Disp > Display Information > Navigation (backup: $BAK)."
     return 0
 }
 

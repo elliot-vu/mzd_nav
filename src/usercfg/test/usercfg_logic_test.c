@@ -17,26 +17,35 @@ int main(void)
     memset(&s, 0, sizeof s);
     splim_config_read("/nonexistent/x", &s.cfg);
     /* format / parse */
-    CHECK("format default", uc_format(buf, sizeof buf, &s) > 0 && !strcmp(buf, "enabled=1;source=waze;lanes=1;autostreet=0;alertdemo=0"));
-    s.cfg.source = SPLIM_SRC_HKT; s.alertdemo = 1; s.cfg.lanes = 0;
+    CHECK("format default", uc_format(buf, sizeof buf, &s) > 0 && !strcmp(buf, "source=hkt;fallback=1;autostreet=0;alertdemo=0"));
+    s.cfg.source = 0; s.alertdemo = 1; s.cfg.fallback = 0;
     uc_format(buf, sizeof buf, &s);
-    CHECK("format hkt demo", !strcmp(buf, "enabled=1;source=hkt;lanes=0;autostreet=0;alertdemo=1"));
+    CHECK("format waze demo fallback off", !strcmp(buf, "source=waze;fallback=0;autostreet=0;alertdemo=1"));
     { char sm[10]; CHECK("format cap small", uc_format(sm, sizeof sm, &s) == -1); }
-    CHECK("parse roundtrip", uc_parse(buf, &t) && t.cfg.source == SPLIM_SRC_HKT && t.alertdemo == 1 && t.cfg.lanes == 0);
-    CHECK("parse ignores unknown/ble", uc_parse("enabled=0;source=waze;lanes=0;autostreet=2;ble=5", &t) && t.cfg.autostreet == 2 && t.alertdemo == 0);
-    CHECK("parse missing field", !uc_parse("enabled=0;source=waze;lanes=0", &t));
-    CHECK("parse bad source", !uc_parse("enabled=0;source=x;lanes=0;autostreet=0", &t));
-    CHECK("parse bad range", !uc_parse("enabled=2;source=waze;lanes=0;autostreet=0", &t));
-    CHECK("parse bad demo", !uc_parse("enabled=1;source=waze;lanes=0;autostreet=0;alertdemo=2", &t));
+    CHECK("parse roundtrip", uc_parse(buf, &t) && t.cfg.source == 0 && t.alertdemo == 1 && t.cfg.fallback == 0);
+    CHECK("parse ignores unknown/ble/old enabled+lanes", uc_parse("enabled=0;source=waze;fallback=0;lanes=0;autostreet=2;ble=5", &t) && t.cfg.autostreet == 2 && t.alertdemo == 0 && t.cfg.fallback == 0);
+    CHECK("parse missing field", !uc_parse("source=waze;fallback=1", &t));
+    CHECK("parse missing fallback", !uc_parse("source=waze;autostreet=0", &t));
+    CHECK("parse bad fallback", !uc_parse("source=waze;fallback=2;autostreet=0", &t));
+    CHECK("parse vietmap source rejected", !uc_parse("source=vietmap;fallback=1;autostreet=0", &t));
+    CHECK("parse bad source", !uc_parse("source=x;fallback=1;autostreet=0", &t));
+    CHECK("parse bad range", !uc_parse("source=waze;fallback=1;autostreet=3", &t));
+    CHECK("parse bad demo", !uc_parse("source=waze;fallback=1;autostreet=0;alertdemo=2", &t));
     CHECK("parse null", !uc_parse(NULL, &t));
     /* update */
     memset(&s, 0, sizeof s); splim_config_read("/nonexistent/x", &s.cfg); s.alertdemo = 1;
-    CHECK("update source+lanes", uc_apply_update("source=hkt&lanes=1", &s, &n) == 1 && n.cfg.source == SPLIM_SRC_HKT && n.cfg.lanes == 1 && n.alertdemo == 1);
-    CHECK("update no change", uc_apply_update("enabled=1", &s, &n) == 0);
+    CHECK("update source", uc_apply_update("source=waze", &s, &n) == 1 && n.cfg.source == 0 && n.alertdemo == 1);
+    CHECK("update fallback=0", uc_apply_update("fallback=0", &s, &n) == 1 && n.cfg.fallback == 0 && n.cfg.source == s.cfg.source);
+    CHECK("update fallback same -> 0", uc_apply_update("fallback=1", &s, &n) == 0);
+    CHECK("update fallback_toggle", uc_apply_update("fallback_toggle=1", &s, &n) == 1 && n.cfg.fallback == 0);
+    CHECK("update rejects fallback=2", uc_apply_update("fallback=2", &s, &n) == -1);
+    CHECK("update rejects fallback=", uc_apply_update("fallback=", &s, &n) == -1);
+    CHECK("update source=vietmap ignored", uc_apply_update("source=vietmap", &s, &n) == 0);
+    CHECK("update enabled=0 = unknown key", uc_apply_update("enabled=0", &s, &n) == 0);
+    CHECK("update lanes=0 / lanes=2 = unknown key", uc_apply_update("lanes=0", &s, &n) == 0 && uc_apply_update("lanes=2", &s, &n) == 0);
+    CHECK("update unknown + real", uc_apply_update("enabled=0&fallback=0", &s, &n) == 1 && n.cfg.fallback == 0);
     CHECK("update rejects alert", uc_apply_update("alert=2", &s, &n) == -1);
-    CHECK("update rejects alert mixed", uc_apply_update("lanes=1&alert=2", &s, &n) == -1);
-    CHECK("update rejects lanes=2", uc_apply_update("lanes=2", &s, &n) == -1);
-    CHECK("parse normalizes lanes=2 -> 1", uc_parse("enabled=1;source=waze;lanes=2;autostreet=0", &t) && t.cfg.lanes == 1);
+    CHECK("update rejects alert mixed", uc_apply_update("fallback=1&alert=2", &s, &n) == -1);
     CHECK("update rejects alertdemo", uc_apply_update("alertdemo=1", &s, &n) == -1);
     CHECK("update empty", uc_apply_update("", &s, &n) == 0);
     /* alert form */
@@ -100,9 +109,9 @@ int main(void)
         q = R("GET", "/settings");            CHECK("route get", uc_route(&q) == UC_A_SETTINGS_GET);
         q = R("PUT", "/settings");            CHECK("route put", uc_route(&q) == UC_A_SETTINGS_PUT);
         q = R("POST", "/settings");           CHECK("route post settings = put", uc_route(&q) == UC_A_SETTINGS_PUT);
-        q = R("GET", "/settings"); strcpy(q.query, "set=1&enabled=0&t=5");
+        q = R("GET", "/settings"); strcpy(q.query, "set=1&fallback=0&t=5");
         CHECK("route get set=1 = put", uc_route(&q) == UC_A_SETTINGS_PUT);
-        { char f[64]; uc_req_form(&q, f, sizeof f); CHECK("form from query", !strcmp(f, "enabled=0")); }
+        { char f[64]; uc_req_form(&q, f, sizeof f); CHECK("form from query", !strcmp(f, "fallback=0")); }
         q = R("GET", "/speedalert"); strcpy(q.query, "set=1&alert=2&t=5");
         CHECK("route get speedalert set=1", uc_route(&q) == UC_A_ALERT_PUT);
         q = R("GET", "/settings"); strcpy(q.query, "t=5");
@@ -136,9 +145,9 @@ int main(void)
         snprintf(p, sizeof p, "%s/new", dir); snprintf(l, sizeof l, "%s/legacy", dir);
         CHECK("migrate no legacy", uc_config_migrate(p, l) == 0 && access(p, F_OK) != 0);
         { FILE *f = fopen(l, "w"); fputs("enabled=0\nsource=hkt\nlanes=2\nautostreet=1\n", f); fclose(f); }
-        CHECK("migrate copies", uc_config_migrate(p, l) == 1 && splim_config_read(p, &c) && c.enabled == 0 && c.source == SPLIM_SRC_HKT && c.lanes == 1 && c.autostreet == 1);
+        CHECK("migrate copies (enabled=0 -> fallback=0)", uc_config_migrate(p, l) == 1 && splim_config_read(p, &c) && c.fallback == 0 && c.source == SPLIM_SRC_HKT && c.autostreet == 1);
         { FILE *f = fopen(l, "w"); fputs("enabled=1\n", f); fclose(f); }
-        CHECK("migrate once only", uc_config_migrate(p, l) == 0 && splim_config_read(p, &c) && c.enabled == 0);
+        CHECK("migrate once only", uc_config_migrate(p, l) == 0 && splim_config_read(p, &c) && c.fallback == 0);
         CHECK("legacy untouched", access(l, F_OK) == 0);
         unlink(p); unlink(l); rmdir(dir);
     }

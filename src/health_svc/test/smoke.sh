@@ -59,8 +59,8 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 PY
-echo "svc=drive_assist_svc;pid=1;enabled=1;source=hkt;lanes=1;autostreet=0;speed_idx=1;lane_idx=1;fix_age_s=2;limit=50" > "$T/da.txt"
-echo "svc=btle_svc;pid=2;enabled=1;source=hkt;vietmap_active=0;ble_age_s=1;limit=60;link=1;icon=254;ndist=300;street=Le Loi;lane_dirs=0x03030105" > "$T/bt.txt"
+echo "svc=drive_assist_svc;pid=1;source=hkt;fallback=1;autostreet=0;speed_idx=1;lane_idx=1;fix_age_s=2;limit=50" > "$T/da.txt"
+echo "svc=btle_svc;pid=2;source=hkt;fallback=1;vietmap_active=0;ble_age_s=1;limit=60;link=1;icon=254;ndist=300;street=Le Loi;lane_dirs=0x03030105" > "$T/bt.txt"
 python3 -I "$T/stub.py" $DAP "$T/da.txt" & PIDS="$PIDS $!"
 python3 -I "$T/stub.py" $BTP "$T/bt.txt" & PIDS="$PIDS $!"
 echo "svc=carplay_so;armed=1;tbt_entity=1;road=Le Loi;turn_event=5;dist_m=250" > "$T/cp.txt"
@@ -79,7 +79,7 @@ sleep 1.5
 ck "7 services" "$(jq http://127.0.0.1:$HP/services "len(d['services'])")" 7
 ck "usercfg running" "$(svc usercfg "['running']")" True
 ck "usercfg state ok" "$(svc usercfg "['state']")" ok
-ck "usercfg mode has source" "$(svc usercfg "['mode']['source']")" waze
+ck "usercfg mode has source" "$(svc usercfg "['mode']['source']")" hkt
 ck "usercfg uptime from stat" "$(svc usercfg "['uptime_s']")" 999
 ck "usercfg rss kb" "$(svc usercfg "['rss_kb']")" $((50 * $(getconf PAGESIZE) / 1024))
 ck "navhud state ok" "$(svc navigation_hud_svc "['state']")" ok
@@ -107,7 +107,7 @@ ck "navhud snapshot ok" "$(svc navigation_hud_svc "['mode']['snapshot_ok']")" 1
 ck "shim crash counter" "$(svc btle_shim "['crash']")" 0
 ck "restart idle" "$(jq http://127.0.0.1:$HP/services "d['restart']['state']")" idle
 # warn / down transitions
-echo "svc=drive_assist_svc;enabled=1;speed_idx=0;lane_idx=0" > "$T/da.txt"
+echo "svc=drive_assist_svc;source=hkt;speed_idx=0;lane_idx=0" > "$T/da.txt"
 wait_for "svc drive_assist_svc \"['state']\"" 5 warn; ck "drive warn when idx missing" "$(svc drive_assist_svc "['state']")" warn
 ck "drive yellow" "$(svc drive_assist_svc "['color']")" yellow
 touch "$PER/btle_shim/btle_off"

@@ -315,13 +315,13 @@ const char *hl_eval(int idx, const HlFacts *f, char *note, size_t notecap)
     if (f->probed > 0) {
         if (idx == HL_USERCFG && kv_long(f->kv, "alertfailed", 0) == 1) { snprintf(note, notecap, "speed alert not readable"); st = "warn"; }
         if (idx == HL_NAVHUD && kv_long(f->kv, "snapshot_ok", 1) == 0) { snprintf(note, notecap, "HUD data unreadable"); st = "warn"; }
-        if (idx == HL_DRIVE && kv_long(f->kv, "enabled", 0) == 1) {
+        if (idx == HL_DRIVE) {
             long fa = kv_long(f->kv, "fix_age_s", -1);
             if (kv_long(f->kv, "speed_idx", 1) == 0) { snprintf(note, notecap, "speed index missing"); st = "warn"; }
             else if (fa > HL_FIX_STALE_S) { snprintf(note, notecap, "no GPS fix for %lds", fa); st = "warn"; }
             else if (fa < 0 && f->uptime_s > 120) { snprintf(note, notecap, "no GPS fix yet"); st = "warn"; }
         }
-        if (idx == HL_BTLE && kv_long(f->kv, "vietmap_active", 0) == 1 && kv_long(f->kv, "link", 0) == 1 &&
+        if (idx == HL_BTLE && kv_long(f->kv, "link", 0) == 1 &&
             kv_long(f->kv, "ble_age_s", 0) > HL_BLE_STALE_S) { snprintf(note, notecap, "BLE link silent %lds", kv_long(f->kv, "ble_age_s", 0)); st = "warn"; }
     }
     if (idx == HL_CARPLAY && f->lib_loaded == 0) { snprintf(note, notecap, "mod not loaded"); st = "warn"; }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Smoke test drive_assist_svc (ban host): chay that voi navigation_hud_svc host (D-Bus gia) + usercfg host (D-Bus gia).
 # GPS gia: file /tmp/da_smoke/stub_fix.txt ("lat lon spd crs", -DDA_HOST_STUB). Kiem: activate splim/lane, PUT limit/lanes,
-# lane theo mui ten CarPlay (GET /hud/snapshot), deactive khi tat, source=vietmap khong activate splim.
+# lane theo mui ten CarPlay (GET /hud/snapshot), deactive khi tat, Vietmap limit thang splim, fallback=0 -> splim khong active nhung engine van detect.
 # Dung: smoke.sh <build/drive_assist_host> <build/navhud_host> <build/usercfg_host>
 export HUDLOG_FLUSH_MS=100   # hudlog host tests: flush quickly
 DA=${1:-build/drive_assist_host}; NH=${2:-build/navhud_host}; UC=${3:-build/usercfg_host}
@@ -34,6 +34,8 @@ python3 -I scripts/build_index.py "$T/s.geojson" --source waze --speed-out "$D/v
 "$NH" --port $NHP --log "$T/nh.log" --lease 10000 --keepalive 500 & PIDS="$!"
 "$UC" --port $UCP --dir "$T/uc" --legacy "$T/none" --log "$T/uc.log" & PIDS="$PIDS $!"
 sleep 1
+# mac dinh source=hkt (idx test la waze) -> chon waze truoc khi engine chay
+curl -s -o /dev/null -X PUT -d 'source=waze' http://127.0.0.1:$UCP/settings
 fix 21.0005
 "$DA" --log "$T/da.log" & PIDS="$PIDS $!"
 
@@ -51,22 +53,61 @@ ck "carplay left turn -> lane 0 marked" "$(wait_snap lanes 0116160000000000 6)" 
 ck "carplay keeps nav owner" "$(snap nav_owner)" carplay
 curl -s -o /dev/null -X POST -d source=carplay http://127.0.0.1:$NHP/hud/deactive
 
-# tat enabled -> splim deactive (limit_owner=none, limit=0)
-curl -s -o /dev/null -X PUT -d 'enabled=0' http://127.0.0.1:$UCP/settings
-ck "disabled -> limit owner none" "$(wait_snap limit_owner none 8)" none
-ck "disabled -> limit 0" "$(snap limit)" 0
-# bat lai
-curl -s -o /dev/null -X PUT -d 'enabled=1' http://127.0.0.1:$UCP/settings
-fix 21.0005
-ck "re-enabled -> limit 50" "$(wait_snap limit 50 10)" 50
-# source=vietmap: drive_assist KHONG activate splim (gioi han do .so/BLE lo)
+src() { curl -s http://127.0.0.1:$NHP/hud/sources | grep "^splim\.$1=" | cut -d= -f2-; }
+wait_hl() { i=0; while [ $i -lt $(($3 * 5)) ]; do v=$(hl "$1"); [ "$v" = "$2" ] && { echo "$v"; return; }; sleep 0.2; i=$((i+1)); done; echo "$v"; }
+hl() { curl -s http://127.0.0.1:47696/health | tr ';' '\n' | grep "^$1=" | cut -d= -f2-; }
+# Vietmap (btle_svc gia) co limit 40: thang splim 50 (source=waze), splim van duoc day nhung bi che
+curl -s -o /dev/null -X POST -d source=vietmap http://127.0.0.1:$NHP/hud/active
+curl -s -o /dev/null -X PUT -d 'source=vietmap&limit=40' http://127.0.0.1:$NHP/hud/data
+ck "vietmap 40 beats splim 50" "$(wait_snap limit 40 6)" 40
+ck "limit owner vietmap" "$(snap limit_owner)" vietmap
+case "$(snap active)" in *splim*) ;; *) fail=$((fail+1)); echo "FAIL: splim must stay active while vietmap owns the limit (fallback=1)";; esac
+ck "vietmap owns: /hud/sources splim.active=1" "$(src active)" 1
+ck "vietmap owns: /hud/sources splim.limit kept" "$(src limit)" 50
+ck "vietmap owns: health match_val live" "$(hl match_val)" 50
+# Vietmap khong con limit -> fallback splim
+curl -s -o /dev/null -X PUT -d 'source=vietmap&clear=limit' http://127.0.0.1:$NHP/hud/data
+ck "vietmap no limit -> splim 50" "$(wait_snap limit 50 6)" 50
+ck "health fallback=1" "$(hl fallback)" 1
+# fallback=0: splim khong con active, nhung engine van detect (health match_val)
+curl -s -o /dev/null -X PUT -d 'fallback=0' http://127.0.0.1:$UCP/settings
+ck "fallback=0: splim not shown" "$(wait_snap limit_owner none 8)" none
+case "$(snap active)" in *splim*) fail=$((fail+1)); echo "FAIL: splim still active under fallback=0";; esac
+ck "fallback=0: health fallback=0" "$(hl fallback)" 0
+ck "fallback=0: engine still detects (match_val)" "$(hl match_val)" 50
+# fallback=0 nhung Vietmap co limit -> van hien limit Vietmap
+curl -s -o /dev/null -X PUT -d 'source=vietmap&limit=45' http://127.0.0.1:$NHP/hud/data
+ck "fallback=0: vietmap limit still shown" "$(wait_snap limit 45 6)" 45
+curl -s -o /dev/null -X PUT -d 'source=vietmap&clear=limit' http://127.0.0.1:$NHP/hud/data
+curl -s -o /dev/null -X POST -d source=vietmap http://127.0.0.1:$NHP/hud/deactive
+# bat lai fallback -> splim tro lai
+curl -s -o /dev/null -X PUT -d 'fallback=1' http://127.0.0.1:$UCP/settings
+ck "fallback=1 again -> splim 50" "$(wait_snap limit 50 8)" 50
+# source=vietmap khong con la gia tri hop le: bi bo qua, source van waze
 curl -s -o /dev/null -X PUT -d 'source=vietmap' http://127.0.0.1:$UCP/settings
-ck "vietmap: splim not active" "$(wait_snap limit_owner none 8)" none
-case "$(snap active)" in *splim*) fail=$((fail+1)); echo "FAIL: splim still active under source=vietmap";; esac
-# lanes=0 va enabled -> khong con nguon nao
-curl -s -o /dev/null -X PUT -d 'lanes=0' http://127.0.0.1:$UCP/settings
-ck "lanes off -> no lane source" "$(wait_snap lanes_owner none 8)" none
-ck "lanes=2 rejected" "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -d 'lanes=2' http://127.0.0.1:$UCP/settings)" 400
+ck "source=vietmap ignored" "$(hl source)" waze
+# fallback=0 + Vietmap khong co limit: splim va lane khong duoc day, engine van detect (System Health)
+curl -s -o /dev/null -X PUT -d 'fallback=0' http://127.0.0.1:$UCP/settings
+fix 21.0015
+ck "fallback=0: splim inactive" "$(wait_snap limit_owner none 8)" none
+ck "fallback=0: /hud/sources splim.active=0" "$(src active)" 0
+ck "fallback=0: lane source not pushed" "$(wait_snap lanes_owner none 8)" none
+ck "fallback=0: still detects (match_val)" "$(hl match_val)" 50
+ck "fallback=0: lane still detected (lane_count)" "$(hl lane_count)" 3
+# fallback=0 + Vietmap co limit: Vietmap van hien
+curl -s -o /dev/null -X POST -d source=vietmap http://127.0.0.1:$NHP/hud/active
+curl -s -o /dev/null -X PUT -d 'source=vietmap&limit=40' http://127.0.0.1:$NHP/hud/data
+ck "fallback=0: vietmap 40 shown" "$(wait_snap limit 40 8)" 40
+curl -s -o /dev/null -X PUT -d 'source=vietmap&clear=limit' http://127.0.0.1:$NHP/hud/data
+curl -s -o /dev/null -X POST -d source=vietmap http://127.0.0.1:$NHP/hud/deactive
+# fallback=1 tro lai -> splim + lane day lai ngay
+curl -s -o /dev/null -X PUT -d 'fallback=1' http://127.0.0.1:$UCP/settings
+fix 21.0005
+ck "fallback=1 again: splim 50" "$(wait_snap limit 50 10)" 50
+ck "fallback=1 again: /hud/sources splim.active=1" "$(src active)" 1
+# khoa cu enabled/lanes bi bo qua (khong con y nghia), khong doi hanh vi
+ck "old enabled/lanes keys ignored" "$(curl -s -X PUT -d 'enabled=0&lanes=0' http://127.0.0.1:$UCP/settings)" "source=waze;fallback=1;autostreet=0;alertdemo=0"
+ck "still limit 50 after old keys" "$(wait_snap limit 50 4)" 50
 
 [ $fail -eq 0 ] && echo "drive_assist smoke: ok" || { echo "drive_assist smoke: $fail FAIL"; tail -20 "$T"/da_*.log; }
 [ $fail -eq 0 ]

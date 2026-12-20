@@ -75,17 +75,17 @@ J=$(curl -s -m 5 "$B/status?t=$TOKEN")
 has "rebooting state" "$J" '"state":"rebooting"'
 
 # home state + features
-printf 'state=home\nfeature=\nfeats=hud|x2|BAD!|toolongidentifier1\nf_hud=Mazda HUD|CarPlay "HUD"|Installed · build abc|1\nf_x2=Second||Not installed|0\nf_BAD!=no|no|no|1\n' > "$D/status"
+printf 'state=home\nfeature=\nfeats=hud|x2|BAD!|toolongidentifier1\nf_hud=Mazda HUD|CarPlay "HUD"|Installed - build abc|1\nf_x2=Second||Not installed|0\nf_BAD!=no|no|no|1\n' > "$D/status"
 J=$(curl -s -m 5 "$B/status?t=$TOKEN")
 has "home state" "$J" '"state":"home"'
 has "feature empty" "$J" '"feature":""'
-has "feature hud" "$J" '"features":[{"id":"hud","title":"Mazda HUD","desc":"CarPlay \"HUD\"","status":"Installed · build abc","on":true,"ok":true,"why":"","upd":"","iver":"","actions":[],"reboot":[],"version":"","install_desc":"","uninstall_desc":"","logs_desc":"","confirm":""},{"id":"x2","title":"Second","desc":"","status":"Not installed","on":false,"ok":true,"why":"","upd":"","iver":"","actions":[],"reboot":[],"version":"","install_desc":"","uninstall_desc":"","logs_desc":"","confirm":""}]'
+has "feature hud" "$J" '"features":[{"id":"hud","title":"Mazda HUD","desc":"CarPlay \"HUD\"","status":"Installed - build abc","on":true,"ok":true,"why":"","upd":"","iver":"","actions":[],"reboot":[],"version":"","install_desc":"","uninstall_desc":"","logs_desc":"","confirm":""},{"id":"x2","title":"Second","desc":"","status":"Not installed","on":false,"ok":true,"why":"","upd":"","iver":"","actions":[],"reboot":[],"version":"","install_desc":"","uninstall_desc":"","logs_desc":"","confirm":""}]'
 # menu data of each package rides on the home status (m_<id>): the page draws the menu without waiting for the shell
 printf 'state=home\nfeats=hud|x2\nf_hud=T|D|S|1|1|\nm_hud=install bogus logs|install|1.2 "b"|Do it|Remove|Logs|Sure?\nf_x2=B|d|s|0|1|\nm_x2=install uninstall|install uninstall||||\n' > "$D/status"
 J=$(curl -s -m 5 "$B/status?t=$TOKEN")
 has "feature menu data" "$J" '"why":"","upd":"","iver":"","actions":["install","logs"],"reboot":["install"],"version":"1.2 \"b\"","install_desc":"Do it","uninstall_desc":"Remove","logs_desc":"Logs","confirm":"Sure?"}'
 has "feature menu data, empty labels" "$J" '"actions":["install","uninstall"],"reboot":["install","uninstall"],"version":"","install_desc":"","uninstall_desc":"","logs_desc":"","confirm":""}]'
-printf 'state=home\nfeats=a|b|c\nf_a=A|d|Update · 3.2 → 3.3|1|1||update|3.2\nf_b=B|d|s|1|1||bogus|2.0\nf_c=C|d|s|1|1||older|3.4\n' > "$D/status"
+printf 'state=home\nfeats=a|b|c\nf_a=A|d|Update - v3.2 to v3.3|1|1||update|3.2\nf_b=B|d|s|1|1||bogus|2.0\nf_c=C|d|s|1|1||older|3.4\n' > "$D/status"
 J=$(curl -s -m 5 "$B/status?t=$TOKEN")
 has "upd/iver exposed" "$J" '"why":"","upd":"update","iver":"3.2","actions"'
 has "unknown upd dropped" "$J" '"id":"b","title":"B","desc":"d","status":"s","on":true,"ok":true,"why":"","upd":"","iver":"2.0"'
