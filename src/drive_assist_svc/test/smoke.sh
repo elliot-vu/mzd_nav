@@ -106,7 +106,7 @@ fix 21.0005
 ck "fallback=1 again: splim 50" "$(wait_snap limit 50 10)" 50
 ck "fallback=1 again: /hud/sources splim.active=1" "$(src active)" 1
 # khoa cu enabled/lanes bi bo qua (khong con y nghia), khong doi hanh vi
-ck "old enabled/lanes keys ignored" "$(curl -s -X PUT -d 'enabled=0&lanes=0' http://127.0.0.1:$UCP/settings)" "source=waze;fallback=1;autostreet=0;alertdemo=0"
+ck "old enabled/lanes keys ignored" "$(curl -s -X PUT -d 'enabled=0&lanes=0' http://127.0.0.1:$UCP/settings)" "source=waze;fallback=1;autostreet=0"
 ck "still limit 50 after old keys" "$(wait_snap limit 50 4)" 50
 
 [ $fail -eq 0 ] && echo "drive_assist smoke: ok" || { echo "drive_assist smoke: $fail FAIL"; tail -20 "$T"/da_*.log; }

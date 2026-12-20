@@ -28,7 +28,7 @@ a. `splim_match` trên idx speed của `source` (waze→waze, hkt→hkt) → tr�
 b. Nếu có way khớp và hướng đáng tin (có course và tốc độ ≥ ngưỡng): `lane_lookup_way(way, lat, lon, heading)` — binary search way → thử cả `fwd_node` và `rev_node`, chọn node nằm PHÍA TRƯỚC trong tầm và cùng hướng đi; node ngược chiều nằm sau bị loại (nên không cần cờ chiều). Trả hint `{lane_count, dirs, distance_m}`.
 
 c. Publish:
-   - Speed: value của matcher đẩy lên `splim` khi `limit != 0 && (fallback || alertdemo)`; navigation_hud_svc luôn ưu tiên limit Vietmap (BLE, `btle_svc`) hơn splim, Vietmap limit 0/mất → splim (nếu fallback=1). Matcher luôn chạy để lấy way gate làn; `fallback=0` chỉ ngừng activate `splim`/`lane` sang navhud.
+   - Speed: value của matcher đẩy lên `splim` khi `limit != 0 && fallback`; navigation_hud_svc luôn ưu tiên limit Vietmap (BLE, `btle_svc`) hơn splim, Vietmap limit 0/mất → splim (nếu fallback=1). Matcher luôn chạy để lấy way gate làn; `fallback=0` chỉ ngừng activate `splim`/`lane` sang navhud.
    - Lane hint publish qua slot có mutex; stale > 3 s → ẩn. `hud_send` gửi `SetRecommLaneReq` (D-Bus thô) ngay sau Msg2; mất hint/Off → gửi 0 làn.
    - Ẩn/hiện biển: chỉ hiện khi 5 ≤ limit ≤ 200; giá trị cũ > 8 s → ẩn.
 

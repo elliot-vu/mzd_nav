@@ -162,8 +162,8 @@ int main(void)
         g.hold = 0; snprintf(g.kv, sizeof g.kv, "alertfailed=1");
         CKS(hl_eval(HL_USERCFG, &g, note, sizeof note), "warn");
         g.kv[0] = 0; CKS(hl_eval(HL_USERCFG, &g, note, sizeof note), "ok");
-        { char av[16]; snprintf(g.kv, sizeof g.kv, "source=hkt;fallback=1;alertdemo=0;alert=3;alertfailed=0");
-          CK(hl_kv_get(g.kv, "alert", av, sizeof av) && !strcmp(av, "3"));   /* alert key not shadowed by alertdemo/alertfailed */
+        { char av[16]; snprintf(g.kv, sizeof g.kv, "source=hkt;fallback=1;alert=3;alertfailed=0");
+          CK(hl_kv_get(g.kv, "alert", av, sizeof av) && !strcmp(av, "3"));   /* alert key not shadowed by alertfailed */
           CKS(hl_eval(HL_USERCFG, &g, note, sizeof note), "ok"); }
         snprintf(g.kv, sizeof g.kv, "snapshot_ok=0");
         CKS(hl_eval(HL_NAVHUD, &g, note, sizeof note), "warn");

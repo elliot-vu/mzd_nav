@@ -40,7 +40,7 @@ void *client_main(void *)
         try {  // [STABILITY] no exception may escape this thread
             const long long now = splim_now_ms();
             // NAV (icon/turn/dist/street) is published whenever the BLE link is up, independent of the speed
-            // source. The LIMIT is sent whenever it is non-zero and fresh (alertdemo -> 10 km/h), regardless of
+            // source. The LIMIT is sent whenever it is non-zero and fresh, regardless of
             // the secondary-source settings; limit 0/stale -> clear=limit (never limit=0)
             // so navigation_hud_svc falls back to the splim limit.
             vmhud_rx_tick(true);   // always receive: link/health state must not depend on the speed source
@@ -51,7 +51,7 @@ void *client_main(void *)
             const uint8_t empty_lanes[sizeof vn.lanes] = {};
             const bool have_lanes = received &&
                                     memcmp(vn.lanes, empty_lanes, sizeof vn.lanes) != 0;
-            const VmPlan plan = vm_plan(nav, settings_alertdemo(), vmhud_rx_limit());
+            const VmPlan plan = vm_plan(nav, vmhud_rx_limit());
             std::string vb;
             const bool want = plan.want || have_lanes;
             if (want) {

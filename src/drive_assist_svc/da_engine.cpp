@@ -69,7 +69,6 @@ const long   kIdxRetryMs  = 30000;  // idx missing/corrupt/fallback: recheck eve
 
 // ---- cross-thread state (std::atomic only) ----
 std::atomic<bool>     g_started(false);
-std::atomic<bool>     g_alert_demo(false);  // Demo 10 km/h flag (usercfg `alertdemo`)
 std::atomic<bool>     g_present(false);   // idx opened
 std::atomic<int>      g_source_a(1);      // 0 waze, 1 hkt (default) (map data of the engine; Vietmap is not a source here)
 std::atomic<int>      g_fallback_a(1);    // setting fallback=0|1 (da_client gate; engine matches regardless)
@@ -161,8 +160,6 @@ void core_log(void *ud, const char *lvl, const char *msg)
     else                    LOGI("splim: %s", msg);
 }
 
-const uint16_t kAlertDemoLimit = 10;   // Demo 10 km/h sign
-
 // ------------------------------------------------------------------ usercfg client
 // Settings are owned by the separate `usercfg` program (127.0.0.1:47650). Here (usercfg/uc_client.cpp):
 //   * read once at start (GET /settings; on failure the config file, new path then legacy),
@@ -175,7 +172,6 @@ void apply_settings(const UcSettings *u)
     g_source_a.store(u->cfg.source);
     g_fallback_a.store(u->cfg.fallback);
     g_autostreet_a.store(u->cfg.autostreet);
-    g_alert_demo.store(u->alertdemo != 0);
 }
 
 void uc_log(char lvl, const char *msg)
@@ -231,8 +227,8 @@ void *engine_main(void *)
         const char *via = "usercfg";
         uc_client_fetch(&u, &via);
         apply_settings(&u);
-        LOGI("splim: settings (%s) source=%s fallback=%d autostreet=%d demo=%d", via,
-             splim_source_name(u.cfg.source), u.cfg.fallback, u.cfg.autostreet, u.alertdemo);
+        LOGI("splim: settings (%s) source=%s fallback=%d autostreet=%d", via,
+             splim_source_name(u.cfg.source), u.cfg.fallback, u.cfg.autostreet);
     }
 
     // 2. callback receiver + registration (independent of the index so the Settings row always works).
@@ -545,14 +541,12 @@ bool splim_engine_present(void)
 
 uint16_t splim_engine_limit(void)
 {
-    if (g_alert_demo.load()) return kAlertDemoLimit;
     return static_cast<uint16_t>(splim_unpack_limit(splim_engine_present(),
                                  g_pub.load(std::memory_order_acquire), splim_now_ms()));
 }
 
 int splim_engine_autostreet(void) { return g_autostreet_a.load(std::memory_order_relaxed); }
 int splim_engine_fallback(void) { return g_fallback_a.load(std::memory_order_relaxed); }
-bool splim_engine_alertdemo(void) { return g_alert_demo.load(std::memory_order_relaxed); }
 
 bool lane_engine_get(LaneHint *out)
 {
@@ -579,12 +573,12 @@ void splim_engine_health(char *buf, size_t cap)
     for (int i = 0; i < 16; i++) snprintf(dirs + 2 * i, 3, "%02x", h.dirs[i]);
     snprintf(buf, cap,
              "svc=drive_assist_svc;pid=%d;uptime_s=%ld;source=%s;fallback=%d;autostreet=%d;"
-             "speed_idx=%d;lane_idx=%d;fix_age_s=%ld;limit=%u;demo=%d;"
+             "speed_idx=%d;lane_idx=%d;fix_age_s=%ld;limit=%u;"
              "way=%u;match_val=%d;match_mode=%d;trust=%d;spd_kmh=%.0f;crs=%.0f;match_age_s=%ld;"
              "lane_node=%d;lane_way=%u;lane_count=%d;lane_dist_m=%d;lane_dirs=%s;lane_hold=%d;lane_res=%d;loss=%s;loss_age_s=%ld",
              (int)getpid(), st ? (now - st) / 1000 : 0, splim_source_name(g_source_a.load()), g_fallback_a.load(),
              g_autostreet_a.load(), g_present.load() ? 1 : 0, g_lane_ready.load() ? 1 : 0, fix_age,
-             (unsigned)splim_engine_limit(), g_alert_demo.load() ? 1 : 0,
+             (unsigned)splim_engine_limit(),
              h.have_way ? h.way : 0u, h.val, h.mode, h.trust, h.spd * 3.6, h.crs, h.at_ms ? (now - h.at_ms) / 1000 : -1L,
              h.lane_node, h.lane_way, h.lane_count, h.lane_dist, dirs, h.hold, h.lres,
              h.loss[0] ? h.loss : "-", h.loss_ms ? (now - h.loss_ms) / 1000 : -1L);

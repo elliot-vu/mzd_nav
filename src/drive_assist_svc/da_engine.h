@@ -18,7 +18,6 @@ void splim_engine_start(void);
 bool splim_engine_present(void);
 
 // Current limit to paint in km/h: 0 if disabled / no fix / stale (> 8 s) / outside 5..200.
-// alertdemo (usercfg) -> 10 (HUD speed-alert demo).
 uint16_t splim_engine_limit(void);
 
 // Lane hint published by the engine (node ahead with lane data, matching heading).
@@ -27,9 +26,8 @@ bool lane_engine_get(LaneHint *out);
 
 // Settings (atomics): autostreet 0|1|2.
 int splim_engine_autostreet(void);
-// Settings: speed fallback (1 = splim limit shown when Vietmap has none) and the Demo 10 km/h flag.
+// Settings: speed fallback (1 = splim limit shown when Vietmap has none).
 int splim_engine_fallback(void);
-bool splim_engine_alertdemo(void);
 
 // Health text for GET /health (k=v;k=v, NUL-terminated, <= cap-1 bytes).
 void splim_engine_health(char *buf, size_t cap);

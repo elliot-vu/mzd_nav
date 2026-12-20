@@ -23,9 +23,9 @@ Mọi service (trừ .so/shim) chạy sớm qua `/jci/sm/sm.conf` + `sm_WCP.conf
 - **Nguồn tốc độ gắn nguồn làn** (gid riêng mỗi nguồn → làn phải cùng bản build): `waze` → `vn_speed_waze.idx` + `vn_lanes_waze.idx`; `hkt` → `vn_speed_hkt.idx` + `vn_lanes_hkt.idx`; `source` chỉ chọn dữ liệu cho `splim` (waze|hkt). **Vietmap (BLE) luôn ưu tiên cao nhất** về limit và làn; `fallback=1` → khi Vietmap không có limit thì HUD hiện limit splim, `fallback=0` → chỉ limit Vietmap (engine vẫn match/detect, chỉ không activate `splim`). Không có trạng thái tắt: engine luôn match + detect làn; `fallback=1` đẩy `splim`/`lane` sang navhud (giữ đẩy cả khi Vietmap có dữ liệu, navhud ẩn theo ưu tiên), `fallback=0` không activate nhưng vẫn detect/hiện ở System Health. Di cư khi đọc config (không phụ thuộc thứ tự dòng): `enabled=0` cũ không kèm `fallback` → `fallback=0`; thiếu `fallback` → 1; `source=vietmap` → hkt; `fallback` tường minh thắng; dòng `enabled=`/`lanes=` cũ mất ở lần ghi sau. `vn_speed_hkt.idx` là REQUIRED. Index ở `/data_persist/splimd/`.
 
 ## usercfg
-- Musl tĩnh (`make usercfg`). API: `GET /settings` → `source=hkt;fallback=1;autostreet=0;alertdemo=0` (tức thì, không chạm D-Bus); ghi bằng `PUT|POST /settings` hoặc `GET /settings?set=1&k=v` (Opera trên xe không gửi được PUT preflight); khoá `alert*` → 400; khoá lạ (kể cả `enabled=`/`lanes=` cũ) bị bỏ qua.
+- Musl tĩnh (`make usercfg`). API: `GET /settings` → `source=hkt;fallback=1;autostreet=0` (tức thì, không chạm D-Bus); ghi bằng `PUT|POST /settings` hoặc `GET /settings?set=1&k=v` (Opera trên xe không gửi được PUT preflight); khoá `alert*` → 400; khoá lạ (kể cả `enabled=`/`lanes=` cũ) bị bỏ qua.
 - `POST|DELETE /settings/listen url=http://127.0.0.1:<port>/<path>` (≤8, push ngay 1 lần, rớt sau 3 lỗi); callback `POST /usercfg-cb` body = dòng settings.
-- `GET /speedalert` → `alert=<0..4>;alertfailed=0|1`; `PUT /speedalert alert=1..4` (Off/Visual/Audio&Visual/Demo 10 km/h). Alert chạy worker riêng, đồng thời → 409. Demo chỉ lộ qua `alertdemo`.
+- `GET /speedalert` → `alert=<0..3>;alertfailed=0|1`; `PUT /speedalert alert=1..3` (Off/Visual/Audio&Visual; giá trị khác kể cả 4 → 400). Alert chạy worker riêng, đồng thời → 409. `alertdemo=` trong dòng settings = khoá lạ, bỏ qua.
 - Crash log `src/core/crash_log.h` (async-signal-safe) → `/data_persist/usercfg/crash.log`; giải mã bằng `addr2line -e build/usercfg.debug`.
 
 ## navigation_hud_svc
@@ -36,7 +36,7 @@ Mọi service (trừ .so/shim) chạy sớm qua `/jci/sm/sm.conf` + `sm_WCP.conf
 - `src/core/ld_reexec.h`: các service glibc tự `setenv LD_LIBRARY_PATH=/jci/lib:/usr/lib` + re-exec 1 lần (sm.conf không có biến này).
 
 ## drive_assist_svc
-- Glibc 2.11 (`make drive_assist`). GPS LDS + `gps_filter` → `splim_match` → hint làn (`lane_hold` + `LaneHoldGuard`), client usercfg, autostreet, ghép làn với CarPlay qua `GET /hud/snapshot`. Luôn match/detect theo `source` (waze|hkt); activate `splim` chỉ khi `limit != 0 && (fallback || alertdemo)` (`splim_activate_splim`), vẫn đẩy limit khi Vietmap đang giữ limit (nh_merge chọn). `/health` có `fallback=`.
+- Glibc 2.11 (`make drive_assist`). GPS LDS + `gps_filter` → `splim_match` → hint làn (`lane_hold` + `LaneHoldGuard`), client usercfg, autostreet, ghép làn với CarPlay qua `GET /hud/snapshot`. Luôn match/detect theo `source` (waze|hkt); activate `splim` chỉ khi `limit != 0 && fallback` (`splim_activate_splim`), vẫn đẩy limit khi Vietmap đang giữ limit (nh_merge chọn). `/health` có `fallback=`.
 - Log phụ: `lane_loss` (luôn bật, replay bằng `tools/lane_loss_to_nmea.py`), `lane_match` (bật bằng flag `/data_persist/splimd/lane_log`).
 - **Auto Street/Lane** (`src/core/autostreet.*` thuần C, glue `hudnav_switch.cpp`): `dlopen libjcidbus.so` (RTLD_GLOBAL) rồi `libjcisettings_client.so` để đổi `CHudNavigation` (3=Lane+TBT, 4=Street+TBT). Có hint làn → 3; hết hint giữ 2 s → 4. Throttle ≥3 s/ghi, đọc getter trước mỗi lần ghi (đã đúng → skip), lệch → enforce tối đa 5 lần rồi nghỉ 60 s, 3 lỗi ghi liên tiếp → tắt. Bắt đầu sau uptime 30 s. State `/data_persist/splimd/autostreet.state`. Sim: `splimd_host --autostreet`.
 

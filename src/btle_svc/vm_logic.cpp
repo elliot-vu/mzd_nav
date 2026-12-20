@@ -84,10 +84,10 @@ bool vm_build_snap(const VmhudNav &vn, NaviSnapshot *out)
 }
 
 
-VmPlan vm_plan(bool nav_ok, bool demo, int ble_limit)
+VmPlan vm_plan(bool nav_ok, int ble_limit)
 {
     VmPlan p;
-    p.limit = demo ? 10u : (ble_limit > 0 ? (unsigned)ble_limit : 0u);
+    p.limit = ble_limit > 0 ? (unsigned)ble_limit : 0u;
     p.send_limit = p.limit != 0;
     p.want = nav_ok || p.send_limit;
     return p;

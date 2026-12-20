@@ -3,7 +3,7 @@
 // navigation_hud_svc client of drive_assist_svc (see da_client.h). ONE thread, 250 ms tick:
 //   * GET /hud/snapshot -> who owns nav / lanes (only used for the Auto Street "lanes wanted" hint),
 //   * splim source: speed-limit value of the engine pushed while Vietmap owns the limit too (navhud hides it);
-//     activated only when limit != 0 && (fallback || alertdemo),
+//     activated only when limit != 0 && fallback,
 //   * lane source: RAW lane hint (lane_count, lane_dirs, node_dist). navigation_hud_svc decides which lanes to
 //     mark against the winning guidance (carplay/vietmap) or the idle rule; no nav/marks computed here.
 // Service down -> silent; once it answers again every source is re-activated and re-sent.
@@ -85,7 +85,7 @@ void *client_main(void *)
             const uint16_t limit = splim_engine_limit();
             char lb[24];
             snprintf(lb, sizeof lb, "&limit=%u", (unsigned)limit);
-            nh_source_sync(sp, splim_activate_splim(limit, splim_engine_fallback() != 0, splim_engine_alertdemo()), lb, now);
+            nh_source_sync(sp, splim_activate_splim(limit, splim_engine_fallback() != 0), lb, now);
 
             // lane guide: send the RAW hint once the layout allows painting (Auto Street/Lane); navhud decides marks.
             LaneHint hint;

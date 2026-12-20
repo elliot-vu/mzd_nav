@@ -18,9 +18,9 @@ const char kIdxLanesHkt[]  = SPLIM_DIR "/vn_lanes_hkt.idx";
 const char kIdxLanesWaze[] = SPLIM_DIR "/vn_lanes_waze.idx";
 }
 
-bool splim_activate_splim(int limit, bool fallback, bool alertdemo)
+bool splim_activate_splim(int limit, bool fallback)
 {
-    return limit != 0 && (fallback || alertdemo);
+    return limit != 0 && fallback;
 }
 
 int splim_blink_out(int mode, int val, long now_ms)

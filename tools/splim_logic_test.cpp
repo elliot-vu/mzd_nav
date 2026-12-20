@@ -70,12 +70,10 @@ static void test_engine()
     CHECK("ext 256 -> 0", splim_clamp_external(256) == 0);
 
     // present / disabled
-    // da_client gate: activate `splim` when limit != 0 && (fallback || alertdemo)
-    CHECK("activate fallback on, limit", splim_activate_splim(60, true, false));
-    CHECK("activate fallback off -> no", !splim_activate_splim(60, false, false));
-    CHECK("activate fallback off + demo -> yes", splim_activate_splim(10, false, true));
-    CHECK("activate limit 0 -> no", !splim_activate_splim(0, true, false));
-    CHECK("activate limit 0 + demo -> no", !splim_activate_splim(0, false, true));
+    // da_client gate: activate `splim` when limit != 0 && fallback
+    CHECK("activate fallback on, limit", splim_activate_splim(60, true));
+    CHECK("activate fallback off -> no", !splim_activate_splim(60, false));
+    CHECK("activate limit 0 -> no", !splim_activate_splim(0, true));
 
     // blink alternation: 5 s on / 1 s off
     CHECK("blink NONE -> 0", splim_blink_out(SPLIM_MODE_NONE, 50, 0) == 0);

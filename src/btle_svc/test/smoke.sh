@@ -1,7 +1,7 @@
 #!/bin/sh
 # Smoke test btle_svc (ban host): chay that voi navigation_hud_svc host (D-Bus gia) + usercfg host (D-Bus gia).
 # UDP gia (thay libbtle_shim.so) -> btle_svc -> HTTP that toi navhud host. Kiem: activate/PUT limit + nav (/hud/snapshot,
-# limit_owner=vietmap), link=0 -> deactive, callback settings (alertdemo; source/fallback khong anh huong Vietmap), nav/limit kem street,
+# limit_owner=vietmap), link=0 -> deactive, callback settings (source/fallback khong anh huong Vietmap), nav/limit kem street,
 # tai kich hoat sau khi navhud khoi dong lai, UDP sai bi bo.
 # Dung: smoke.sh <build/btle_svc_host> <build/navhud_host> <build/usercfg_host>
 export HUDLOG_FLUSH_MS=100   # hudlog host tests: flush quickly
@@ -74,14 +74,6 @@ ck "bad udp ignored" "$(snap limit)" 50
 udp_for "VMHUD1 link=1 lim=60" 6
 ck "limit changes" "$(wait_snap limit 60 5)" 60
 
-# alertdemo (PUT /speedalert alert=4 = Demo 10 km/h) -> limit 10; tat demo -> tro ve limit BLE
-curl -s -o /dev/null -X PUT -d 'alert=4' http://127.0.0.1:$UCP/speedalert
-udp_for "VMHUD1 link=1 lim=60" 6
-ck "alertdemo -> limit 10" "$(wait_snap limit 10 6)" 10
-curl -s -o /dev/null -X PUT -d 'alert=1' http://127.0.0.1:$UCP/speedalert
-udp_for "VMHUD1 link=1 lim=60" 6
-ck "demo off -> BLE limit 60" "$(wait_snap limit 60 6)" 60
-
 # link=0 -> deactive
 udp_for "VMHUD1 link=1 lim=60 lanes=000000000500000000" 4
 ck "health can show a single H50 lane" "$(hl lane_dirs)" 0x01
@@ -127,11 +119,6 @@ ck "vietmap lim=0 -> nav owner still vietmap" "$(snap nav_owner)" vietmap
 # Vietmap co lai limit -> thang lai
 udp_for "VMHUD1 link=1 lim=65 cam=100000 spd=0 icon=254 ndist=300 st=Le Loi" 6
 ck "vietmap 65 back on top" "$(wait_snap limit 65 6)" 65
-# demo ap dung bat ke source
-curl -s -o /dev/null -X PUT -d 'alert=4' http://127.0.0.1:$UCP/speedalert
-udp_for "VMHUD1 link=1 lim=70 st=Le Loi" 6
-ck "hkt + demo: limit 10" "$(wait_snap limit 10 6)" 10
-curl -s -o /dev/null -X PUT -d 'alert=1' http://127.0.0.1:$UCP/speedalert
 curl -s -o /dev/null -X PUT -d 'fallback=1' http://127.0.0.1:$UCP/settings
 # H50 lanes cua Vietmap luon duoc day (khong cong nao)
 udp_for "VMHUD1 link=1 lim=70 icon=32 ndist=300 lanes=00000606050a000000 st=Le Loi" 6

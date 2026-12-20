@@ -17,10 +17,10 @@
 #define SPLIM_BLINK_OFF_MS      1000
 #define SPLIM_CHAIN_GRACE_MS    6000    // chain-miss grace of a lane hold (slow/stopped hold: no limit)
 
-// Should drive_assist push the engine limit as source `splim`? limit != 0 && (fallback || alertdemo).
+// Should drive_assist push the engine limit as source `splim`? limit != 0 && fallback.
 // The engine always matches/detects; fallback=0 only stops the push (Vietmap still owns the limit when it has one;
 // with fallback=1 splim is pushed even then and navigation_hud_svc hides it by priority).
-bool splim_activate_splim(int limit, bool fallback, bool alertdemo);
+bool splim_activate_splim(int limit, bool fallback);
 
 // Matcher result -> shown value: NONE -> 0, STEADY -> val, BLINK -> val for 5 s then 0 for 1 s.
 int  splim_blink_out(int mode, int val, long now_ms);

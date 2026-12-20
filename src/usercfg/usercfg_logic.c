@@ -11,9 +11,9 @@
 /* ------------------------------------------------------------ settings line */
 int uc_format(char *out, size_t cap, const UcSettings *s)
 {
-    int n = snprintf(out, cap, "source=%s;fallback=%d;autostreet=%d;alertdemo=%d",
+    int n = snprintf(out, cap, "source=%s;fallback=%d;autostreet=%d",
                      splim_source_name(s->cfg.source), s->cfg.fallback ? 1 : 0,
-                     s->cfg.autostreet, s->alertdemo ? 1 : 0);
+                     s->cfg.autostreet);
     return (n < 0 || (size_t)n >= cap) ? -1 : n;
 }
 
@@ -51,7 +51,6 @@ int uc_parse(const char *body, UcSettings *out)
         }
         else if (!strcmp(tok, "autostreet")) { if (!parse_int(eq, 0, 2, &t.cfg.autostreet)) return 0; have |= 8; }
         else if (!strcmp(tok, "fallback")) { if (!parse_int(eq, 0, 1, &t.cfg.fallback)) return 0; have |= 16; }
-        else if (!strcmp(tok, "alertdemo")) { if (!parse_int(eq, 0, 1, &t.alertdemo)) return 0; }
     }
     if (have != 26) return 0;
     *out = t;
@@ -67,7 +66,7 @@ int uc_apply_update(const char *form, const UcSettings *cur, UcSettings *out)
     {
         const char *p = form;
         while (p && *p) {
-            if (!strncmp(p, "alert", 5)) return -1;   /* alert / alertdemo: không thuộc /settings */
+            if (!strncmp(p, "alert", 5)) return -1;   /* alert*: không thuộc /settings */
             if (!strncmp(p, "fallback=", 9) && !((p[9] == '0' || p[9] == '1') && (p[10] == 0 || p[10] == '&')))
                 return -1;                            /* fallback chỉ 0|1 */
             p = strchr(p, '&');
@@ -143,7 +142,7 @@ int uc_form_alert(const char *form, int *alert)
         }
         return 0;
     }
-    if (v[0] < '1' || v[0] > '4' || v[1]) return -1;
+    if (v[0] < '1' || v[0] > '3' || v[1]) return -1;
     x = v[0] - '0';
     if (alert) *alert = x;
     return 1;

@@ -2,7 +2,7 @@
 //
 // btle_svc: standalone process (started early by sm.conf) with ALL Vietmap BLE logic: it receives the
 // UDP datagrams of libbtle_shim.so (inside `bds`) on 127.0.0.1:47654, maps them to a nav snapshot and
-// publishes them to navigation_hud_svc (127.0.0.1:47660) as source `vietmap`. Settings (source, alertdemo) come from usercfg (127.0.0.1:47650; callback on 127.0.0.1:47662). Log: /data_persist/hudlogs/btle_svc_YYYYMMDD.log.
+// publishes them to navigation_hud_svc (127.0.0.1:47660) as source `vietmap`. Settings (source, fallback) come from usercfg (127.0.0.1:47650; callback on 127.0.0.1:47662). Log: /data_persist/hudlogs/btle_svc_YYYYMMDD.log.
 
 #include "single_inst.h"
 #include "ld_reexec.h"

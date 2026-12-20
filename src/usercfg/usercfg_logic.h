@@ -2,16 +2,15 @@
  *
  * C99, không trạng thái ẩn, không socket (mạng nằm ở usercfg_net.*). API HTTP của usercfg
  * (127.0.0.1:47650, loopback). Cài đặt người dùng — KHÔNG đụng D-Bus, luôn trả ngay:
- *   GET    /settings         -> "source=hkt;fallback=1;autostreet=0;alertdemo=0"
+ *   GET    /settings         -> "source=hkt;fallback=1;autostreet=0"
  *   PUT    /settings         body form, giá trị TƯỜNG MINH, tuỳ chọn từng khoá: "source=waze|hkt&fallback=0|1&autostreet=0|1|2"
- *                            (khoá `alert`/`alertdemo` -> 400, không đổi gì). Trả dòng settings mới.
+ *                            (khoá `alert*` -> 400, không đổi gì). Trả dòng settings mới.
  *   POST   /settings/listen  body "url=http://127.0.0.1:<port>/<path>"  -> đăng ký callback (đẩy ngay 1 lần)
  *   DELETE /settings/listen  body "url=..."                              -> huỷ đăng ký
  * Speed Limit Alert của Mazda (cần D-Bus, chậm) — luồng worker riêng, mỗi lần 1 thao tác (đang bận -> 409):
- *   GET    /speedalert       -> "alert=<0..4>;alertfailed=0|1"  (0 = không đọc được; 1 Off, 2 Visual, 3 Audio&Visual, 4 Demo 10 km/h)
- *   PUT    /speedalert       body "alert=<1..4>" (đích tường minh) -> "alert=<mode>;alertfailed=0|1"
+ *   GET    /speedalert       -> "alert=<0..3>;alertfailed=0|1"  (0 = không đọc được; 1 Off, 2 Visual, 3 Audio&Visual)
+ *   PUT    /speedalert       body "alert=<1..3>" (đích tường minh) -> "alert=<mode>;alertfailed=0|1"
  *   OPTIONS <đường dẫn đã biết> -> 204 + CORS (preflight của XHR PUT/DELETE từ GUI Mazda)
- * Demo 10 km/h là trạng thái của usercfg (không nằm ở registry Mazda): tới .so qua trường `alertdemo` của settings.
  * Callback tới subscriber: HTTP POST, body = dòng settings. */
 #ifndef USERCFG_LOGIC_H
 #define USERCFG_LOGIC_H
@@ -38,22 +37,21 @@ extern "C" {
 
 typedef struct {
     SplimConfig cfg;
-    int alertdemo;   /* 0/1: Demo 10 km/h của Speed Limit Alert (trạng thái tạm, KHÔNG ghi file; .so hiện biển 10) */
 } UcSettings;
 
-/* "source=hkt;fallback=1;autostreet=0;alertdemo=0". Trả độ dài, -1 nếu cap nhỏ. */
+/* "source=hkt;fallback=1;autostreet=0". Trả độ dài, -1 nếu cap nhỏ. */
 int  uc_format(char *out, size_t cap, const UcSettings *s);
-/* Phân tích nghiêm ngặt dòng trên (source/fallback/autostreet bắt buộc; `enabled=`/`lanes=` cũ = khoá lạ, bỏ qua, alertdemo mặc định 0 (0/1),
+/* Phân tích nghiêm ngặt dòng trên (source/fallback/autostreet bắt buộc; `enabled=`/`lanes=` cũ = khoá lạ, bỏ qua,
  * khoá lạ bỏ qua, giá trị ngoài miền -> từ chối). 1 = OK. */
 int  uc_parse(const char *body, UcSettings *out);
 
-/* Áp body form (PUT /settings) vào cur. Trả 1 nếu khác cur, 0 nếu không đổi, -1 nếu form chứa khoá `alert`/`alertdemo` (cấm ở /settings). alertdemo giữ nguyên. */
+/* Áp body form (PUT /settings) vào cur. Trả 1 nếu khác cur, 0 nếu không đổi, -1 nếu form chứa khoá `alert*` (cấm ở /settings). */
 int  uc_apply_update(const char *form, const UcSettings *cur, UcSettings *out);
 
 /* "alert=<mode>;alertfailed=<0|1>" (trả lời /speedalert). */
 int  uc_alert_format(char *out, size_t cap, int mode, int failed);
 
-/* Khoá alert trong form PUT: 0 = vắng, 1 = hợp lệ (*alert = 1..4), -1 = sai (không phải 1..4). */
+/* Khoá alert trong form PUT: 0 = vắng, 1 = hợp lệ (*alert = 1..3), -1 = sai (không phải 1..3). */
 int  uc_form_alert(const char *form, int *alert);
 
 /* Giá trị khoá trong chuỗi form "a=b&c=d" (giải mã %XX và '+'). 1 nếu có và vừa cap. */

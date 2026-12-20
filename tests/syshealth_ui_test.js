@@ -49,7 +49,7 @@ Object.defineProperty(Node.prototype, 'innerHTML', {
 var doc = { createElement: function (t) { return new Node(t); }, createTextNode: function (t) { return { nodeType: 3, text: t, style: {}, childNodes: [] }; }, getElementById: function () { return null; }, body: new Node('body'), head: new Node('head'), documentElement: new Node('html') };
 
 var SVCS = [
-    { name: 'usercfg', label: 'usercfg', running: true, pid: 1, uptime_s: 100, rss_kb: 300, instances: 1, state: 'ok', color: 'green', restarts: 0, since_restart_s: -1, restart_hold: false, crash: 0, note: '', restartable: true, probe: 'ok', lib_loaded: 0, mode: { source: 'hkt', fallback: 1, autostreet: 0, alertdemo: 0 }, last: '' },
+    { name: 'usercfg', label: 'usercfg', running: true, pid: 1, uptime_s: 100, rss_kb: 300, instances: 1, state: 'ok', color: 'green', restarts: 0, since_restart_s: -1, restart_hold: false, crash: 0, note: '', restartable: true, probe: 'ok', lib_loaded: 0, mode: { source: 'hkt', fallback: 1, autostreet: 0 }, last: '' },
     { name: 'navigation_hud_svc', label: 'Navigation HUD', running: true, uptime_s: 90, rss_kb: 900, instances: 1, state: 'ok', color: 'green', restarts: 0, restartable: true, probe: 'ok', mode: { nav_owner: 'none', limit_owner: 'none', lanes_owner: 'none', active: '', turn_event: 0, lanes: '0000', limit: 0, snapshot_ok: 1 } },
     { name: 'drive_assist_svc', label: 'Drive assist', running: true, uptime_s: 90, rss_kb: 900, instances: 1, state: 'ok', color: 'green', restarts: 0, restartable: true, probe: 'ok', mode: { source: 'hkt', fallback: 1, fix_age_s: 2, limit: 50, match_val: 50, way: 7, lane_count: 0, speed_idx: 1 } },
     { name: 'btle_svc', label: 'BLE', running: true, state: 'warn', color: 'yellow', restarts: 1, since_restart_s: 20, restartable: true, probe: 'ok', mode: { link: 0 } },
@@ -327,8 +327,8 @@ if (rl.mousedown) {
 }());
 /* usercfg Speed Limit Alert mode label */
 (function () {
-    var L = ['\u2014', 'Off', 'Visual', 'Audio & Visual', 'Demo 10 km/h'], i;
-    for (i = 0; i < 5; i++) { ck(T.alertLabel({ alert: String(i) }) === L[i], 'alertLabel ' + i); }
+    var L = ['\u2014', 'Off', 'Visual', 'Audio & Visual'], i;
+    for (i = 0; i < 4; i++) { ck(T.alertLabel({ alert: String(i) }) === L[i], 'alertLabel ' + i); }
     ck(T.alertLabel({}) === '\u2014' && T.alertLabel({ alert: '9' }) === '\u2014', 'alertLabel unknown');
 }());
 /* Secondary source / Secondary source enabled / secondary limit state */

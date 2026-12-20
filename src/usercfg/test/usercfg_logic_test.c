@@ -17,24 +17,25 @@ int main(void)
     memset(&s, 0, sizeof s);
     splim_config_read("/nonexistent/x", &s.cfg);
     /* format / parse */
-    CHECK("format default", uc_format(buf, sizeof buf, &s) > 0 && !strcmp(buf, "source=hkt;fallback=1;autostreet=0;alertdemo=0"));
-    s.cfg.source = 0; s.alertdemo = 1; s.cfg.fallback = 0;
+    CHECK("format default", uc_format(buf, sizeof buf, &s) > 0 && !strcmp(buf, "source=hkt;fallback=1;autostreet=0"));
+    s.cfg.source = 0; s.cfg.fallback = 0;
     uc_format(buf, sizeof buf, &s);
-    CHECK("format waze demo fallback off", !strcmp(buf, "source=waze;fallback=0;autostreet=0;alertdemo=1"));
+    CHECK("format waze fallback off", !strcmp(buf, "source=waze;fallback=0;autostreet=0"));
     { char sm[10]; CHECK("format cap small", uc_format(sm, sizeof sm, &s) == -1); }
-    CHECK("parse roundtrip", uc_parse(buf, &t) && t.cfg.source == 0 && t.alertdemo == 1 && t.cfg.fallback == 0);
-    CHECK("parse ignores unknown/ble/old enabled+lanes", uc_parse("enabled=0;source=waze;fallback=0;lanes=0;autostreet=2;ble=5", &t) && t.cfg.autostreet == 2 && t.alertdemo == 0 && t.cfg.fallback == 0);
+    CHECK("parse roundtrip", uc_parse(buf, &t) && t.cfg.source == 0 && t.cfg.fallback == 0);
+    CHECK("parse ignores unknown/ble/old enabled+lanes", uc_parse("enabled=0;source=waze;fallback=0;lanes=0;autostreet=2;ble=5", &t) && t.cfg.autostreet == 2 && t.cfg.fallback == 0);
     CHECK("parse missing field", !uc_parse("source=waze;fallback=1", &t));
     CHECK("parse missing fallback", !uc_parse("source=waze;autostreet=0", &t));
     CHECK("parse bad fallback", !uc_parse("source=waze;fallback=2;autostreet=0", &t));
     CHECK("parse vietmap source rejected", !uc_parse("source=vietmap;fallback=1;autostreet=0", &t));
     CHECK("parse bad source", !uc_parse("source=x;fallback=1;autostreet=0", &t));
     CHECK("parse bad range", !uc_parse("source=waze;fallback=1;autostreet=3", &t));
-    CHECK("parse bad demo", !uc_parse("source=waze;fallback=1;autostreet=0;alertdemo=2", &t));
+    CHECK("parse ignores alertdemo", uc_parse("source=waze;fallback=1;autostreet=0;alertdemo=1", &t) && t.cfg.source == 0 && t.cfg.fallback == 1);
+    CHECK("parse ignores bad alertdemo", uc_parse("source=waze;fallback=1;autostreet=0;alertdemo=2", &t));
     CHECK("parse null", !uc_parse(NULL, &t));
     /* update */
-    memset(&s, 0, sizeof s); splim_config_read("/nonexistent/x", &s.cfg); s.alertdemo = 1;
-    CHECK("update source", uc_apply_update("source=waze", &s, &n) == 1 && n.cfg.source == 0 && n.alertdemo == 1);
+    memset(&s, 0, sizeof s); splim_config_read("/nonexistent/x", &s.cfg);
+    CHECK("update source", uc_apply_update("source=waze", &s, &n) == 1 && n.cfg.source == 0);
     CHECK("update fallback=0", uc_apply_update("fallback=0", &s, &n) == 1 && n.cfg.fallback == 0 && n.cfg.source == s.cfg.source);
     CHECK("update fallback same -> 0", uc_apply_update("fallback=1", &s, &n) == 0);
     CHECK("update fallback_toggle", uc_apply_update("fallback_toggle=1", &s, &n) == 1 && n.cfg.fallback == 0);
@@ -51,8 +52,8 @@ int main(void)
     /* alert form */
     {
         int a = 0;
-        CHECK("alert 1..4", uc_form_alert("alert=1", &a) == 1 && a == 1 && uc_form_alert("alert=4", &a) == 1 && a == 4);
-        CHECK("alert 0/5/ 2/abc bad", uc_form_alert("alert=0", &a) == -1 && uc_form_alert("alert=5", &a) == -1 &&
+        CHECK("alert 1..3", uc_form_alert("alert=1", &a) == 1 && a == 1 && uc_form_alert("alert=3", &a) == 1 && a == 3);
+        CHECK("alert 0/4/5/ 2/abc bad", uc_form_alert("alert=0", &a) == -1 && uc_form_alert("alert=4", &a) == -1 && uc_form_alert("alert=5", &a) == -1 &&
               uc_form_alert("alert=%202", &a) == -1 && uc_form_alert("alert=abc", &a) == -1 && uc_form_alert("alert=", &a) == -1);
         CHECK("alert absent", uc_form_alert("x=1", &a) == 0);
         CHECK("alert format", uc_alert_format(buf, sizeof buf, 3, 0) > 0 && !strcmp(buf, "alert=3;alertfailed=0") &&

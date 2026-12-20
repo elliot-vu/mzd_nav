@@ -144,11 +144,10 @@ static void *push_main(void *arg)
 }
 
 /* ------------------------------------------------------------ Speed Limit Alert (D-Bus tới Mazda) */
-/* Chế độ registry 1..3 (Off/Visual/Audio&Visual); 4 = Demo chỉ là trạng thái cục bộ trên nền 3. */
-enum { A_NONE = 0, A_OFF = 1, A_VISUAL = 2, A_AV = 3, A_DEMO = 4 };
+/* Chế độ registry 1..3 (Off/Visual/Audio&Visual). */
+enum { A_NONE = 0, A_OFF = 1, A_VISUAL = 2, A_AV = 3 };
 
-static pthread_mutex_t g_alert_mu = PTHREAD_MUTEX_INITIALIZER;   /* tuần tự hoá D-Bus + g_demo */
-static int g_demo;
+static pthread_mutex_t g_alert_mu = PTHREAD_MUTEX_INITIALIZER;   /* tuần tự hoá D-Bus */
 
 #ifndef UC_HOST_STUB
 static size_t put_dbus_string(uint8_t *body, size_t off, const char *str)
@@ -226,17 +225,13 @@ static void alert_open_read(DbusConn *bus, int *reg)
 
 #endif
 
-/* Đọc: trả chế độ hiển thị 1..4, 0 nếu không đọc được. Registry khác 3, hoặc 3 mà không ở Demo -> bỏ Demo
- * (đổi trực tiếp trong Mazda Settings). Cần g_alert_mu của caller. */
+/* Đọc: trả chế độ 1..3, 0 nếu không đọc được. Cần g_alert_mu của caller. */
 static int alert_read_locked(void)
 {
     DbusConn bus;
     int reg;
     alert_open_read(&bus, &reg);
     dbus_conn_close(&bus);
-    if (!reg) return g_demo ? A_DEMO : A_NONE;
-    if (reg == A_AV && g_demo) return A_DEMO;
-    g_demo = 0;
     return reg;
 }
 
@@ -254,20 +249,15 @@ static int alert_set_verify(DbusConn *bus, int wanted)
     return mode;
 }
 
-/* Áp chế độ đích 1..4. Trả chế độ hiển thị mới (0 = không đọc được); *failed = kết quả != đích. */
+/* Áp chế độ đích 1..3. Trả chế độ mới (0 = không đọc được); *failed = kết quả != đích. */
 static int alert_apply(int target, int *failed)
 {
     DbusConn bus;
     int reg, mode;
     pthread_mutex_lock(&g_alert_mu);
-    if (target != A_DEMO) g_demo = 0;   /* bỏ override HUD ngay, kể cả khi bus lỗi */
     alert_open_read(&bus, &reg);
-    if (!reg) { *failed = 1; mode = A_NONE; if (g_demo) mode = A_DEMO; }
-    else if (target == A_DEMO) {
-        if (reg != A_AV) reg = alert_set_verify(&bus, A_AV);
-        if (reg == A_AV) { g_demo = 1; mode = A_DEMO; *failed = 0; }
-        else { mode = reg; *failed = 1; }
-    } else {
+    if (!reg) { *failed = 1; mode = A_NONE; }
+    else {
         if (reg != target) reg = alert_set_verify(&bus, target);
         mode = reg;
         *failed = (mode != target);
@@ -275,20 +265,6 @@ static int alert_apply(int target, int *failed)
     dbus_conn_close(&bus);
     pthread_mutex_unlock(&g_alert_mu);
     return mode;
-}
-
-/* Đồng bộ g_set.alertdemo theo g_demo; đổi -> broadcast. Gọi KHÔNG giữ g_mu. */
-static void sync_demo(void)
-{
-    int ch, d;
-    pthread_mutex_lock(&g_alert_mu);
-    d = g_demo;
-    pthread_mutex_lock(&g_mu);
-    ch = g_set.alertdemo != d;
-    g_set.alertdemo = d;
-    pthread_mutex_unlock(&g_mu);
-    pthread_mutex_unlock(&g_alert_mu);
-    if (ch) { ulog("alertdemo -> %d", d); notify_all(); }
 }
 
 static void reply(int c, int code, const char *body);
@@ -310,7 +286,6 @@ static void *alert_main(void *arg)
         uc_alert_format(out, sizeof out, mode, failed);
         reply(fd, 200, out);
         close(fd);
-        sync_demo();
         pthread_mutex_lock(&g_mu);
         g_al_fd = -1; g_al_busy = 0;
         pthread_mutex_unlock(&g_mu);

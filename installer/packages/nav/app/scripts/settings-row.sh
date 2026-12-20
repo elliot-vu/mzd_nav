@@ -24,14 +24,14 @@
 #      Row 3 "Auto Street/Lane": chạm để xoay Off -> Settings -> HUD direct (v7; mặc định Off;
 #      query autostreet=0|1|2) — tự chuyển CHudNavigation 4->3 khi có gợi ý làn rồi về 4 (logic nằm trong .so;
 #      1 = ghi registry qua Settings, 2 = gửi thẳng HUD).
-#      Row 4 "Speed Limit Alert": đọc GET /speedalert sau khi sync settings (vào tab HUD), ghi PUT /speedalert alert=N (đích tường minh, JS tính; chưa biết trạng thái -> chỉ đọc, KHÔNG ghi đoán), bấm để chuyển Off → Visual → Audio & Visual → Demo → Off.
+#      Row 4 "Speed Limit Alert": đọc GET /speedalert sau khi sync settings (vào tab HUD), ghi PUT /speedalert alert=N (đích tường minh, JS tính; chưa biết trạng thái -> chỉ đọc, KHÔNG ghi đoán), bấm để chuyển Off → Visual → Audio & Visual → Off.
 #   2) 1 case vào switch(appData) của _menuItemSelectCallback -> gọi listener
 #      usercfg 127.0.0.1:47650 (chương trình riêng; GET|PUT /settings cho 3 row còn lại; GET|PUT /speedalert (D-Bus Mazda, chậm) cho Speed Limit Alert) bằng XHR (usercfg trả header CORS *, kể cả preflight OPTIONS), đồng
 #      thời tự đổi nhãn row cho khớp trạng thái.
 #
 #   2b) (v6) Dong bo nhan khi vao tab HUD: 3 ham ContextIn (_HUDTabCtxtIn / _HUDJ78TabCtxtIn /
 #      _CHUDJ36CtxtIn) goi them this._splimdSync() -> XHR GET /settings -> usercfg tra
-#      "source=hkt;fallback=1;autostreet=1;alertdemo=0" -> _splimdApply() dat 3 bo dem + nhan + updateItems.
+#      "source=hkt;fallback=1;autostreet=1" -> _splimdApply() dat 3 bo dem + nhan + updateItems.
 #      Moi lan toggle cung dung body tra ve de dat nhan (nguon su that = .so). XHR loi -> giu nhan cu.
 #
 #   3) Mở khoá mục "Navigation" ở Settings > AD-Disp > Display Information (CHUD J36)
@@ -43,8 +43,8 @@
 
 PORT=47650
 MARKER="SplimdSource"
-# Dau hieu ban va HIEN TAI (v19: doi nhan row dau thanh Secondary source; v18: row Secondary source HKT/Waze + row Secondary source enabled dang o tick, bo Off/Lane guide, itemCount +4; v17: them row Speed fallback On/Off, row Speed data chi Waze/HKT/Off, bo Vietmap; v16: GET/set; v15: Lane guide chi Off/On, bo Demo; v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
-CUR_SIG="splimd-v19-tick"
+# Dau hieu ban va HIEN TAI (v20: bo che do Demo cua Speed Limit Alert (Off/Visual/Audio & Visual); v19: doi nhan row dau thanh Secondary source; v18: row Secondary source HKT/Waze + row Secondary source enabled dang o tick, bo Off/Lane guide, itemCount +4; v17: them row Speed fallback On/Off, row Speed data chi Waze/HKT/Off, bo Vietmap; v16: GET/set; v15: Lane guide chi Off/On, bo Demo; v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
+CUR_SIG="splimd-v20-tick"
 
 
 # KHOA THEO FIRMWARE: chi va dung vehsettingsApp.js GOC cua MAZ_CMU-150_74.00.324A
@@ -219,7 +219,7 @@ do_install() {
         print "            break;"
     }
     function printHelpers() {
-        print "//splimd-v19-tick (v19): XHR toi usercfg 127.0.0.1:47650; ghi (PUT) gui bang GET ?set=1&... (khong preflight CORS); chi xoay row khi da dong bo that + retry sync."
+        print "//splimd-v20-tick (v20): XHR toi usercfg 127.0.0.1:47650; ghi (PUT) gui bang GET ?set=1&... (khong preflight CORS); chi xoay row khi da dong bo that + retry sync."
         print "vehsettingsApp.prototype._splimdReq = function(m, p, b, done)"
         print "{"
         print "    var t = this;"
@@ -321,7 +321,7 @@ do_install() {
         print "        t._splimdAlertBusy = false;"
         print "        var m = {}, p = String(body).split('\'';'\'');"
         print "        for (var i = 0; i < p.length; i++) { var kv = p[i].split('\''='\''); if (kv.length === 2) m[kv[0]] = kv[1]; }"
-        print "        var modes = {1: '\''Off'\'', 2: '\''Visual'\'', 3: '\''Audio & Visual'\'', 4: '\''Demo (10 km/h)'\''};"
+        print "        var modes = {1: '\''Off'\'', 2: '\''Visual'\'', 3: '\''Audio & Visual'\''};"
         print "        var mode = modes[m.alert];"
         print "        t._splimdAlertCur = mode ? parseInt(m.alert, 10) : 0;"
         print "        if (!mode && !next && !t._splimdAlertRetried) {"
@@ -335,7 +335,7 @@ do_install() {
         print "vehsettingsApp.prototype._splimdAlertClick = function()"
         print "{"
         print "    var c = this._splimdAlertCur;"
-        print "    this._splimdSpeedAlert((c >= 1 && c <= 4) ? (c === 4 ? 1 : c + 1) : 0);"
+        print "    this._splimdSpeedAlert((c >= 1 && c <= 3) ? (c === 3 ? 1 : c + 1) : 0);"
         print "};"
         print "vehsettingsApp.prototype._splimdAlertLabel = function(label)"
         print "{"

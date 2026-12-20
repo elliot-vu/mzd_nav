@@ -109,7 +109,7 @@ tn "current truoc va" SR current "$T/p.js"
 t "install" SR install "$T/p.js"
 [ -f "$T/p.js.splimd.org" ] && ok || bad "khong co backup"
 # cu phap JS cua helper (fixture khong phai JS hop le toan file -> chi trich khoi helper)
-[ -z "$(command -v node)" ] || { awk '/^\/\/splimd-v19/ {f=1} f {print} f && /^vehsettingsApp.prototype._splimdApply/ {g=1} g && /^};/ {exit}' "$T/p.js" > "$T/helpers.js"; node --check "$T/helpers.js" >/dev/null 2>&1 && ok || bad "node --check helpers"; }
+[ -z "$(command -v node)" ] || { awk '/^\/\/splimd-v20/ {f=1} f {print} f && /^vehsettingsApp.prototype._splimdApply/ {g=1} g && /^};/ {exit}' "$T/p.js" > "$T/helpers.js"; node --check "$T/helpers.js" >/dev/null 2>&1 && ok || bad "node --check helpers"; }
 cmp -s "$T/orig.js" "$T/p.js.splimd.org" && ok || bad "backup khac goc"
 # hanh vi that cua helper (node): tick tu sync, cham gui gia tri doi dien, loi -> Unavailable, du 3 list
 if [ -n "$(command -v node)" ]; then
@@ -117,7 +117,7 @@ cat > "$T/behave.js" <<'NODEJS'
 var fs = require('fs'), vm = require('vm');
 var src = fs.readFileSync(process.argv[2], 'utf8'), fails = 0;
 function ck(c, m) { if (!c) { fails++; console.log('FAIL: ' + m); } }
-var a = src.indexOf('//splimd-v19'), b = src.indexOf('vehsettingsApp.prototype._splimdApply');
+var a = src.indexOf('//splimd-v20'), b = src.indexOf('vehsettingsApp.prototype._splimdApply');
 var e = src.indexOf('\n};', b) + 3, helpers = src.slice(a, e);
 function mkItems() { return [{ appData: 'SplimdSource', text1: 'Secondary source: HKT' }, { appData: 'SplimdFallback', text1: 'Secondary source enabled', image1: 'tick', checked: true }, { appData: 'SplimdAutoStreet', text1: 'Auto Street/Lane: Off' }, { appData: 'SplimdSpeedAlert', label1: 'Unavailable' }]; }
 function run(reply) {   /* reply: function(url) -> {status, text} */
@@ -137,24 +137,24 @@ function run(reply) {   /* reply: function(url) -> {status, text} */
 function lists(o) { return [o._HUDTabCtxtDataListBrightnessControlOn, o._HUDJ78TabCtxtDataListBrightnessControlOn, o._CHUDJ36CtxtDataListBrightnessControlOn]; }
 function fb(l) { return l.items[1]; }
 /* sync fallback=0 -> bo tick; fallback=1 -> tick; ca 3 list */
-var st = { v: 'source=waze;fallback=0;autostreet=0;alertdemo=0' };
+var st = { v: 'source=waze;fallback=0;autostreet=0' };
 var r = run(function (u) { return { status: 200, text: st.v }; });
 r.o._splimdStatus(0, function () {});
 lists(r.o).forEach(function (l) { ck(fb(l).checked === false && fb(l).text1 === 'Secondary source enabled', 'sync fb=0 -> no tick, fixed label'); ck(l.items[0].text1 === 'Secondary source: Waze', 'sync source waze'); });
 ck(fb(r.cur).checked === false && r.upd.length > 0, 'open list updated');
-st.v = 'source=hkt;fallback=1;autostreet=0;alertdemo=0'; r.o._splimdStatus(0, function () {});
+st.v = 'source=hkt;fallback=1;autostreet=0'; r.o._splimdStatus(0, function () {});
 lists(r.o).forEach(function (l) { ck(fb(l).checked === true && l.items[0].text1 === 'Secondary source: HKT', 'sync fb=1 -> tick'); });
 /* tap: gui valor opuesto, tick segun respuesta */
-r.urls.length = 0; st.v = 'source=hkt;fallback=0;autostreet=0;alertdemo=0';
+r.urls.length = 0; st.v = 'source=hkt;fallback=0;autostreet=0';
 r.o._splimdCycle('SplimdFallback');
 ck(r.urls.length === 1 && /set=1&fallback=0&/.test(r.urls[0]), 'tap with tick on sends fallback=0: ' + r.urls[0]);
 lists(r.o).forEach(function (l) { ck(fb(l).checked === false, 'tick drawn from reply (off)'); });
-r.urls.length = 0; st.v = 'source=hkt;fallback=1;autostreet=0;alertdemo=0';
+r.urls.length = 0; st.v = 'source=hkt;fallback=1;autostreet=0';
 r.o._splimdCycle('SplimdFallback');
 ck(/set=1&fallback=1&/.test(r.urls[0]), 'tap with tick off sends fallback=1');
 lists(r.o).forEach(function (l) { ck(fb(l).checked === true, 'tick drawn from reply (on)'); });
 /* reply does not change (usercfg kept old) -> tick follows the reply, not the request */
-r.urls.length = 0; st.v = 'source=hkt;fallback=1;autostreet=0;alertdemo=0';
+r.urls.length = 0; st.v = 'source=hkt;fallback=1;autostreet=0';
 r.o._splimdCycle('SplimdFallback');
 lists(r.o).forEach(function (l) { ck(fb(l).checked === true, 'tick follows reply even if unchanged'); });
 /* source cycles HKT <-> Waze with explicit value */
@@ -169,12 +169,12 @@ down.o._splimdCycle('SplimdFallback');
 lists(down.o).forEach(function (l) { ck(fb(l).checked === false && /Unavailable/.test(fb(l).text1), 'unreachable -> no tick + Unavailable (never writes a guess)'); });
 ck(down.urls.every(function (u) { return u.indexOf('fallback=') < 0; }), 'no fallback write while state unknown');
 /* confirmed state then PUT fails */
-var ok1 = run(function (u) { return u.indexOf('set=1') >= 0 ? { status: 500, text: '' } : { status: 200, text: 'source=hkt;fallback=1;autostreet=0;alertdemo=0' }; });
+var ok1 = run(function (u) { return u.indexOf('set=1') >= 0 ? { status: 500, text: '' } : { status: 200, text: 'source=hkt;fallback=1;autostreet=0' }; });
 ok1.o._splimdStatus(0, function () {});
 ok1.o._splimdCycle('SplimdFallback');
 lists(ok1.o).forEach(function (l) { ck(fb(l).checked === false && /Unavailable/.test(fb(l).text1), 'PUT failure -> Unavailable, no false tick'); });
 /* usercfg answers again -> normal label restored */
-var back = run(function () { return { status: 200, text: 'source=hkt;fallback=1;autostreet=0;alertdemo=0' }; });
+var back = run(function () { return { status: 200, text: 'source=hkt;fallback=1;autostreet=0' }; });
 lists(back.o).forEach(function (l) { fb(l).text1 = 'Secondary source enabled: Unavailable'; fb(l).checked = false; });
 back.o._splimdStatus(0, function () {});
 lists(back.o).forEach(function (l) { ck(fb(l).checked === true && fb(l).text1 === 'Secondary source enabled', 'answers again -> label + tick restored'); });
@@ -203,14 +203,15 @@ eq "navunlock x2" "$(grep -c 'splimd-navunlock' "$T/p.js")" 2
 grep -q 'items\[0\]\.disabled = false; /\*splimd-navunlock\*/' "$T/p.js" && ok || bad "navunlock disabled"
 grep -q 'hasCaret = true; /\*splimd-navunlock\*/' "$T/p.js" && ok || bad "navunlock caret"
 eq "1 URL listener" "$(grep -c '127.0.0.1:47650/' "$T/p.js")" 1
-eq "chu ky v19" "$(grep -cF 'splimd-v19-tick' "$T/p.js")" 1
+eq "chu ky v20" "$(grep -cF 'splimd-v20-tick' "$T/p.js")" 1
 eq "retry sync" "$(grep -cF "_splimdRetryTimer = setTimeout" "$T/p.js")" 1
 eq "cycle chi sau khi biet trang thai" "$(grep -cF "if (t._splimdKnown) { go(); return; }" "$T/p.js")" 1
-eq "nhan Demo" "$(grep -cF "4: 'Demo (10 km/h)'" "$T/p.js")" 1
+eq "khong con nhan Demo" "$(grep -cF "Demo" "$T/p.js")" 0
+eq "bang nhan alert chi 1..3" "$(grep -cF "var modes = {1: 'Off', 2: 'Visual', 3: 'Audio & Visual'};" "$T/p.js")" 1
 eq "alert doc qua GET speedalert" "$(grep -cF "next ? 'PUT' : 'GET', 'speedalert'" "$T/p.js")" 1
 eq "alert ghi body alert=N tuong minh" "$(grep -cF "'alert=' + next" "$T/p.js")" 1
 eq "khong con toggle=1" "$(grep -cF 'toggle=1' "$T/p.js")" 0
-eq "alert click tinh next tu trang thai biet" "$(grep -cF "(c === 4 ? 1 : c + 1) : 0" "$T/p.js")" 1
+eq "alert click tinh next tu trang thai biet" "$(grep -cF "(c >= 1 && c <= 3) ? (c === 3 ? 1 : c + 1) : 0" "$T/p.js")" 1
 eq "alert doc sau khi sync settings" "$(grep -cF "t._splimdStatus(0, function() { t._splimdSpeedAlert(0); });" "$T/p.js")" 1
 eq "alert re-poll 1 lan" "$(grep -cF "setTimeout(function() { t._splimdSpeedAlert(0); }, 2500)" "$T/p.js")" 1
 eq "settings PUT khong mang alert" "$(grep -cF "q = 'alert" "$T/p.js")" 0
@@ -235,21 +236,40 @@ cmp -s "$T/orig.js" "$T/p.js" && ok || bad "uninstall lan 2 doi file"
 
 # nang cap tu ban cu (chu ky cu) -> khoi phuc tu backup + va lai
 t "install (chuan bi nang cap)" SR install "$T/p.js"
-sed 's/splimd-v19-tick/splimd-v14-usercfg/' "$T/p.js" > "$T/p_old.js" && cp "$T/p_old.js" "$T/p.js"
+sed 's/splimd-v20-tick/splimd-v14-usercfg/' "$T/p.js" > "$T/p_old.js" && cp "$T/p_old.js" "$T/p.js"
 tn "current ban cu" SR current "$T/p.js"
 t "nang cap" SR install "$T/p.js"
 t "current sau nang cap" SR current "$T/p.js"
 eq "nang cap: van 3 row" "$(grep -c "SplimdSource', text1" "$T/p.js")" 3
 eq "nang cap: itemCount khong cong don" "$(grep -c 'itemCount : 6' "$T/p.js")" 3
 # nang cap tu v17 that (chu ky v17) cung duoc va lai
-sed 's/splimd-v19-tick/splimd-v17-fallback/' "$T/p.js" > "$T/p_v17.js" && cp "$T/p_v17.js" "$T/p.js"
+sed 's/splimd-v20-tick/splimd-v17-fallback/' "$T/p.js" > "$T/p_v17.js" && cp "$T/p_v17.js" "$T/p.js"
 tn "current ban v17" SR current "$T/p.js"
 t "nang cap tu v17" SR install "$T/p.js"
 t "current sau nang cap v17" SR current "$T/p.js"
 
+# nang cap tu v19 that (con Demo) cung duoc va lai
+sed 's/splimd-v20-tick/splimd-v19-tick/' "$T/p.js" > "$T/p_v19.js" && cp "$T/p_v19.js" "$T/p.js"
+tn "current ban v19" SR current "$T/p.js"
+t "nang cap tu v19" SR install "$T/p.js"
+t "current sau nang cap v19" SR current "$T/p.js"
+# row Speed Limit Alert xoay Off -> Visual -> Audio & Visual -> Off (khong con Demo); trang thai la/4 -> chi doc (0)
+if [ -n "$(command -v node)" ]; then
+cat > "$T/wrap.js" <<'NODEJS'
+var fs = require('fs'), src = fs.readFileSync(process.argv[2], 'utf8');
+var i = src.indexOf('vehsettingsApp.prototype._splimdAlertClick'), j = src.indexOf('\n};', i) + 3;
+var vehsettingsApp = function () {}; eval(src.slice(i, j));
+var seen = [], o = { _splimdAlertCur: 0, _splimdSpeedAlert: function (n) { seen.push(n); } }, fails = 0;
+[1, 2, 3, 4, 0].forEach(function (c) { o._splimdAlertCur = c; vehsettingsApp.prototype._splimdAlertClick.call(o); });
+if (seen.join(',') !== '2,3,1,0,0') { fails++; console.log('FAIL wrap: ' + seen.join(',')); }
+process.exit(fails ? 1 : 0);
+NODEJS
+node "$T/wrap.js" "$T/p.js" && ok || bad "alert xoay Audio & Visual -> Off"
+fi
+
 # da va nhung mat backup -> install + uninstall tu choi, khong doi file
 cp "$T/p.js" "$T/keep.js"; rm -f "$T/p.js.splimd.org"
-sed 's/splimd-v19-tick/splimd-v14-usercfg/' "$T/keep.js" > "$T/p.js"; cp "$T/p.js" "$T/keep.js"
+sed 's/splimd-v20-tick/splimd-v14-usercfg/' "$T/keep.js" > "$T/p.js"; cp "$T/p.js" "$T/keep.js"
 tn "install ban cu mat backup" SR install "$T/p.js"
 cmp -s "$T/keep.js" "$T/p.js" && ok || bad "mat backup: file bi doi"
 tn "uninstall mat backup" SR uninstall "$T/p.js"

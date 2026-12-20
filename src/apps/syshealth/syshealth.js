@@ -261,7 +261,7 @@
         return (SEV[ev] || 'Turn') + (side === 1 ? ' left' : side === 2 ? ' right' : '');
     }
     function alertLabel(m) {
-        var a = num(m.alert), L = { 1: 'Off', 2: 'Visual', 3: 'Audio & Visual', 4: 'Demo 10 km/h' };
+        var a = num(m.alert), L = { 1: 'Off', 2: 'Visual', 3: 'Audio & Visual' };
         return L[a] || '\u2014';
     }
     function chip(t, tone) { return '<span class="sh-cp ' + (tone || '') + '">' + esc(t) + '</span>'; }
@@ -343,9 +343,8 @@
             row('sw', 'Secondary source', chip(srcName(m.source), 'green'), ['source']);
             row('sw', 'Secondary source enabled', chip(yn(m.fallback), num(m.fallback) ? 'green' : ''), ['fallback']);
             row('sw', 'Auto street', num(m.autostreet) ? chip('Mode ' + m.autostreet, 'green') : chip('Off', ''), ['autostreet']);
-            row('ack', 'Speed alert', num(m.alert) >= 1 && num(m.alert) <= 4 ? chip(alertLabel(m), num(m.alert) > 1 ? 'green' : '') : chip('\u2014', ''), ['alert']);
+            row('ack', 'Speed alert', num(m.alert) >= 1 && num(m.alert) <= 3 ? chip(alertLabel(m), num(m.alert) > 1 ? 'green' : '') : chip('\u2014', ''), ['alert']);
             if (num(m.alertfailed)) { row('logs', 'Alert read', chip('unchanged', 'yellow'), ['alertfailed']); }
-            row('ack', 'Alert demo', num(m.alertdemo) ? chip('On', 'green') : chip('Off', ''), ['alertdemo']);
         } else if (n === 'btle_shim') {
             row('chip', 'Preload in bds', num(s.lib_loaded) ? chip('Loaded', 'green') : chip('Not loaded', 'red'));
             if (num(m.shim_starting)) { row('restart', 'Health check', chip('Starting', '')); }
