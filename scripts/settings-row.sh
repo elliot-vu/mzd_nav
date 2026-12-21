@@ -20,7 +20,7 @@
 #      Chèn ở CUỐI vì firmware truy cập item theo chỉ số cố định (HUDTab/J36: 0..5,
 #      J78: 0..6, vòng for disable cũng cố định) -> item thêm không làm lệch gì.
 #      Row 1 "Secondary source": chạm để xoay HKT <-> Waze (mặc định HKT; query source=hkt|waze; Vietmap luôn ưu tiên cao nhất, không chọn được).
-#      Row 2 "Secondary source enabled": item CHECKBOX (style03, image1 checkbox, nhãn cố định); checkbox được chọn = fallback=1 (khi Vietmap không có giới hạn/làn thì HUD hiện của Waze/HKT; mặc định chọn). Chạm gửi fallback=<ngược lại trạng thái đã xác nhận>, checkbox vẽ theo trả lời usercfg; usercfg không trả lời -> bỏ chọn + "Unavailable" tới khi trả lời lại.
+#      Row 2 "Secondary source enabled": item styleOnOff (checkbox vẽ bên phải như Settings Mazda, value 1 = chọn, 2 = bỏ chọn, nhãn cố định); checkbox được chọn = fallback=1 (khi Vietmap không có giới hạn/làn thì HUD hiện của Waze/HKT; mặc định chọn). Chạm gửi fallback=<ngược lại trạng thái đã xác nhận>, checkbox vẽ theo trả lời usercfg; usercfg không trả lời -> bỏ chọn + "Unavailable" tới khi trả lời lại.
 #      Row 3 "Auto Street/Lane": chạm để xoay Off -> Settings -> HUD direct (v7; mặc định Off;
 #      query autostreet=0|1|2) — tự chuyển CHudNavigation 4->3 khi có gợi ý làn rồi về 4 (logic nằm trong .so;
 #      1 = ghi registry qua Settings, 2 = gửi thẳng HUD).
@@ -43,8 +43,8 @@
 
 PORT=47650
 MARKER="SplimdSource"
-# Dau hieu ban va HIEN TAI (v21: row Secondary source enabled doi tu tick sang checkbox; v20: bo che do Demo cua Speed Limit Alert (Off/Visual/Audio & Visual); v19: doi nhan row dau thanh Secondary source; v18: row Secondary source HKT/Waze + row Secondary source enabled dang o tick, bo Off/Lane guide, itemCount +4; v17: them row Speed fallback On/Off, row Speed data chi Waze/HKT/Off, bo Vietmap; v16: GET/set; v15: Lane guide chi Off/On, bo Demo; v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
-CUR_SIG="splimd-v21-checkbox"
+# Dau hieu ban va HIEN TAI (v22: row Secondary source enabled doi sang styleOnOff, checkbox ben phai (value 1/2); v21: row Secondary source enabled doi tu tick sang checkbox; v20: bo che do Demo cua Speed Limit Alert (Off/Visual/Audio & Visual); v19: doi nhan row dau thanh Secondary source; v18: row Secondary source HKT/Waze + row Secondary source enabled dang o tick, bo Off/Lane guide, itemCount +4; v17: them row Speed fallback On/Off, row Speed data chi Waze/HKT/Off, bo Vietmap; v16: GET/set; v15: Lane guide chi Off/On, bo Demo; v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
+CUR_SIG="splimd-v22-onoff"
 
 
 # KHOA THEO FIRMWARE: chi va dung vehsettingsApp.js GOC cua MAZ_CMU-150_74.00.324A
@@ -153,7 +153,7 @@ do_install() {
         # dong "]" dau tien cua items -> chen row o CUOI list (truoc "]")
         if (cur != "" && inItems && line ~ /^[ \t]*\]/) {
             print "            { appData : '\''SplimdSource'\'', text1 : '\''Secondary source: HKT'\'', hasCaret : false, itemStyle : '\''style01'\'' },"
-            print "            { appData : '\''SplimdFallback'\'', text1 : '\''Secondary source enabled'\'', image1 : '\''checkbox'\'', checked : true, hasCaret : false, itemStyle : '\''style03'\'' },"
+            print "            { appData : '\''SplimdFallback'\'', text1 : '\''Secondary source enabled'\'', hasCaret : false, itemStyle : '\''styleOnOff'\'', value : 1 },"
             print "            { appData : '\''SplimdAutoStreet'\'', text1 : '\''Auto Street/Lane: Off'\'', hasCaret : false, itemStyle : '\''style01'\'' },"
             print "            { appData : '\''SplimdSpeedAlert'\'', text1 : '\''Speed Limit Alert'\'', label1 : '\''Unavailable'\'', hasCaret : false, itemStyle : '\''style06'\'' },"
             print line
@@ -219,7 +219,7 @@ do_install() {
         print "            break;"
     }
     function printHelpers() {
-        print "//splimd-v21-checkbox (v21): XHR toi usercfg 127.0.0.1:47650; ghi (PUT) gui bang GET ?set=1&... (khong preflight CORS); chi xoay row khi da dong bo that + retry sync."
+        print "//splimd-v22-onoff (v22): XHR toi usercfg 127.0.0.1:47650; ghi (PUT) gui bang GET ?set=1&... (khong preflight CORS); chi xoay row khi da dong bo that + retry sync."
         print "vehsettingsApp.prototype._splimdReq = function(m, p, b, done)"
         print "{"
         print "    var t = this;"
@@ -303,7 +303,7 @@ do_install() {
         print "            var it = L[q] && L[q].items; if (!it) continue;"
         print "            for (var k = 0; k < it.length; k++) {"
         print "                if (it[k].appData !== '\''SplimdFallback'\'') continue;"
-        print "                it[k].checked = (v === 1);"
+        print "                it[k].value = (v === 1) ? 1 : 2;"
         print "                it[k].text1 = (v === null) ? '\''Secondary source enabled: Unavailable'\'' : '\''Secondary source enabled'\'';"
         print "                if (lc && L[q] === lc.dataList) lc.updateItems(k, k);"
         print "                break;"
@@ -367,9 +367,9 @@ do_install() {
         print "        lab.SplimdFallback = '\''Secondary source enabled'\'';"
         print "        lab.SplimdAutoStreet = ['\''Auto Street/Lane: Off'\'','\''Auto Street/Lane: Settings'\'','\''Auto Street/Lane: HUD direct'\''][this._splimdAuto];"
         print "        var L = [this._HUDTabCtxtDataListBrightnessControlOn, this._HUDJ78TabCtxtDataListBrightnessControlOn, this._CHUDJ36CtxtDataListBrightnessControlOn];"
-        print "        for (var q = 0; q < L.length; q++) { var it = L[q] && L[q].items; if (!it) continue; for (var k = 0; k < it.length; k++) { if (lab[it[k].appData] !== undefined) { it[k].text1 = lab[it[k].appData]; if (it[k].appData === '\''SplimdFallback'\'') it[k].checked = (this._splimdFb === 1); } } }"
+        print "        for (var q = 0; q < L.length; q++) { var it = L[q] && L[q].items; if (!it) continue; for (var k = 0; k < it.length; k++) { if (lab[it[k].appData] !== undefined) { it[k].text1 = lab[it[k].appData]; if (it[k].appData === '\''SplimdFallback'\'') it[k].value = (this._splimdFb === 1) ? 1 : 2; } } }"
         print "        var lc = this._currentContextTemplate && this._currentContextTemplate.list2Ctrl;"
-        print "        if (lc && lc.dataList && lc.dataList.items) { var di = lc.dataList.items; for (var j = 0; j < di.length; j++) { if (lab[di[j].appData] !== undefined) { di[j].text1 = lab[di[j].appData]; if (di[j].appData === '\''SplimdFallback'\'') di[j].checked = (this._splimdFb === 1); lc.updateItems(j, j); } } }"
+        print "        if (lc && lc.dataList && lc.dataList.items) { var di = lc.dataList.items; for (var j = 0; j < di.length; j++) { if (lab[di[j].appData] !== undefined) { di[j].text1 = lab[di[j].appData]; if (di[j].appData === '\''SplimdFallback'\'') di[j].value = (this._splimdFb === 1) ? 1 : 2; lc.updateItems(j, j); } } }"
         print "        this._splimdKnown = true;"
         print "        return true;"
         print "    } catch(e){ return false; }"
@@ -398,7 +398,7 @@ do_install() {
     nfrow=$(grep -c "SplimdFallback', text1" "$TMP")
     nfcase=$(grep -c "case 'SplimdFallback'" "$TMP")
     ncase=$(grep -c "case 'SplimdSource'" "$TMP")
-    ncheckbox=$(grep -c "SplimdFallback', text1 : 'Secondary source enabled', image1 : 'checkbox', checked : true, hasCaret : false, itemStyle : 'style03'" "$TMP")
+    ncheckbox=$(grep -c "SplimdFallback', text1 : 'Secondary source enabled', hasCaret : false, itemStyle : 'styleOnOff', value : 1" "$TMP")
     narow=$(grep -c "SplimdAutoStreet', text1" "$TMP")
     nacase=$(grep -c "case 'SplimdAutoStreet'" "$TMP")
     nsarow=$(grep -c "SplimdSpeedAlert', text1" "$TMP")
