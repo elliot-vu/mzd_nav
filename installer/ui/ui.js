@@ -129,9 +129,9 @@
         }
         d = feats.length > PAGE ? ' - ' + (hoff + 1) + '-' + Math.min(hoff + PAGE, feats.length) + ' of ' + feats.length : '';
         setTxt('h-hint', esc(rbp ? 'Reboot required to apply changes' + d : 'Knob or tap to choose' + d));
-        setCls('b-logs-h', 'iu-btn' + (lg ? '' : ' hide') + (lg && hf === feats.length ? ' focus' : ''));
-        setCls('b-exit-h', 'iu-btn' + (hf === feats.length + lg ? ' focus' : ''));
-        setCls('b-reboot-h', 'iu-btn ok' + (lg ? ' r2' : '') + (rbp ? '' : ' hide') + (rbp && hf === feats.length + lg + 1 ? ' focus' : ''));
+        setCls('b-logs-h', 'iu-btn' + (lg ? '' : ' hide') + (lg && hf === feats.length + rbp ? ' focus' : ''));
+        setCls('b-exit-h', 'iu-btn' + (hf === feats.length + rbp + lg ? ' focus' : ''));
+        setCls('b-reboot-h', 'iu-btn ok' + (lg ? ' r2' : '') + (rbp ? '' : ' hide') + (rbp && hf === feats.length ? ' focus' : ''));
     }
     function homeFocus(n) {
         var cnt = feats.length + lg + 1 + rbp, d = n >= hf ? 1 : -1, g = 0;
@@ -254,7 +254,7 @@
         send(req || 'reboot'); kick();
     }
     function pick() {
-        if (screen === 'home') { if (hf < feats.length) { if (feats[hf].ok !== false) { act('open-' + feats[hf].id); } } else if (lg && hf === feats.length) { act('logs-all'); } else if (hf === feats.length + lg) { act('exit'); } else { act('reboot'); } return; }
+        if (screen === 'home') { if (hf < feats.length) { if (feats[hf].ok !== false) { act('open-' + feats[hf].id); } } else if (rbp && hf === feats.length) { act('reboot'); } else if (lg && hf === feats.length + rbp) { act('logs-all'); } else { act('exit'); } return; }
         if (items[fi]) { act(items[fi].getAttribute('data-act')); }
     }
 
@@ -493,7 +493,7 @@
                     if (feats[i] && feats[i].ok !== false) { homeFocus(i); act('open-' + feats[i].id); }
                     return;
                 }
-                if (screen === 'home') { i = n.getAttribute('data-act'); homeFocus(feats.length + (i === 'logs-all' ? 0 : lg + (i === 'reboot' ? 1 : 0))); act(i); return; }
+                if (screen === 'home') { i = n.getAttribute('data-act'); homeFocus(feats.length + (i === 'reboot' ? 0 : rbp + (i === 'logs-all' ? 0 : lg))); act(i); return; }
                 items = focusables();
                 for (i = 0; i < items.length; i++) { if (items[i] === n) { setFocus(i); } }
                 act(n.getAttribute('data-act'));
