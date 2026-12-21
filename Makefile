@@ -463,6 +463,7 @@ checksums:
 	 sums() { d=$$1; shift; K=$$d/checksums.txt; : > $$K; for f in "$$@"; do [ -f "$$d/$$f" ] || continue; echo "$$(md5 "$$d/$$f") $$(wc -c < "$$d/$$f" | tr -d ' ') $$f" >> $$K; done; }; \
 	 sums $(APP) $(CKSUM_FILES); \
 	 sums installer/packages/radio/app lib/libno_radio_autoplay.so; \
+	 sums installer/packages/homeui/app js.block css.block $$(cd installer/packages/homeui/app && ls images/*.png); \
 	 sums $(UIP) $(UI_FILES); \
 	 sums installer/lib $(LIB_FILES); \
 	 sums $(NAV)/lib $(NAVLIB_FILES); \
