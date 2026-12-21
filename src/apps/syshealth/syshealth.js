@@ -184,7 +184,7 @@
             o.vis = rr(H * 0.4, '<span class="sh-badge" style="background:' + bs[1] + ';color:' + bs[0] + ';font-size:' + (26 * k) + 'px;height:' + (44 * k) + 'px;line-height:' + (44 * k) + 'px">' + esc(src.toUpperCase()) + '</span>')
                 + rr(H * 0.2, '<span class="sh-chip' + (num(m.fallback) ? ' on' : '') + '">' + chipIcon('road', num(m.fallback)) + 'Secondary: ' + yn(m.fallback) + '</span>')
                 + rr(H * 0.2, '<span class="sh-chip' + (num(m.alert) > 1 ? ' on' : '') + '">' + chipIcon('ack', num(m.alert) > 1) + 'Alert: ' + esc(alertLabel(m)) + (num(m.alertfailed) ? ' (unchanged)' : '') + '</span>');
-            o.num = srcName(m.source).toUpperCase(); o.status = 'Secondary source'; o.sub = num(m.autostreet) ? 'Auto street ' + m.autostreet : 'Auto street off';
+            o.num = srcName(m.source).toUpperCase(); o.status = 'Secondary source'; o.sub = num(m.autostreet) ? 'Auto street on' : 'Auto street off';
         } else if (n === 'btle_shim') {
             o.icon = 'chip'; up = num(s.lib_loaded);
             o.vis = rr(H, icon('chip', 82 * k, up ? '#3fb950' : '#f85149', 1.7));
@@ -342,7 +342,7 @@
         } else if (n === 'usercfg') {
             row('sw', 'Secondary source', chip(srcName(m.source), 'green'), ['source']);
             row('sw', 'Secondary source enabled', chip(yn(m.fallback), num(m.fallback) ? 'green' : ''), ['fallback']);
-            row('sw', 'Auto street', num(m.autostreet) ? chip('Mode ' + m.autostreet, 'green') : chip('Off', ''), ['autostreet']);
+            row('sw', 'Auto street', num(m.autostreet) ? chip('On', 'green') : chip('Off', ''), ['autostreet']);
             row('ack', 'Speed alert', num(m.alert) >= 1 && num(m.alert) <= 3 ? chip(alertLabel(m), num(m.alert) > 1 ? 'green' : '') : chip('\u2014', ''), ['alert']);
             if (num(m.alertfailed)) { row('logs', 'Alert read', chip('unchanged', 'yellow'), ['alertfailed']); }
         } else if (n === 'btle_shim') {

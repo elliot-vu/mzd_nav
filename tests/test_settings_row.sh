@@ -117,9 +117,9 @@ cat > "$T/behave.js" <<'NODEJS'
 var fs = require('fs'), vm = require('vm');
 var src = fs.readFileSync(process.argv[2], 'utf8'), fails = 0;
 function ck(c, m) { if (!c) { fails++; console.log('FAIL: ' + m); } }
-var a = src.indexOf('//splimd-v20'), b = src.indexOf('vehsettingsApp.prototype._splimdApply');
+var a = src.indexOf('//splimd-v21'), b = src.indexOf('vehsettingsApp.prototype._splimdApply');
 var e = src.indexOf('\n};', b) + 3, helpers = src.slice(a, e);
-function mkItems() { return [{ appData: 'SplimdSource', text1: 'Secondary source: HKT' }, { appData: 'SplimdFallback', text1: 'Secondary source enabled', image1: 'tick', checked: true }, { appData: 'SplimdAutoStreet', text1: 'Auto Street/Lane: Off' }, { appData: 'SplimdSpeedAlert', label1: 'Unavailable' }]; }
+function mkItems() { return [{ appData: 'SplimdSource', text1: 'Secondary source: HKT' }, { appData: 'SplimdFallback', text1: 'Secondary source enabled', image1: 'checkbox', checked: true }, { appData: 'SplimdAutoStreet', text1: 'Auto Street/Lane: Off' }, { appData: 'SplimdSpeedAlert', label1: 'Unavailable' }]; }
 function run(reply) {   /* reply: function(url) -> {status, text} */
     var urls = [], upd = [];
     function XHR() { var x = this; x.open = function (m, u) { x.u = u; }; x.send = function () { urls.push(x.u); var r = reply(x.u); x.readyState = 4; x.status = r.status; x.responseText = r.text; x.onreadystatechange(); }; }
@@ -185,7 +185,7 @@ fi
 eq "3 row Source" "$(grep -c "SplimdSource', text1" "$T/p.js")" 3
 eq "3 row Fallback" "$(grep -c "SplimdFallback', text1" "$T/p.js")" 3
 eq "1 case Fallback" "$(grep -c "case 'SplimdFallback'" "$T/p.js")" 1
-eq "3 row Fallback la tick (style03, image1 tick, checked true)" "$(grep -cF "SplimdFallback', text1 : 'Secondary source enabled', image1 : 'tick', checked : true, hasCaret : false, itemStyle : 'style03'" "$T/p.js")" 3
+eq "3 row Fallback la checkbox (style03, image1 checkbox, checked true)" "$(grep -cF "SplimdFallback', text1 : 'Secondary source enabled', image1 : 'checkbox', checked : true, hasCaret : false, itemStyle : 'style03'" "$T/p.js")" 3
 eq "fallback gui gia tri doi dien da xac nhan" "$(grep -cF "'fallback=' + (t._splimdFb ? 0 : 1)" "$T/p.js")" 1
 eq "apply khong doi enabled/lanes" "$(grep -cE "m\.(enabled|lanes) " "$T/p.js")" 0
 eq "apply doi fallback" "$(grep -cF "m.fallback === undefined" "$T/p.js")" 1
@@ -203,7 +203,7 @@ eq "navunlock x2" "$(grep -c 'splimd-navunlock' "$T/p.js")" 2
 grep -q 'items\[0\]\.disabled = false; /\*splimd-navunlock\*/' "$T/p.js" && ok || bad "navunlock disabled"
 grep -q 'hasCaret = true; /\*splimd-navunlock\*/' "$T/p.js" && ok || bad "navunlock caret"
 eq "1 URL listener" "$(grep -c '127.0.0.1:47650/' "$T/p.js")" 1
-eq "chu ky v20" "$(grep -cF 'splimd-v20-tick' "$T/p.js")" 1
+eq "chu ky v21" "$(grep -cF 'splimd-v21-checkbox' "$T/p.js")" 1
 eq "retry sync" "$(grep -cF "_splimdRetryTimer = setTimeout" "$T/p.js")" 1
 eq "cycle chi sau khi biet trang thai" "$(grep -cF "if (t._splimdKnown) { go(); return; }" "$T/p.js")" 1
 eq "khong con nhan Demo" "$(grep -cF "Demo" "$T/p.js")" 0
@@ -236,20 +236,20 @@ cmp -s "$T/orig.js" "$T/p.js" && ok || bad "uninstall lan 2 doi file"
 
 # nang cap tu ban cu (chu ky cu) -> khoi phuc tu backup + va lai
 t "install (chuan bi nang cap)" SR install "$T/p.js"
-sed 's/splimd-v20-tick/splimd-v14-usercfg/' "$T/p.js" > "$T/p_old.js" && cp "$T/p_old.js" "$T/p.js"
+sed 's/splimd-v21-checkbox/splimd-v14-usercfg/' "$T/p.js" > "$T/p_old.js" && cp "$T/p_old.js" "$T/p.js"
 tn "current ban cu" SR current "$T/p.js"
 t "nang cap" SR install "$T/p.js"
 t "current sau nang cap" SR current "$T/p.js"
 eq "nang cap: van 3 row" "$(grep -c "SplimdSource', text1" "$T/p.js")" 3
 eq "nang cap: itemCount khong cong don" "$(grep -c 'itemCount : 6' "$T/p.js")" 3
 # nang cap tu v17 that (chu ky v17) cung duoc va lai
-sed 's/splimd-v20-tick/splimd-v17-fallback/' "$T/p.js" > "$T/p_v17.js" && cp "$T/p_v17.js" "$T/p.js"
+sed 's/splimd-v21-checkbox/splimd-v17-fallback/' "$T/p.js" > "$T/p_v17.js" && cp "$T/p_v17.js" "$T/p.js"
 tn "current ban v17" SR current "$T/p.js"
 t "nang cap tu v17" SR install "$T/p.js"
 t "current sau nang cap v17" SR current "$T/p.js"
 
 # nang cap tu v19 that (con Demo) cung duoc va lai
-sed 's/splimd-v20-tick/splimd-v19-tick/' "$T/p.js" > "$T/p_v19.js" && cp "$T/p_v19.js" "$T/p.js"
+sed 's/splimd-v21-checkbox/splimd-v19-tick/' "$T/p.js" > "$T/p_v19.js" && cp "$T/p_v19.js" "$T/p.js"
 tn "current ban v19" SR current "$T/p.js"
 t "nang cap tu v19" SR install "$T/p.js"
 t "current sau nang cap v19" SR current "$T/p.js"
@@ -269,7 +269,7 @@ fi
 
 # da va nhung mat backup -> install + uninstall tu choi, khong doi file
 cp "$T/p.js" "$T/keep.js"; rm -f "$T/p.js.splimd.org"
-sed 's/splimd-v20-tick/splimd-v14-usercfg/' "$T/keep.js" > "$T/p.js"; cp "$T/p.js" "$T/keep.js"
+sed 's/splimd-v21-checkbox/splimd-v14-usercfg/' "$T/keep.js" > "$T/p.js"; cp "$T/p.js" "$T/keep.js"
 tn "install ban cu mat backup" SR install "$T/p.js"
 cmp -s "$T/keep.js" "$T/p.js" && ok || bad "mat backup: file bi doi"
 tn "uninstall mat backup" SR uninstall "$T/p.js"

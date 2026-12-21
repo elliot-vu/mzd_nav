@@ -20,7 +20,7 @@
 #      Chèn ở CUỐI vì firmware truy cập item theo chỉ số cố định (HUDTab/J36: 0..5,
 #      J78: 0..6, vòng for disable cũng cố định) -> item thêm không làm lệch gì.
 #      Row 1 "Secondary source": chạm để xoay HKT <-> Waze (mặc định HKT; query source=hkt|waze; Vietmap luôn ưu tiên cao nhất, không chọn được).
-#      Row 2 "Secondary source enabled": item TICK (style03, image1 tick, nhãn cố định); tick = fallback=1 (khi Vietmap không có giới hạn/làn thì HUD hiện của Waze/HKT; mặc định tick). Chạm gửi fallback=<ngược lại trạng thái đã xác nhận>, tick vẽ theo trả lời usercfg; usercfg không trả lời -> bỏ tick + "Unavailable" tới khi trả lời lại.
+#      Row 2 "Secondary source enabled": item CHECKBOX (style03, image1 checkbox, nhãn cố định); checkbox được chọn = fallback=1 (khi Vietmap không có giới hạn/làn thì HUD hiện của Waze/HKT; mặc định chọn). Chạm gửi fallback=<ngược lại trạng thái đã xác nhận>, checkbox vẽ theo trả lời usercfg; usercfg không trả lời -> bỏ chọn + "Unavailable" tới khi trả lời lại.
 #      Row 3 "Auto Street/Lane": chạm để xoay Off -> Settings -> HUD direct (v7; mặc định Off;
 #      query autostreet=0|1|2) — tự chuyển CHudNavigation 4->3 khi có gợi ý làn rồi về 4 (logic nằm trong .so;
 #      1 = ghi registry qua Settings, 2 = gửi thẳng HUD).
@@ -43,8 +43,8 @@
 
 PORT=47650
 MARKER="SplimdSource"
-# Dau hieu ban va HIEN TAI (v20: bo che do Demo cua Speed Limit Alert (Off/Visual/Audio & Visual); v19: doi nhan row dau thanh Secondary source; v18: row Secondary source HKT/Waze + row Secondary source enabled dang o tick, bo Off/Lane guide, itemCount +4; v17: them row Speed fallback On/Off, row Speed data chi Waze/HKT/Off, bo Vietmap; v16: GET/set; v15: Lane guide chi Off/On, bo Demo; v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
-CUR_SIG="splimd-v20-tick"
+# Dau hieu ban va HIEN TAI (v21: row Secondary source enabled doi tu tick sang checkbox; v20: bo che do Demo cua Speed Limit Alert (Off/Visual/Audio & Visual); v19: doi nhan row dau thanh Secondary source; v18: row Secondary source HKT/Waze + row Secondary source enabled dang o tick, bo Off/Lane guide, itemCount +4; v17: them row Speed fallback On/Off, row Speed data chi Waze/HKT/Off, bo Vietmap; v16: GET/set; v15: Lane guide chi Off/On, bo Demo; v10: row Speed data 4 trang thai Waze/Vietmap/HKT/Off (them nguon HKT); v9: row Speed data 3 trang thai Waze/Vietmap/Off, bo OSM; v8: 4 trang thai OSM/Waze/Vietmap/Off; v7: row Auto 3 trang thai Off/Settings/HUD direct; v6: 3 row — Speed data + Lane guide + Auto Street/Lane — trong ca 3 list HUD + mo khoa Navigation J36 + dong bo nhan tu .so khi vao tab HUD). Ban cu (v1..v7, khong co CUR_SIG) -> go bang backup roi va lai.
+CUR_SIG="splimd-v21-checkbox"
 
 
 # KHOA THEO FIRMWARE: chi va dung vehsettingsApp.js GOC cua MAZ_CMU-150_74.00.324A
@@ -153,7 +153,7 @@ do_install() {
         # dong "]" dau tien cua items -> chen row o CUOI list (truoc "]")
         if (cur != "" && inItems && line ~ /^[ \t]*\]/) {
             print "            { appData : '\''SplimdSource'\'', text1 : '\''Secondary source: HKT'\'', hasCaret : false, itemStyle : '\''style01'\'' },"
-            print "            { appData : '\''SplimdFallback'\'', text1 : '\''Secondary source enabled'\'', image1 : '\''tick'\'', checked : true, hasCaret : false, itemStyle : '\''style03'\'' },"
+            print "            { appData : '\''SplimdFallback'\'', text1 : '\''Secondary source enabled'\'', image1 : '\''checkbox'\'', checked : true, hasCaret : false, itemStyle : '\''style03'\'' },"
             print "            { appData : '\''SplimdAutoStreet'\'', text1 : '\''Auto Street/Lane: Off'\'', hasCaret : false, itemStyle : '\''style01'\'' },"
             print "            { appData : '\''SplimdSpeedAlert'\'', text1 : '\''Speed Limit Alert'\'', label1 : '\''Unavailable'\'', hasCaret : false, itemStyle : '\''style06'\'' },"
             print line
@@ -211,7 +211,7 @@ do_install() {
         print "        case '\''SplimdSpeedAlert'\'':"
         print "            this._splimdAlertClick();"
         print "            break;"
-        # Secondary source: xoay HKT <-> Waze (mac dinh HKT); Secondary source enabled: o tick (fallback=0|1).
+        # Secondary source: xoay HKT <-> Waze (mac dinh HKT); Secondary source enabled: checkbox (fallback=0|1).
         print "        case '\''SplimdSource'\'':"
         print "        case '\''SplimdFallback'\'':"
         print "        case '\''SplimdAutoStreet'\'':"
@@ -219,7 +219,7 @@ do_install() {
         print "            break;"
     }
     function printHelpers() {
-        print "//splimd-v20-tick (v20): XHR toi usercfg 127.0.0.1:47650; ghi (PUT) gui bang GET ?set=1&... (khong preflight CORS); chi xoay row khi da dong bo that + retry sync."
+        print "//splimd-v21-checkbox (v21): XHR toi usercfg 127.0.0.1:47650; ghi (PUT) gui bang GET ?set=1&... (khong preflight CORS); chi xoay row khi da dong bo that + retry sync."
         print "vehsettingsApp.prototype._splimdReq = function(m, p, b, done)"
         print "{"
         print "    var t = this;"
@@ -398,7 +398,7 @@ do_install() {
     nfrow=$(grep -c "SplimdFallback', text1" "$TMP")
     nfcase=$(grep -c "case 'SplimdFallback'" "$TMP")
     ncase=$(grep -c "case 'SplimdSource'" "$TMP")
-    ntick=$(grep -c "SplimdFallback', text1 : 'Secondary source enabled', image1 : 'tick', checked : true, hasCaret : false, itemStyle : 'style03'" "$TMP")
+    ncheckbox=$(grep -c "SplimdFallback', text1 : 'Secondary source enabled', image1 : 'checkbox', checked : true, hasCaret : false, itemStyle : 'style03'" "$TMP")
     narow=$(grep -c "SplimdAutoStreet', text1" "$TMP")
     nacase=$(grep -c "case 'SplimdAutoStreet'" "$TMP")
     nsarow=$(grep -c "SplimdSpeedAlert', text1" "$TMP")
@@ -409,8 +409,8 @@ do_install() {
     napply=$(grep -c "_splimdApply = function" "$TMP")
     nsig=$(grep -cF "$CUR_SIG" "$TMP")
     nreq=$(grep -c "this._splimdReq(" "$TMP")
-    if [ "$nrow" -ne 3 ] || [ "$nrowl" -ne 0 ] || [ "$nfrow" -ne 3 ] || [ "$ntick" -ne 3 ] || [ "$nfcase" -ne 1 ] || [ "$ncase" -ne 1 ] || [ "$narow" -ne 3 ] || [ "$nacase" -ne 1 ] || [ "$nurl" -ne 1 ] || [ "$nnav" -ne 2 ] || [ "$nsync" -ne 3 ] || [ "$napply" -ne 1 ] || [ "$nsarow" -ne 3 ] || [ "$nsacase" -ne 1 ] || [ "$nreq" -ne 1 ] || [ "$nsig" -ne 1 ]; then
-        echo "LOI: so lan chen bat thuong (row=$nrow lrow=$nrowl frow=$nfrow fcase=$nfcase case=$ncase lanes=$nrowl tick=$ntick arow=$narow acase=$nacase sarow=$nsarow sacase=$nsacase url=$nurl nav=$nnav sync=$nsync apply=$napply req=$nreq sig=$nsig), huy."
+    if [ "$nrow" -ne 3 ] || [ "$nrowl" -ne 0 ] || [ "$nfrow" -ne 3 ] || [ "$ncheckbox" -ne 3 ] || [ "$nfcase" -ne 1 ] || [ "$ncase" -ne 1 ] || [ "$narow" -ne 3 ] || [ "$nacase" -ne 1 ] || [ "$nurl" -ne 1 ] || [ "$nnav" -ne 2 ] || [ "$nsync" -ne 3 ] || [ "$napply" -ne 1 ] || [ "$nsarow" -ne 3 ] || [ "$nsacase" -ne 1 ] || [ "$nreq" -ne 1 ] || [ "$nsig" -ne 1 ]; then
+        echo "LOI: so lan chen bat thuong (row=$nrow lrow=$nrowl frow=$nfrow fcase=$nfcase case=$ncase lanes=$nrowl checkbox=$ncheckbox arow=$narow acase=$nacase sarow=$nsarow sacase=$nsacase url=$nurl nav=$nnav sync=$nsync apply=$napply req=$nreq sig=$nsig), huy."
         rm -f "$TMP" "$TMP.err"; return 1
     fi
 
@@ -425,7 +425,7 @@ do_install() {
 
     cat "$TMP" > "$F"
     rm -f "$TMP" "$TMP.err"
-    echo "OK: da chen row Secondary source (HKT/Waze) + row Secondary source enabled (o tick) + row Auto Street/Lane (Off/Settings/HUD direct) + row Speed Limit Alert + mo khoa AD-Disp > Display Information > Navigation (backup: $BAK)."
+    echo "OK: da chen row Secondary source (HKT/Waze) + row Secondary source enabled (checkbox) + row Auto Street/Lane (Off/Settings/HUD direct) + row Speed Limit Alert + mo khoa AD-Disp > Display Information > Navigation (backup: $BAK)."
     return 0
 }
 

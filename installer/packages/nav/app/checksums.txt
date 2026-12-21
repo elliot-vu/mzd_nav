@@ -6,9 +6,9 @@ d2919d5fd5a5d55a92ba675913b2ba37 75835 bin/libbtle_shim.so
 111e916f1690795d7be9d47901e3811b 76155 bin/btle_svc
 a7add597c9a0f8b7e102a3c7022b8106 124388 bin/health_svc
 38a11977fc6ff3ec182ce213fd9f6f8d 4507 bin/libsyshealth_favorite.so
-e711d795673114a9a66041a90744c7a6 28863 scripts/settings-row.sh
+4105abbad010c86fd46a836b5efa2713 28996 scripts/settings-row.sh
 a4dd9d80ae9430d9e8e36850efcf21d2 9487 scripts/apps-menu.sh
-f6ca9566dc4552e5b394a34af409c1ab 635904 syshealth/syshealth.tar
+5257f3f69014c632454e339b0d3413a6 635904 syshealth/syshealth.tar
 a882fb8d3b072e5c0a60c05222613a00 22528302 data/vn_speed_waze.idx
 72cef5123945e845693b50a7625cbb91 103712 data/vn_lanes_waze.idx
 c7d8294c482bbbfdaa4331a2c7fd7568 113641618 data/vn_speed_hkt.idx
