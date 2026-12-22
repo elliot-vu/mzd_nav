@@ -76,18 +76,25 @@ struct LaneGuide {
     int  man;       // LANE_MAN_* or -1 (unmapped, e.g. roundabout -> straight lanes)
     int  mdist;     // metres to the maneuver, -1 unknown
     uint32_t icon;
+    int  tol;       // |mdist - node| tolerance in metres (LANE_MAN_TOL_M / _ROUNDED_M), never 0
 };
-LaneGuide lane_guide_from_nav(bool has_nav, const NaviSnapshot &nav);
+// rounded = source rounds the distance to 100 m steps when >= 100 m (CarPlay Google Maps).
+LaneGuide lane_guide_from_nav(bool has_nav, const NaviSnapshot &nav, bool rounded = false);
 
 // Marks (bit i = lane i from the left) for hint `h` against guidance `g`. Idle (no guidance) = lane_marks_for(guid=0).
 // *reason = static string (ok-idle, ok-maneuver-lanes, ok-straight-lanes, ok-maneuver-lanes-nodist,
-// ok-straight-unmapped-man, maneuver-before-node, no-matching-lane, no-matching-lane-nodist).
+// ok-straight-unmapped-man, maneuver-before-node, no-matching-lane, no-matching-lane-nodist;
+// lane_decide_h50 adds ok-maneuver-lanes-h50).
 unsigned lane_decide(const LaneHint &h, const LaneGuide &g, const char **reason);
 
-// Vietmap H50 (CMD 05) lanes: h.distance_m = Vietmap's own maneuver distance, -1 unknown.
-// Guidance + known distance -> lane_decide; else idle rule (straight if any straight lane, else common turn).
-// 0 marks = caller shows neutral lanes (22).
-unsigned lane_decide_h50(const LaneHint &h, const LaneGuide &g, const char **reason);
+// Vietmap H50 (CMD 05) lanes: h.distance_m = Vietmap's own maneuver distance, -1 unknown; hint_node = distance of
+// the matching drive_assist lane node, -1 unknown.
+// Guidance + known own distance -> lane_decide. Guidance without it: maneuver lanes ("ok-maneuver-lanes-h50") when
+// the turn is at this junction (maneuver distance near hint_node, or within LANE_H50_NEAR_M and not past it).
+// Otherwise idle rule (straight if any straight lane, else common turn). 0 marks = caller shows neutral lanes (22).
+// Vietmap was seen to send lanes from ~140 m before the junction.
+#define LANE_H50_NEAR_M 150
+unsigned lane_decide_h50(const LaneHint &h, const LaneGuide &g, int hint_node, const char **reason);
 
 // Anti-flicker settle state + decision (clock injected as now_ms).
 struct SettleState {

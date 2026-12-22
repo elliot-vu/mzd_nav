@@ -148,6 +148,13 @@ unsigned lane_select(const uint8_t dirs[LANE_MAX_LANES], int count, int man);
  *  mdist > node+40 -> nút nằm trước manoeuvre, tuyến đi qua: làn đi thẳng. */
 unsigned lane_marks_for(const LaneHint *h, int guid, int has_man, int man, int mdist_m);
 
+/* Dung sai |mdist - node| của luật trên (mặc định 40 m). */
+#define LANE_MAN_TOL_M 40
+/* Google Maps qua CarPlay làm tròn cự ly >=100 m theo bậc 100 m: 50 m sai số làm tròn + 20 m trễ/GPS. */
+#define LANE_MAN_TOL_ROUNDED_M 70
+/* Như lane_marks_for nhưng dung sai là tol_m. */
+unsigned lane_marks_for_tol(const LaneHint *h, int guid, int has_man, int man, int mdist_m, int tol_m);
+
 /* Hướng mũi tên khi KHÔNG có dẫn đường (LANE_MAN_* hoặc -1 = không hiện).
  * lane_count<2 -> -1; có làn LANE_D_STRAIGHT -> THẲNG; không thì lớp đầu tiên mà MỌI làn đều có bit:
  * RIGHT(R|SHARP_R) -> PHẢI; LEFT(L|SHARP_L) -> TRÁI; mọi-phải(R|SHARP_R|SLIGHT_R) -> CHẾCH PHẢI;

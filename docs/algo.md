@@ -89,6 +89,11 @@ Bảo vệ đường song song: lúc lookup thành công engine nhớ các way c
 Replay: `python3 -I tools/lane_loss_to_nmea.py <log> --event N` in `$GPRMC` (giá trị raw, giờ RMC = ms) cho `splimd_host <speed.idx> --lanes-track <lanes.idx> --stdin` (thêm `--nofilter` để so sánh).
 
 
+## Chọn làn khi đang dẫn đường (navigation_hud_svc)
+
+- Manoeuvre nằm tại nút làn khi |mdist - node| <= 40 m. Riêng CarPlay, cự ly >=100 m bị làm tròn bậc 100 m (Google Maps) nên khi mdist >=100 và chia hết 100, dung sai là 70 m (50 m làm tròn + 20 m trễ/GPS).
+- Làn Vietmap H50 không kèm manoeuvre Vietmap (không biết cự ly nút): dùng nav đang thắng cùng cự ly nút của drive_assist (chỉ khi cùng số làn). Đánh dấu làn rẽ (`ok-maneuver-lanes-h50`) khi: mdist chưa biết và nút <=300 m hoặc không có nút; mdist khớp nút theo dung sai; hoặc mdist <=150 m và không vượt quá nút + dung sai (nếu vượt là nút trung gian). Còn lại theo luật idle (làn thẳng).
+
 ## Cự ly dẫn làn
 
 `lane_lookahead_m` = clamp(tốc độ m/s × 22 s, 400, 600) m (không có tốc độ → 400). `LANE_IDLE_MAX_M` (trần hiển thị khung idle, cũng dùng cho Auto Street) = 600 ≥ lookahead tối đa; `lane_hold` giữ nút đã khoá tới `DROP_DIST_M` = 650 m (lookahead tối đa + 50 m).

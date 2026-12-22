@@ -195,6 +195,14 @@ if (rl.mousedown) {
     ck((c[3].innerHTML.match(/width:16px;height:16px;background:url\(apps\/syshealth\/img\/sign_ln_/g) || []).length === 9, 'all nine lanes fit the card');
     SVCS[3].mode = { link: 0, lane_dirs: '0x03030105' }; timers[0]();
     ck(!laneIcons(c[3].innerHTML), 'BLE card hides lane icons when disconnected');
+    var navMode = SVCS[1].mode;
+    function hudGlyphs() { return (c[1].innerHTML.match(/sign_ln_\d+_(?:on|off)_[0-9a-f]{2}/g) || []).map(function (s) { var p = s.split('_'); return p[4] + ':' + p[3]; }).join(' '); }
+    SVCS[1].mode = { lanes_owner: 'vietmap', lanes: '222201', snapshot_ok: 1 };
+    SVCS[3].mode = { link: 1, lane_dirs: '0x030105' }; timers[0]();
+    ck(hudGlyphs() === '03:off 01:off 05:on', 'HUD card takes Vietmap lane directions from btle_svc');
+    SVCS[3].mode = { link: 1, lane_dirs: '0x03030105' }; timers[0]();
+    ck(hudGlyphs() === '01:off 01:off 01:on', 'HUD card keeps plain arrows on Vietmap lane count mismatch');
+    SVCS[1].mode = navMode;
     SVCS[3].mode = { link: 1, lane_dirs: '0x03030105' }; timers[0]();
     for (k = 0; k < 4 && T.st().focus !== 3; k++) { T.key('rotateRight'); }
     T.key('select');

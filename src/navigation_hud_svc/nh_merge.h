@@ -61,7 +61,8 @@ struct State {
 void init(State *st, long long lease_ms);
 // Uu tien: nav carplay>vietmap>lane (chu phai ACTIVE va co nav), limit vietmap>splim (ACTIVE va limit != 0; limit 0 = khong co du lieu, nguon ke tiep duoc dung),
 // lanes: vietmap H50 > lane (raw hint + decision here). Decision: winning nav carplay/vietmap with an icon = guidance
-// -> lane_marks_for(man, mdist); else idle rule (+ lane source idle nav frame when no carplay/vietmap nav).
+// -> lane_marks_for_tol(man, mdist; wider tolerance for CarPlay's 100 m rounding); else idle rule (+ lane source idle
+// nav frame when no carplay/vietmap nav). H50 without own maneuver distance borrows the lane hint node distance.
 void resolve(const State &st, Frame *f);
 // Lease: deactive nguon khac carplay qua han; hint lane cu > NH_HINT_STALE_MS bi bo. Tra true neu co thay doi.
 bool expire(State *st, long long now_ms);

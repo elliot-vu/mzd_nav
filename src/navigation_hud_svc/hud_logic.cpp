@@ -207,15 +207,16 @@ int lane_man_from_icon(uint32_t icon)
     }
 }
 
-LaneGuide lane_guide_from_nav(bool has_nav, const NaviSnapshot &nav)
+LaneGuide lane_guide_from_nav(bool has_nav, const NaviSnapshot &nav, bool rounded)
 {
-    LaneGuide g = {false, -1, -1, 0};
+    LaneGuide g = {false, -1, -1, 0, LANE_MAN_TOL_M};
     if (!has_nav) return g;
     g.icon = snap_icon(nav);
     if (g.icon == 0) return g;
     g.present = true;
     g.man = lane_man_from_icon(g.icon);
     g.mdist = lane_dist_m(nav);
+    if (rounded && g.mdist >= 100 && g.mdist % 100 == 0) g.tol = LANE_MAN_TOL_ROUNDED_M;
     return g;
 }
 
@@ -227,24 +228,32 @@ unsigned lane_decide(const LaneHint &h, const LaneGuide &g, const char **reason)
         return m;
     }
     const int md = g.mdist, man = g.man;
-    const unsigned marks = lane_marks_for(&h, 1, 1, man, md);
+    const unsigned marks = lane_marks_for_tol(&h, 1, 1, man, md, g.tol);
     const char *r;
     if (marks != 0)
         r = (man < 0) ? "ok-straight-unmapped-man"
           : (md < 0) ? "ok-maneuver-lanes-nodist"
-          : (md >= h.distance_m - 40 && md <= h.distance_m + 40 &&
+          : (md >= h.distance_m - g.tol && md <= h.distance_m + g.tol &&
              marks != lane_select(h.dirs, h.lane_count, LANE_MAN_STRAIGHT)) ? "ok-maneuver-lanes"
           : "ok-straight-lanes";
     else if (md < 0) r = "no-matching-lane-nodist";
-    else if (md < h.distance_m - 40) r = "maneuver-before-node";
+    else if (md < h.distance_m - g.tol) r = "maneuver-before-node";
     else r = "no-matching-lane";
     *reason = r;
     return marks;
 }
 
-unsigned lane_decide_h50(const LaneHint &h, const LaneGuide &g, const char **reason)
+unsigned lane_decide_h50(const LaneHint &h, const LaneGuide &g, int hint_node, const char **reason)
 {
     if (g.present && h.distance_m >= 0) return lane_decide(h, g, reason);
+    if (g.present) {
+        bool turn;
+        if (g.mdist < 0) turn = hint_node <= LANE_MARKS_MAX_M;
+        else if (hint_node >= 0 && g.mdist >= hint_node - g.tol && g.mdist <= hint_node + g.tol) turn = true;
+        else turn = g.mdist <= LANE_H50_NEAR_M && !(hint_node >= 0 && g.mdist > hint_node + g.tol);
+        const unsigned t = (turn && g.man >= 0) ? lane_select(h.dirs, h.lane_count, g.man) : 0;
+        if (t) { *reason = "ok-maneuver-lanes-h50"; return t; }
+    }
     const unsigned m = lane_marks_for(&h, 0, 0, -1, -1);
     *reason = m ? "ok-idle" : "no-matching-lane";
     return m;

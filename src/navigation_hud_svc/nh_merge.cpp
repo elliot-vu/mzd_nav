@@ -37,9 +37,10 @@ void init(State *st, long long lease_ms)
 }
 
 // Vietmap H50 lanes against the WINNING nav `g` (carplay or vietmap). Distance of the lane node = Vietmap's own
-// maneuver distance (unknown when Vietmap has no maneuver glyph -> idle rule). No marked lane -> neutral lanes (22):
+// maneuver distance; when Vietmap has no maneuver glyph, lane_decide_h50 uses `hint_node` (drive_assist node with
+// the same lane count, -1 unknown) and the guidance distance. No marked lane -> neutral lanes (22):
 // CMD 05 has no recommended-lane bit, but never all-22 when a straight lane exists (idle rule marks it).
-static bool h50_lanes(const SrcData &vm, const hudlogic::LaneGuide &g, Frame *f)
+static bool h50_lanes(const SrcData &vm, const hudlogic::LaneGuide &g, const LaneHint *hint, Frame *f)
 {
     uint8_t dirs[LANE_MAX_LANES] = {};
     const int count = static_cast<int>(h50_lane_directions(vm.h50_lanes, sizeof vm.h50_lanes, dirs));
@@ -51,7 +52,7 @@ static bool h50_lanes(const SrcData &vm, const hudlogic::LaneGuide &g, Frame *f)
     const hudlogic::LaneGuide own = hudlogic::lane_guide_from_nav(vm.has_nav, vm.nav);
     h.distance_m = own.present ? own.mdist : -1;
     const char *why = "";
-    const unsigned marks = hudlogic::lane_decide_h50(h, g, &why);
+    const unsigned marks = hudlogic::lane_decide_h50(h, g, hint && hint->lane_count == count ? hint->distance_m : -1, &why);
     if (lane_hud_bytes(count, marks, f->lanes) == 0) {
         memset(f->lanes, 0, 8);
         memset(f->lanes, 22, count > 7 ? 7 : count);
@@ -72,13 +73,13 @@ void resolve(const State &st, Frame *f)
     memset(f, 0, sizeof *f);
     f->lane_reason = "";
     f->nav_owner = f->limit_owner = f->lanes_owner = S_NONE;
-    hudlogic::LaneGuide guide = {false, -1, -1, 0};
+    hudlogic::LaneGuide guide = {false, -1, -1, 0, LANE_MAN_TOL_M};
     static const int navp[2] = { S_CARPLAY, S_VIETMAP };
     for (int i = 0; i < 2; i++) {
         const SrcData &d = st.s[navp[i]];
         if (d.active && d.has_nav) {
             f->nav = d.nav; f->nav_owner = navp[i];
-            guide = hudlogic::lane_guide_from_nav(true, d.nav);
+            guide = hudlogic::lane_guide_from_nav(true, d.nav, navp[i] == S_CARPLAY);
             break;
         }
     }
@@ -99,7 +100,7 @@ void resolve(const State &st, Frame *f)
         if (d.active && d.has_limit && d.limit != 0) { f->limit = d.limit; f->limit_owner = limp[i]; break; }
     }
     const SrcData &vm = st.s[S_VIETMAP];
-    if (vm.active && h50_lanes(vm, guide, f)) {
+    if (vm.active && h50_lanes(vm, guide, hint ? &ls.hint : NULL, f)) {
         f->lanes_owner = S_VIETMAP;
     } else if (hint) {
         unsigned marks = 0;

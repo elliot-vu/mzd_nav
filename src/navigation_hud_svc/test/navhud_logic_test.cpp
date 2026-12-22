@@ -415,13 +415,13 @@ static void test_lane_decide()
 
     // H50: guidance + known distance -> decision; no distance -> idle rule (straight)
     LaneHint hh = mkhint(3, -1, d3);
-    CK(lane_decide_h50(hh, left, &why) == 6u);
+    CK(lane_decide_h50(hh, left, -1, &why) == 1u && !strcmp(why, "ok-maneuver-lanes-h50"));
     hh.distance_m = 100;
-    CK(lane_decide_h50(hh, left, &why) == 1u);
+    CK(lane_decide_h50(hh, left, -1, &why) == 1u);
     // idle: no straight lane but every lane turns right -> right arrow lanes
     const uint8_t dr[2] = {LANE_D_RIGHT, LANE_D_RIGHT};
     LaneHint hr = mkhint(2, -1, dr);
-    CK(lane_decide_h50(hr, none, &why) == 3u);
+    CK(lane_decide_h50(hr, none, -1, &why) == 3u);
 }
 
 static void test_lane_resolve()
@@ -487,9 +487,76 @@ static void test_lane_h50()
     CK(f.lanes_owner == nh::S_VIETMAP && f.lanes[0] == 22 && f.lanes[1] == 22 && f.lanes[2] == 0);
 }
 
+// On-car case: CarPlay Google Maps "turn right" (distance rounded to 100 m) with lanes L|S, S, S|R.
+static void put_nav(nh::State *s, const char *src, int side, int m)
+{
+    char b[128];
+    snprintf(b, sizeof b, "source=%s&turn_event=4&turn_side=%d&dist=%d&unit=1", src, side, m * 10);
+    CK(call(s, "PUT", "/hud/data", b, 0) == 200);
+}
+static void put_hint(nh::State *s, int node_m)
+{
+    char b[128];
+    snprintf(b, sizeof b, "source=lane&lane_count=3&lane_dirs=03010500000000000000000000000000&node_dist=%d", node_m);
+    CK(call(s, "PUT", "/hud/data", b, 0) == 200);
+}
+static bool lanes3(const nh::Frame &f, int a, int b, int c) { return f.lanes[0] == a && f.lanes[1] == b && f.lanes[2] == c; }
+
+static void test_lane_rounded()
+{
+    nh::State s; nh::init(&s, 10000); nh::Frame f;
+    CK(call(&s, "POST", "/hud/active", "source=lane", 0) == 200);
+    CK(call(&s, "POST", "/hud/active", "source=carplay", 0) == 200);
+    const int t[][2] = { {300, 329}, {300, 252}, {200, 241}, {200, 200}, {200, 155}, {200, 145}, {100, 137}, {90, 86}, {10, 10} };
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+        put_nav(&s, "carplay", 2, t[i][0]); put_hint(&s, t[i][1]);
+        nh::resolve(s, &f);
+        CK(f.lanes_owner == nh::S_LANE && lanes3(f, 22, 22, 1));
+    }
+    put_nav(&s, "carplay", 2, 500); put_hint(&s, 200);
+    nh::resolve(s, &f);
+    CK(lanes3(f, 1, 1, 1));
+    // Vietmap distances are exact: tolerance stays 40 m
+    CK(call(&s, "POST", "/hud/deactive", "source=carplay", 0) == 200);
+    CK(call(&s, "POST", "/hud/active", "source=vietmap", 0) == 200);
+    put_nav(&s, "vietmap", 2, 200); put_hint(&s, 155);
+    nh::resolve(s, &f);
+    CK(f.nav_owner == nh::S_VIETMAP && lanes3(f, 1, 1, 1));
+}
+
+// Vietmap H50 lanes S|L, S, S|R without a Vietmap maneuver, CarPlay guiding right.
+static void test_lane_h50_carplay()
+{
+    nh::State s; nh::init(&s, 10000); nh::Frame f;
+    CK(call(&s, "POST", "/hud/active", "source=vietmap", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&clear=nav&h50_lanes=000006050a00000000", 0) == 200);
+    nh::resolve(s, &f);                       // no CarPlay nav -> straight
+    CK(f.lanes_owner == nh::S_VIETMAP && lanes3(f, 1, 1, 1));
+    CK(call(&s, "POST", "/hud/active", "source=carplay", 0) == 200);
+    put_nav(&s, "carplay", 2, 10);            // no hint
+    nh::resolve(s, &f);
+    CK(lanes3(f, 22, 22, 1) && !strcmp(f.lane_reason, "ok-maneuver-lanes-h50"));
+    put_nav(&s, "carplay", 2, 0);             // distance unknown
+    nh::resolve(s, &f);
+    CK(lanes3(f, 22, 22, 1));
+    CK(call(&s, "POST", "/hud/active", "source=lane", 0) == 200);
+    const int t[][2] = { {100, 127}, {100, 137}, {200, 155} };
+    for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
+        put_nav(&s, "carplay", 2, t[i][0]); put_hint(&s, t[i][1]);
+        nh::resolve(s, &f);
+        CK(f.lanes_owner == nh::S_VIETMAP && lanes3(f, 22, 22, 1));
+    }
+    put_nav(&s, "carplay", 2, 500);
+    nh::resolve(s, &f);
+    CK(lanes3(f, 1, 1, 1));
+    put_nav(&s, "carplay", 2, 100); put_hint(&s, 20);   // intermediate junction before the turn
+    nh::resolve(s, &f);
+    CK(lanes3(f, 1, 1, 1));
+}
+
 int main()
 {
-    test_http(); test_merge(); test_vietmap_nav_only(); test_limit_priority(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status(); test_lane_decide(); test_lane_resolve(); test_lane_h50();
+    test_http(); test_merge(); test_vietmap_nav_only(); test_limit_priority(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status(); test_lane_decide(); test_lane_resolve(); test_lane_h50(); test_lane_rounded(); test_lane_h50_carplay();
     printf("navhud_logic_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

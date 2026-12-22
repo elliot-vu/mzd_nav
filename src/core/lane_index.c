@@ -479,7 +479,7 @@ int lane_idle_man(const LaneHint *h){
     return -1;
 }
 
-unsigned lane_marks_for(const LaneHint *h, int guid, int has_man, int man, int mdist_m){
+unsigned lane_marks_for_tol(const LaneHint *h, int guid, int has_man, int man, int mdist_m, int tol_m){
     int use = LANE_MAN_STRAIGHT;
     if (!guid){
         int im = lane_idle_man(h);
@@ -492,12 +492,16 @@ unsigned lane_marks_for(const LaneHint *h, int guid, int has_man, int man, int m
             /* man<0 (không ánh xạ được hướng, vd bùng binh) -> làn thẳng, không ẩn. */
             return lane_select(h->dirs, h->lane_count, man < 0 ? LANE_MAN_STRAIGHT : man);
         }
-        if (mdist_m < h->distance_m - 40) return 0;
-        if (mdist_m <= h->distance_m + 40){
+        if (mdist_m < h->distance_m - tol_m) return 0;
+        if (mdist_m <= h->distance_m + tol_m){
             if (man >= 0) use = man;   /* man<0: không ánh xạ -> làn thẳng */
         }
     }
     return lane_select(h->dirs, h->lane_count, use);
+}
+
+unsigned lane_marks_for(const LaneHint *h, int guid, int has_man, int man, int mdist_m){
+    return lane_marks_for_tol(h, guid, has_man, man, mdist_m, LANE_MAN_TOL_M);
 }
 
 int lane_idle_frame(const LaneHint *h, LaneIdleFrame *out){

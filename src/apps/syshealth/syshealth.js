@@ -121,6 +121,9 @@
         if (!marks.length) { return null; }
         if (m.lanes_owner === 'lane') { for (i = 0; i < l.length; i++) { if (l[i].name === 'drive_assist_svc') { da = l[i].mode || null; } } }
         if (da && num(da.lane_count) === marks.length) { dirs = laneDecode(da.lane_dirs, marks.length); }
+        if (m.lanes_owner === 'vietmap') {
+            for (i = 0; i < l.length; i++) { if (l[i].name === 'btle_svc') { da = vietmapLanes(l[i].mode || {}); if (da.length === marks.length) { dirs = da; } } }
+        }
         for (i = 0; i < marks.length; i++) { d = dirs[i] || 1; dirs[i] = d; if (marks[i] === 1) { rec |= (1 << i); } }
         return laneRow(dirs, rec);
     }
