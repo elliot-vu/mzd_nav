@@ -243,8 +243,7 @@ unsigned lane_decide(const LaneHint &h, const LaneGuide &g, const char **reason)
     if (marks != 0)
         r = (man < 0) ? "ok-straight-unmapped-man"
           : (md < 0) ? "ok-maneuver-lanes-nodist"
-          : (md >= h.distance_m - g.tol && md <= h.distance_m + g.tol &&
-             marks != lane_select(h.dirs, h.lane_count, LANE_MAN_STRAIGHT)) ? "ok-maneuver-lanes"
+          : (md >= h.distance_m - g.tol && md <= h.distance_m + g.tol && man != LANE_MAN_STRAIGHT) ? "ok-maneuver-lanes"
           : "ok-straight-lanes";
     else if (md < 0) r = "no-matching-lane-nodist";
     else if (md < h.distance_m - g.tol) r = "maneuver-before-node";
@@ -253,13 +252,14 @@ unsigned lane_decide(const LaneHint &h, const LaneGuide &g, const char **reason)
     return marks;
 }
 
-unsigned lane_decide_h50(const LaneHint &h, const LaneGuide &g, int hint_node, const char **reason)
+unsigned lane_decide_h50(const LaneHint &h, const LaneGuide &g, int hint_node, bool node_same_dirs, const char **reason)
 {
     if (g.present && h.distance_m >= 0) return lane_decide(h, g, reason);
     if (g.present) {
+        // Unknown distance: the lanes may belong to a junction before the turn -> neutral.
+        if (g.man >= 0 && g.mdist < 0) { *reason = "no-matching-lane-nodist"; return 0; }
         bool turn;
-        if (g.mdist < 0) turn = hint_node <= LANE_MARKS_MAX_M;
-        else if (hint_node >= 0 && g.mdist >= hint_node - g.tol && g.mdist <= hint_node + g.tol) turn = true;
+        if (node_same_dirs && hint_node >= 0 && g.mdist >= hint_node - g.tol && g.mdist <= hint_node + g.tol) turn = true;
         else turn = g.mdist <= LANE_H50_NEAR_M && !(hint_node >= 0 && g.mdist > hint_node + g.tol);
         if (turn && g.man >= 0) {
             const unsigned t = lane_select(h.dirs, h.lane_count, g.man);

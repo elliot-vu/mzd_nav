@@ -37,8 +37,8 @@ void init(State *st, long long lease_ms)
 }
 
 // Vietmap H50 lanes against the WINNING nav `g` (carplay or vietmap). Distance of the lane node = Vietmap's own
-// maneuver distance; when Vietmap has no maneuver glyph, lane_decide_h50 uses `hint_node` (drive_assist node with
-// the same lane count, -1 unknown) and the guidance distance. No marked lane -> neutral lanes (22):
+// maneuver distance; when Vietmap has no maneuver glyph, lane_decide_h50 uses the guidance distance and the
+// drive_assist node: same lane count -> can exclude an intermediate junction; same directions too -> can confirm it. No marked lane -> neutral lanes (22):
 // CMD 05 has no recommended-lane bit, so all-22 means "no lane fits the near turn"; without a near turn the idle rule marks straight lanes.
 static bool h50_lanes(const SrcData &vm, const hudlogic::LaneGuide &g, const LaneHint *hint, Frame *f)
 {
@@ -52,7 +52,9 @@ static bool h50_lanes(const SrcData &vm, const hudlogic::LaneGuide &g, const Lan
     const hudlogic::LaneGuide own = hudlogic::lane_guide_from_nav(vm.has_nav, vm.nav);
     h.distance_m = own.present ? own.mdist : -1;
     const char *why = "";
-    const unsigned marks = hudlogic::lane_decide_h50(h, g, hint && hint->lane_count == count ? hint->distance_m : -1, &why);
+    const bool same_count = hint && hint->lane_count == count;
+    const bool same_dirs = same_count && memcmp(hint->dirs, dirs, count) == 0;
+    const unsigned marks = hudlogic::lane_decide_h50(h, g, same_count ? hint->distance_m : -1, same_dirs, &why);
     if (lane_hud_bytes(count, marks, f->lanes) == 0) {
         memset(f->lanes, 0, 8);
         memset(f->lanes, 22, count > 7 ? 7 : count);

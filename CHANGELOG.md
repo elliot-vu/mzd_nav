@@ -4,8 +4,14 @@ Mỗi package trong bộ cài USB có version riêng. Bản mới nhất nằm t
 
 ## Mazda HUD (`nav`)
 
-### 1.7 - 2026-12-23
+### 1.8 - 2026-12-23
 _Chưa chạy thử trên xe._
+- Sửa: CarPlay chưa gửi cự ly tới chỗ rẽ mà HUD đã đánh dấu làn rẽ theo làn Vietmap của ngã đứng trước. Nay các làn hiện trung tính cho tới khi có cự ly.
+- Sửa: vừa qua một ngã, làn cũ của Vietmap bị ghép với ngã kế tiếp chỉ vì cùng số làn. Nay phải trùng cả hướng từng làn.
+- Sửa: log chẩn đoán ghi "làn thẳng" khi thật ra HUD đang chỉ làn rẽ (làn trên HUD không đổi).
+
+### 1.7 - 2026-12-23
+_Chạy trên xe 23/12/2026, chuyến khoảng 10 phút, 1 lần rẽ phải và 1 vòng xuyến đúng; chưa có lần rẽ trái nào._
 - Sửa: sắp tới chỗ rẽ mà làn Vietmap không có làn nào cho hướng rẽ đó, HUD gợi ý đi thẳng. Nay các làn hiện trung tính, không làn nào được đánh dấu.
 - Sửa: ở vòng xuyến, làn được chọn theo góc của lối ra: gần thẳng thì làn thẳng, lệch phải/trái thì làn phải/trái, quay lại thì làn trái.
 

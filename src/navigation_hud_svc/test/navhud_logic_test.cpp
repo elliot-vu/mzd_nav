@@ -428,13 +428,26 @@ static void test_lane_decide()
 
     // H50: guidance + known distance -> decision; no distance -> idle rule (straight)
     LaneHint hh = mkhint(3, -1, d3);
-    CK(lane_decide_h50(hh, left, -1, &why) == 1u && !strcmp(why, "ok-maneuver-lanes-h50"));
+    CK(lane_decide_h50(hh, left, -1, false, &why) == 1u && !strcmp(why, "ok-maneuver-lanes-h50"));
     hh.distance_m = 100;
-    CK(lane_decide_h50(hh, left, -1, &why) == 1u);
+    CK(lane_decide_h50(hh, left, -1, false, &why) == 1u);
     // idle: no straight lane but every lane turns right -> right arrow lanes
     const uint8_t dr[2] = {LANE_D_RIGHT, LANE_D_RIGHT};
     LaneHint hr = mkhint(2, -1, dr);
-    CK(lane_decide_h50(hr, none, -1, &why) == 3u);
+    CK(lane_decide_h50(hr, none, -1, false, &why) == 3u);
+
+    // drive_assist node confirms the turn only with the same directions; it excludes on count alone
+    LaneHint hu = mkhint(3, -1, d3);
+    LaneGuide l300 = lane_guide_from_nav(true, mk(4, 1, 0, 3000, 1));
+    CK(lane_decide_h50(hu, l300, 280, true, &why) == 1u && !strcmp(why, "ok-maneuver-lanes-h50"));
+    CK(lane_decide_h50(hu, l300, 280, false, &why) == 6u && !strcmp(why, "ok-idle"));
+    CK(lane_decide_h50(hu, l130, 50, false, &why) == 6u && !strcmp(why, "ok-idle"));
+    CK(lane_decide_h50(hu, left, -1, false, &why) == 1u && !strcmp(why, "ok-maneuver-lanes-h50"));
+    // unknown guidance distance -> neutral, with or without a node; unmapped maneuver keeps the idle rule
+    LaneGuide nodist = lane_guide_from_nav(true, mk(4, 1, 0, 0, 1));
+    CK(lane_decide_h50(hu, nodist, -1, false, &why) == 0u && !strcmp(why, "no-matching-lane-nodist"));
+    CK(lane_decide_h50(hu, nodist, 100, true, &why) == 0u);
+    CK(lane_decide_h50(hu, lane_guide_from_nav(true, mk(19, 2, 0, 0, 1)), -1, false, &why) == 6u);
 }
 
 static void test_lane_resolve()
@@ -549,9 +562,9 @@ static void test_lane_h50_carplay()
     put_nav(&s, "carplay", 2, 10);            // no hint
     nh::resolve(s, &f);
     CK(lanes3(f, 22, 22, 1) && !strcmp(f.lane_reason, "ok-maneuver-lanes-h50"));
-    put_nav(&s, "carplay", 2, 0);             // distance unknown
+    put_nav(&s, "carplay", 2, 0);             // distance unknown -> neutral
     nh::resolve(s, &f);
-    CK(lanes3(f, 22, 22, 1));
+    CK(lanes3(f, 22, 22, 22) && !strcmp(f.lane_reason, "h50-neutral"));
     CK(call(&s, "POST", "/hud/active", "source=lane", 0) == 200);
     const int t[][2] = { {100, 127}, {100, 137}, {200, 155} };
     for (size_t i = 0; i < sizeof t / sizeof t[0]; i++) {
@@ -593,9 +606,56 @@ static void test_lane_h50_no_match()
     CK(f.lane_man == LANE_MAN_LEFT && lanes3(f, 22, 22, 22));
 }
 
+// On-car 2026-12-23 21:18: node A (01 01 01 05) then roundabout node B (02 05 05 05), CarPlay roundabout to the right.
+static void test_lane_h50_two_nodes()
+{
+    const char *RB = "source=carplay&turn_event=13&turn_side=2&turn_angle=90&unit=1&dist=";
+    const char *NODE_B = "source=lane&lane_count=4&lane_dirs=02050505000000000000000000000000&node_dist=";
+    const char *NODE_A = "source=lane&lane_count=4&lane_dirs=01010105000000000000000000000000&node_dist=";
+    nh::State s; nh::init(&s, 10000); nh::Frame f;
+    CK(call(&s, "POST", "/hud/active", "source=vietmap", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&clear=nav&h50_lanes=00000505050a000000", 0) == 200);
+    CK(call(&s, "POST", "/hud/active", "source=carplay", 0) == 200);
+    // case 1: distance unknown -> neutral, not node A's right lane
+    CK(call(&s, "PUT", "/hud/data", (std::string(RB) + "0").c_str(), 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.lane_man == LANE_MAN_RIGHT && f.lane_mdist == -1 && f.lane_marks == 0);
+    CK(f.lanes_owner == nh::S_VIETMAP && f.lane_count == 4 && lanes3(f, 22, 22, 22) && f.lanes[3] == 22);
+    CK(!strcmp(f.lane_reason, "h50-neutral"));
+    // case 2: hint already at node B (280 m), Vietmap still sends node A -> straight, not the right lane
+    CK(call(&s, "POST", "/hud/active", "source=lane", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", (std::string(NODE_B) + "280").c_str(), 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", (std::string(RB) + "3000").c_str(), 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.lanes_owner == nh::S_VIETMAP && f.lane_marks == 0xfu && !strcmp(f.lane_reason, "ok-idle"));
+    CK(lanes3(f, 1, 1, 1) && f.lanes[3] == 1);
+    // same count and directions within tolerance -> turn lanes
+    CK(call(&s, "PUT", "/hud/data", (std::string(NODE_A) + "280").c_str(), 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.lane_marks == 0x8u && !strcmp(f.lane_reason, "ok-maneuver-lanes-h50"));
+    CK(lanes3(f, 22, 22, 22) && f.lanes[3] == 1);
+    // different directions, 130 m with node at 50 m -> intermediate junction
+    CK(call(&s, "PUT", "/hud/data", (std::string(NODE_B) + "50").c_str(), 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", (std::string(RB) + "1300").c_str(), 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.lane_marks == 0xfu && !strcmp(f.lane_reason, "ok-idle"));
+    // 100 m, no node with the same lane count -> turn lanes
+    CK(call(&s, "PUT", "/hud/data", "source=lane&lane_count=3&lane_dirs=01010500000000000000000000000000&node_dist=20", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", (std::string(RB) + "1000").c_str(), 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.lane_marks == 0x8u && !strcmp(f.lane_reason, "ok-maneuver-lanes-h50"));
+    // case 3: drive_assist lanes at node B, right set equals straight set -> labelled as the maneuver
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&h50_lanes=000000000000000000", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", (std::string(NODE_B) + "270").c_str(), 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", (std::string(RB) + "3000").c_str(), 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.lanes_owner == nh::S_LANE && f.lane_man == LANE_MAN_RIGHT && f.lane_mdist == 300 && f.lane_node == 270);
+    CK(f.lane_marks == 0xeu && !strcmp(f.lane_reason, "ok-maneuver-lanes"));
+}
+
 int main()
 {
-    test_http(); test_merge(); test_vietmap_nav_only(); test_limit_priority(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status(); test_lane_decide(); test_lane_resolve(); test_lane_h50(); test_lane_rounded(); test_lane_h50_carplay(); test_lane_h50_no_match();
+    test_http(); test_merge(); test_vietmap_nav_only(); test_limit_priority(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status(); test_lane_decide(); test_lane_resolve(); test_lane_h50(); test_lane_rounded(); test_lane_h50_carplay(); test_lane_h50_no_match(); test_lane_h50_two_nodes();
     printf("navhud_logic_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

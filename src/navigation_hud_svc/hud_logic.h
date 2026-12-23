@@ -91,14 +91,16 @@ LaneGuide lane_guide_from_nav(bool has_nav, const NaviSnapshot &nav, bool rounde
 unsigned lane_decide(const LaneHint &h, const LaneGuide &g, const char **reason);
 
 // Vietmap H50 (CMD 05) lanes: h.distance_m = Vietmap's own maneuver distance, -1 unknown; hint_node = distance of
-// the matching drive_assist lane node, -1 unknown.
-// Guidance + known own distance -> lane_decide. Guidance without it: maneuver lanes ("ok-maneuver-lanes-h50") when
-// the turn is at this junction (maneuver distance near hint_node, or within LANE_H50_NEAR_M and not past it).
+// the drive_assist lane node with the same lane count, -1 unknown; node_same_dirs = its directions also match lane
+// by lane.
+// Guidance + known own distance -> lane_decide. Guidance without it: unknown maneuver distance -> 0 marks; otherwise
+// maneuver lanes ("ok-maneuver-lanes-h50") when the turn is at this junction (maneuver distance near a hint_node
+// with node_same_dirs, or within LANE_H50_NEAR_M and not past hint_node).
 // Turn at this junction but no lane serves it -> 0 marks ("no-matching-lane"), never the straight lanes.
 // Otherwise idle rule (straight if any straight lane, else common turn). 0 marks = caller shows neutral lanes (22).
 // Vietmap was seen to send lanes from ~140 m before the junction.
 #define LANE_H50_NEAR_M 150
-unsigned lane_decide_h50(const LaneHint &h, const LaneGuide &g, int hint_node, const char **reason);
+unsigned lane_decide_h50(const LaneHint &h, const LaneGuide &g, int hint_node, bool node_same_dirs, const char **reason);
 
 // Anti-flicker settle state + decision (clock injected as now_ms).
 struct SettleState {
