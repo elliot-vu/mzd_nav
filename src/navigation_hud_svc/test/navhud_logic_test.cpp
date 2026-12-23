@@ -394,8 +394,21 @@ static void test_lane_decide()
     // unknown distance
     CK(lane_decide(h, lane_guide_from_nav(true, mk(4, 1, 0, 0, 1)), &why) == 1u && !strcmp(why, "ok-maneuver-lanes-nodist"));
     CK(lane_decide(hs, lane_guide_from_nav(true, mk(4, 1, 0, 0, 1)), &why) == 0u && !strcmp(why, "no-matching-lane-nodist"));
-    // roundabout (unmapped man) -> straight lanes, not hidden
-    CK(lane_decide(h, lane_guide_from_nav(true, mk(13, 2, 90, 1000, 1)), &why) == 6u && !strcmp(why, "ok-straight-unmapped-man"));
+    // arrival (unmapped man) -> straight lanes, not hidden
+    LaneGuide arr = lane_guide_from_nav(true, mk(19, 2, 0, 1000, 1));
+    CK(arr.present && arr.man == -1);
+    CK(lane_decide(h, arr, &why) == 6u && !strcmp(why, "ok-straight-unmapped-man"));
+    // roundabout: the exit angle picks the lanes (dedicated right lane), icon unchanged
+    const uint8_t drb[3] = {LANE_D_LEFT, LANE_D_STRAIGHT, LANE_D_RIGHT};
+    LaneHint hrb = mkhint(3, 100, drb);
+    const struct { int deg; unsigned marks; } rb[] = {
+        {90, 4u}, {45, 4u}, {150, 4u}, {-270, 4u}, {450, 4u}, {270, 1u}, {-90, 1u}, {-45, 1u}, {180, 1u}, {-180, 1u},
+        {151, 1u}, {0, 2u}, {44, 2u}, {-44, 2u}, {360, 2u} };
+    for (size_t i = 0; i < sizeof rb / sizeof rb[0]; i++) {
+        const NaviSnapshot n = mk(13, 2, rb[i].deg, 1000, 1);
+        const LaneGuide g = lane_guide_from_nav(true, n);
+        CK(g.icon == snap_icon(n) && lane_decide(hrb, g, &why) == rb[i].marks);
+    }
     // at the node but no lane serves the turn
     CK(lane_decide(hs, lane_guide_from_nav(true, mk(4, 1, 0, 1000, 1)), &why) == 0u && !strcmp(why, "no-matching-lane"));
 
@@ -554,9 +567,35 @@ static void test_lane_h50_carplay()
     CK(lanes3(f, 1, 1, 1));
 }
 
+// On-car 2026-12-23 19:24: CarPlay right at 80 m while Vietmap still sends S|L, S, S; S, S, R follows 8 s later.
+static void test_lane_h50_no_match()
+{
+    nh::State s; nh::init(&s, 10000); nh::Frame f;
+    CK(call(&s, "POST", "/hud/active", "source=vietmap", 0) == 200);
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&clear=nav&h50_lanes=000000060505000000", 0) == 200);
+    CK(call(&s, "POST", "/hud/active", "source=carplay", 0) == 200);
+    put_nav(&s, "carplay", 2, 500);           // turn still far -> straight
+    nh::resolve(s, &f);
+    CK(lanes3(f, 1, 1, 1) && !strcmp(f.lane_reason, "ok-idle"));
+    put_nav(&s, "carplay", 2, 80);
+    nh::resolve(s, &f);
+    CK(f.lanes_owner == nh::S_VIETMAP && lanes3(f, 22, 22, 22) && !strcmp(f.lane_reason, "h50-neutral"));
+    CK(call(&s, "PUT", "/hud/data", "source=vietmap&clear=nav&h50_lanes=000000050504000000", 0) == 200);
+    put_nav(&s, "carplay", 2, 30);
+    nh::resolve(s, &f);
+    CK(lanes3(f, 22, 22, 1) && !strcmp(f.lane_reason, "ok-maneuver-lanes-h50"));
+    // roundabout angle through the API, negative value included
+    CK(call(&s, "PUT", "/hud/data", "source=carplay&turn_event=13&turn_side=2&turn_angle=90&dist=300&unit=1", 0) == 200);
+    nh::resolve(s, &f);
+    CK(lanes3(f, 22, 22, 1));
+    CK(call(&s, "PUT", "/hud/data", "source=carplay&turn_event=13&turn_side=2&turn_angle=-90&dist=300&unit=1", 0) == 200);
+    nh::resolve(s, &f);
+    CK(f.lane_man == LANE_MAN_LEFT && lanes3(f, 22, 22, 22));
+}
+
 int main()
 {
-    test_http(); test_merge(); test_vietmap_nav_only(); test_limit_priority(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status(); test_lane_decide(); test_lane_resolve(); test_lane_h50(); test_lane_rounded(); test_lane_h50_carplay();
+    test_http(); test_merge(); test_vietmap_nav_only(); test_limit_priority(); test_painter(); test_full_clear_logic(); test_full_clear_events(); test_lane_clear(); test_hud_status(); test_lane_decide(); test_lane_resolve(); test_lane_h50(); test_lane_rounded(); test_lane_h50_carplay(); test_lane_h50_no_match();
     printf("navhud_logic_test: %d checks, %d failed\n", g_n, g_fail);
     return g_fail ? 1 : 0;
 }

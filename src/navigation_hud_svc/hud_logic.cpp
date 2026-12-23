@@ -207,6 +207,16 @@ int lane_man_from_icon(uint32_t icon)
     }
 }
 
+int lane_man_from_roundabout(int32_t degrees)
+{
+    int32_t a = degrees % 360;
+    if (a > 180) a -= 360;
+    else if (a < -180) a += 360;
+    if (a > -45 && a < 45) return LANE_MAN_STRAIGHT;
+    if (a >= 45 && a <= 150) return LANE_MAN_RIGHT;
+    return LANE_MAN_LEFT;   // left exit, or going back (|a| > 150)
+}
+
 LaneGuide lane_guide_from_nav(bool has_nav, const NaviSnapshot &nav, bool rounded)
 {
     LaneGuide g = {false, -1, -1, 0, LANE_MAN_TOL_M};
@@ -214,7 +224,7 @@ LaneGuide lane_guide_from_nav(bool has_nav, const NaviSnapshot &nav, bool rounde
     g.icon = snap_icon(nav);
     if (g.icon == 0) return g;
     g.present = true;
-    g.man = lane_man_from_icon(g.icon);
+    g.man = (nav.turn_event == 13) ? lane_man_from_roundabout(nav.turn_angle) : lane_man_from_icon(g.icon);
     g.mdist = lane_dist_m(nav);
     if (rounded && g.mdist >= 100 && g.mdist % 100 == 0) g.tol = LANE_MAN_TOL_ROUNDED_M;
     return g;
@@ -251,8 +261,11 @@ unsigned lane_decide_h50(const LaneHint &h, const LaneGuide &g, int hint_node, c
         if (g.mdist < 0) turn = hint_node <= LANE_MARKS_MAX_M;
         else if (hint_node >= 0 && g.mdist >= hint_node - g.tol && g.mdist <= hint_node + g.tol) turn = true;
         else turn = g.mdist <= LANE_H50_NEAR_M && !(hint_node >= 0 && g.mdist > hint_node + g.tol);
-        const unsigned t = (turn && g.man >= 0) ? lane_select(h.dirs, h.lane_count, g.man) : 0;
-        if (t) { *reason = "ok-maneuver-lanes-h50"; return t; }
+        if (turn && g.man >= 0) {
+            const unsigned t = lane_select(h.dirs, h.lane_count, g.man);
+            *reason = t ? "ok-maneuver-lanes-h50" : "no-matching-lane";   // never straight against a near turn
+            return t;
+        }
     }
     const unsigned m = lane_marks_for(&h, 0, 0, -1, -1);
     *reason = m ? "ok-idle" : "no-matching-lane";

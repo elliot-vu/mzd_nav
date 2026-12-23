@@ -489,7 +489,7 @@ unsigned lane_marks_for_tol(const LaneHint *h, int guid, int has_man, int man, i
         if (mdist_m < 0){
             /* Khoảng cách manoeuvre không rõ: nút <= 300 m và có làn khớp -> làn manoeuvre, không thì không làn. */
             if (h->distance_m > LANE_MARKS_MAX_M) return 0;
-            /* man<0 (không ánh xạ được hướng, vd bùng binh) -> làn thẳng, không ẩn. */
+            /* man<0 (không ánh xạ được hướng, vd điểm đến) -> làn thẳng, không ẩn. */
             return lane_select(h->dirs, h->lane_count, man < 0 ? LANE_MAN_STRAIGHT : man);
         }
         if (mdist_m < h->distance_m - tol_m) return 0;

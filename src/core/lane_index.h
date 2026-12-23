@@ -144,7 +144,7 @@ unsigned lane_select(const uint8_t dirs[LANE_MAX_LANES], int count, int man);
  *  guid=1, !has_man  -> (chưa có manoeuvre) làn đi thẳng.
  *  guid=1, mdist_m<0 (chưa biết): nút<=300 m và có làn khớp man -> làn man (man<0 -> làn thẳng), nút>300 m -> 0.
  *  guid=1, mdist < node-40 -> 0 (rẽ xảy ra trước nút: không liên quan).
- *  |mdist - node| <= 40 -> manoeuvre CarPlay nằm TẠI nút: man (LANE_MAN_*; <0 = không ánh xạ được, vd bùng binh -> làn thẳng, KHÔNG ẩn).
+ *  |mdist - node| <= 40 -> manoeuvre CarPlay nằm TẠI nút: man (LANE_MAN_*; <0 = không ánh xạ được, vd điểm đến -> làn thẳng, KHÔNG ẩn).
  *  mdist > node+40 -> nút nằm trước manoeuvre, tuyến đi qua: làn đi thẳng. */
 unsigned lane_marks_for(const LaneHint *h, int guid, int has_man, int man, int mdist_m);
 

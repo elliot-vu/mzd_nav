@@ -39,7 +39,7 @@ void init(State *st, long long lease_ms)
 // Vietmap H50 lanes against the WINNING nav `g` (carplay or vietmap). Distance of the lane node = Vietmap's own
 // maneuver distance; when Vietmap has no maneuver glyph, lane_decide_h50 uses `hint_node` (drive_assist node with
 // the same lane count, -1 unknown) and the guidance distance. No marked lane -> neutral lanes (22):
-// CMD 05 has no recommended-lane bit, but never all-22 when a straight lane exists (idle rule marks it).
+// CMD 05 has no recommended-lane bit, so all-22 means "no lane fits the near turn"; without a near turn the idle rule marks straight lanes.
 static bool h50_lanes(const SrcData &vm, const hudlogic::LaneGuide &g, const LaneHint *hint, Frame *f)
 {
     uint8_t dirs[LANE_MAX_LANES] = {};

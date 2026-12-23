@@ -69,11 +69,14 @@ bool     same_maneuver(const NaviSnapshot &a, const NaviSnapshot &b);
 // === Lane guide decision (which lanes to mark vs. the guidance arrow) ===
 // Maneuver icon (MazdaIcon) -> lane direction class (LANE_MAN_*), -1 = no lane meaning.
 int lane_man_from_icon(uint32_t icon);
+// Roundabout exit angle (iAP2 degrees: 0 = straight ahead, + = right, any multiple of 360 added) -> LANE_MAN_*:
+// under 45 straight, 45..150 to a side = that side, beyond 150 (going back) = left.
+int lane_man_from_roundabout(int32_t degrees);
 
 // Guidance = the WINNING nav (carplay / vietmap) shows a maneuver glyph (snap_icon != 0).
 struct LaneGuide {
     bool present;
-    int  man;       // LANE_MAN_* or -1 (unmapped, e.g. roundabout -> straight lanes)
+    int  man;       // LANE_MAN_* or -1 (unmapped, e.g. arrival -> straight lanes)
     int  mdist;     // metres to the maneuver, -1 unknown
     uint32_t icon;
     int  tol;       // |mdist - node| tolerance in metres (LANE_MAN_TOL_M / _ROUNDED_M), never 0
@@ -91,6 +94,7 @@ unsigned lane_decide(const LaneHint &h, const LaneGuide &g, const char **reason)
 // the matching drive_assist lane node, -1 unknown.
 // Guidance + known own distance -> lane_decide. Guidance without it: maneuver lanes ("ok-maneuver-lanes-h50") when
 // the turn is at this junction (maneuver distance near hint_node, or within LANE_H50_NEAR_M and not past it).
+// Turn at this junction but no lane serves it -> 0 marks ("no-matching-lane"), never the straight lanes.
 // Otherwise idle rule (straight if any straight lane, else common turn). 0 marks = caller shows neutral lanes (22).
 // Vietmap was seen to send lanes from ~140 m before the junction.
 #define LANE_H50_NEAR_M 150

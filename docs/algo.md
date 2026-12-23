@@ -93,7 +93,8 @@ Replay: `python3 -I tools/lane_loss_to_nmea.py <log> --event N` in `$GPRMC` (gi�
 
 - Manoeuvre nằm tại nút làn khi |mdist - node| <= 40 m. Riêng CarPlay, cự ly >=100 m bị làm tròn bậc 100 m (Google Maps) nên khi mdist >=100 và chia hết 100, dung sai là 70 m (50 m làm tròn + 20 m trễ/GPS). Ngoài dung sai: nút trước manoeuvre → làn thẳng; manoeuvre trước nút → 0 làn.
 - Làn Vietmap H50 có manoeuvre và cự ly của chính Vietmap: cùng luật trên, node = cự ly đó.
-- Làn Vietmap H50 không kèm manoeuvre Vietmap (không biết cự ly nút): dùng nav đang thắng cùng cự ly nút của drive_assist (chỉ khi cùng số làn). Đánh dấu làn rẽ (`ok-maneuver-lanes-h50`) khi: mdist chưa biết và nút <=300 m hoặc không có nút; mdist khớp nút theo dung sai; hoặc mdist <=150 m và không vượt quá nút + dung sai (nếu vượt là nút trung gian). Còn lại theo luật idle (làn thẳng).
+- Làn Vietmap H50 không kèm manoeuvre Vietmap (không biết cự ly nút): dùng nav đang thắng cùng cự ly nút của drive_assist (chỉ khi cùng số làn). Đánh dấu làn rẽ (`ok-maneuver-lanes-h50`) khi: mdist chưa biết và nút <=300 m hoặc không có nút; mdist khớp nút theo dung sai; hoặc mdist <=150 m và không vượt quá nút + dung sai (nếu vượt là nút trung gian). Rẽ tại nút mà không làn nào khớp hướng → mọi làn trung tính (22, `h50-neutral`), không gợi ý làn thẳng. Còn lại theo luật idle (làn thẳng).
+- Vòng xuyến (turn_event 13): hướng làn theo góc ra (0 = thẳng, + = phải): |góc| <45° thẳng, 45..150° về bên đó, >150° (quay lại) → trái.
 
 ## Cự ly dẫn làn
 
