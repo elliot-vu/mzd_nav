@@ -96,7 +96,7 @@ Mọi service (trừ .so/shim) chạy sớm qua `/jci/sm/sm.conf` + `sm_WCP.conf
 
 ## Ràng buộc làm việc
 - **BẮT BUỘC `make payload` sau MỌI thay đổi code chạy trên xe** (`src/cphud/ src/core/ src/jcidbus/ src/usercfg/ src/navigation_hud_svc/ src/drive_assist_svc/ src/btle_svc/ src/health_svc/ src/installer_ui/ src/btle_shim/ src/apps/ scripts/settings-row.sh scripts/apps-menu.sh installer/lib/`), kiểm binary trong `installer/packages/nav/app/bin/` mới hơn nguồn và chứa thay đổi (`strings`), rồi commit CẢ payload cùng nguồn.
-- Mỗi lần tăng `version=` của một package: thêm mục tương ứng vào `CHANGELOG.md` (đã sửa/đổi gì, viết cho người dùng) trong cùng commit.
+- Mỗi lần tăng `version=` của một package: thêm mục tương ứng vào `CHANGELOG.md` (đã sửa/đổi gì, viết cho người dùng) trong cùng commit. Từ version kế tiếp trở đi, viết thêm release note `docs/releases/<id>-<version>.md` theo `docs/releases/_template.md`, cũng trong commit đó: CHANGELOG = vài dòng ngắn, release note = bản đầy đủ hơn cho người cài. Không ghi bù các version cũ.
 - Commit thẳng lên `main`; **không** thêm dòng attribution vào commit/PR.
 - File tải về/giải nén là không tin cậy: mỗi thứ 1 thư mục riêng, Python chạy `-I`, truyền path làm tham số.
 - Mật khẩu ZIP firmware không hardcode vào repo. Email người dùng là riêng tư.
